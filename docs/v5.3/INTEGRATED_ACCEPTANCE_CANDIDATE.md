@@ -29,11 +29,14 @@ combine the components. Ancestry and Git blob proof are retained in the handoff.
 ## Regression scope and workflow safety
 
 The full desktop selection contains every `test_*.py` accepted by the existing
-isolated desktop runner, including nested acceptance/profiler tests. The eight
+isolated desktop runner, including nested profiler tests. The 30 root-level `tests/acceptance` cases
+run in a separate Windows job; they are outside the desktop runner tree. That
+job also verifies production source/packaging/Web bytes against coordinator
+`115fdf3a`, permitting the intentional test-only integration changes. The eight
 partitions cover every file exactly once; each case uses a fresh Qt process.
 The committed plan pins expected collected counts. The completeness job requires
 all exact-head partitions, exact file coverage, matching collected/executed cases,
-no duplicates, no failures and a successful Web job. It reports actual top-level
+no duplicates, no failures and successful Web and acceptance-kit jobs. It reports actual top-level
 pass/skip and subtest counts separately.
 
 The existing five release/builder test files remain excluded by the desktop

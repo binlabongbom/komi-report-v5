@@ -111,14 +111,68 @@ jobs:
           if-no-files-found: error
           path: web-ci/
 
+  acceptance-kit:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Verify integration preserves production runtime and packaging
+        run: |
+          git diff --exit-code 115fdf3af7b6b17a9737831bf44676fb39e78e1f HEAD -- source ':(exclude)source/tests/**' packaging/windows web
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change in acceptance integration' }
+      - name: Exercise root-level acceptance CLI and read-only metadata fixtures
+        run: |
+          New-Item -ItemType Directory -Path acceptance-kit-ci | Out-Null
+          python -m unittest discover -s tests/acceptance -v *> acceptance-kit-ci/tests.log
+          $testExit = $LASTEXITCODE
+          Get-Content acceptance-kit-ci/tests.log
+          if ($testExit -ne 0) { throw 'Acceptance kit fixtures failed' }
+          python tools/acceptance/windows_acceptance.py init --workspace acceptance-kit-ci/dry-run --mode dry_run
+          if ($LASTEXITCODE -ne 0) { throw 'Workspace creation failed' }
+          python tools/acceptance/windows_acceptance.py make-fixture --workspace acceptance-kit-ci/dry-run
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture creation failed' }
+          python tools/acceptance/windows_acceptance.py inspect-fixture --workspace acceptance-kit-ci/dry-run --database acceptance-kit-ci/dry-run/data/synthetic-v7.sqlite3 --source-release synthetic-v7 --sanitized-copy --output acceptance-kit-ci/counts.json
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only snapshot failed' }
+          python tools/acceptance/windows_acceptance.py check --record acceptance-kit-ci/dry-run/simulated-record.json --output acceptance-kit-ci/dry-result.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dry-run validation failed' }
+          python tools/acceptance/windows_acceptance.py check --record acceptance-kit-ci/dry-run/record.json --output acceptance-kit-ci/pending-result.json
+          if ($LASTEXITCODE -ne 2) { throw 'Pending evidence did not fail closed' }
+          git rev-parse HEAD | Out-File -Encoding utf8 acceptance-kit-ci/source-sha.txt
+      - name: Preserve acceptance tool evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-integration-kit-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            acceptance-kit-ci/tests.log
+            acceptance-kit-ci/source-sha.txt
+            acceptance-kit-ci/counts.json
+            acceptance-kit-ci/dry-result.json
+            acceptance-kit-ci/pending-result.json
+
   completeness:
     if: always()
-    needs: [windows, web]
+    needs: [windows, web, acceptance-kit]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       WINDOWS_RESULT: ${{ needs.windows.result }}
       WEB_RESULT: ${{ needs.web.result }}
+      KIT_RESULT: ${{ needs['acceptance-kit'].result }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -133,7 +187,7 @@ jobs:
       - name: Verify complete exact-head desktop union and Web result
         run: |
           python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
-          python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == 'success'"
+          python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == os.environ['KIT_RESULT'] == 'success'"
       - name: Preserve integrated evidence
         if: always()
         uses: actions/upload-artifact@v7.0.1
