@@ -73,10 +73,16 @@ class LabAgent(background_agent.BackgroundAgent):
         self.polling.device_updated.connect(self.next_round)
 
     def start(self):
-        super().start()
         if phase == "seal":
-            QTimer.singleShot(0, self.finish)
+            # Seal only after the real Agent startup status gate has allowed
+            # scheduler activation/rollover, not while its probe is pending.
+            self.registration.status_changed.connect(self.seal_when_ready)
+        super().start()
         QTimer.singleShot(8000, self.stop)
+
+    def seal_when_ready(self, _status):
+        if not self.polling.is_paused:
+            QTimer.singleShot(0, self.finish)
 
     def next_round(self, slot):
         global current

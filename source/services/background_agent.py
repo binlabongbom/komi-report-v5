@@ -105,12 +105,16 @@ class BackgroundAgent(QObject):
         applied = getattr(self.polling, 'shared_settings_applied', None)
         if applied is not None:
             applied.connect(self.registration.configuration_changed)
-        self.registration.status_changed.connect(self._apply_collection_gate)
+        self._registration_collection_ready = False
+        self.registration.status_changed.connect(self._registration_status_changed)
         self._stopping = False
         self._network_information = None
         self._last_network_reachability = QNetworkInformation.Reachability.Unknown
 
     def start(self) -> None:
+        # Match Desktop startup: persisted eligibility can be stale while the
+        # first status probe is in flight. Its completion opens this gate.
+        self._registration_collection_ready = False
         self.polling.pause("registration_status_pending")
         self.registration.start()
         self.registration.configuration_changed()
@@ -153,10 +157,24 @@ class BackgroundAgent(QObject):
             self.registration.network_recovered()
             self.polling.network_recovered()
 
+    def _registration_status_changed(self, _status: str) -> None:
+        if self._stopping:
+            return
+        self._registration_collection_ready = True
+        self._apply_collection_gate()
+
     def _apply_collection_gate(self, _status: str = "") -> None:
         if self._stopping:
             return
-        eligible, reason = self.registration.usage_eligibility()
+        if not self._registration_collection_ready:
+            self.polling.pause("registration_status_pending")
+            return
+        try:
+            eligible, reason = self.registration.usage_eligibility()
+        except Exception:
+            log.exception("cannot verify registration eligibility for agent polling")
+            self.polling.pause("registration_unavailable")
+            return
         if eligible:
             self.polling.resume()
         else:
