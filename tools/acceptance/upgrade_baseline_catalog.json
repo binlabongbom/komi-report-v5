@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "application_source": "8bf8d776713e514112c1fca09371433435677d8a",
+  "acceptance_kit": "6a856c6d0be89c1f5315a4e31a8192cf786de3dc",
+  "checked_at": "2026-12-04 20:59:13 UTC",
+  "versions": {
+    "5.2.12": {
+      "source_ref": "2e4d1a51c23ec9656664b28e9352105aa3cdd2bd",
+      "source_commit_tree": "1bc5a2ad5d89ef40784149ded3a5a4b5a3fe68c3",
+      "online_source_ref": "9f678ec4c0dcb090644ece2edc3f3ea3565e384e",
+      "online_commit_tree": "dabb44cf14299124c048e96eb97eb559b7c7f785",
+      "expected_schema": 34,
+      "fixture_kind": "exact-source-generated; not installed",
+      "release": {
+        "id": 396430261,
+        "tag": "v5.2.12",
+        "name": "KOMI Report V5.2.12 — Windows Online/Offline + Mac handoff",
+        "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.12",
+        "immutable": true,
+        "prerelease": false,
+        "published_at": "2026-09-25T09:35:57Z",
+        "technical_status": "unsigned HOLD; production approval not established"
+      },
+      "installer_assets": [
+        {
+          "id": 587885219,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe",
+          "bytes": 111577265,
+          "digest": "sha256:c8ce15c8503ac2f4a95293ae56003980f16ea08ad32052a2ef530b83d1129543",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 587884787,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe",
+          "bytes": 111581886,
+          "digest": "sha256:fb017e422432914043ac3ed9ca03edb529f285cec0757cf47e32757b0a9f7fc4",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
+      "selected_runtime_sources_equal_between_editions": true,
+      "selected_runtime_source_map_sha256": "65a8d82ae9259b7b3908478276a743bf9d80f84ccf97f30ed6f9c268abe3fb97"
+    },
+    "5.2.17": {
+      "source_ref": "af5c1f77d77a3d92454a04c26340a963e3e05835",
+      "source_commit_tree": "06455b30cf921aa7286441cf9a5c2087cdfb644a",
+      "online_source_ref": "ac0a144e8e706d9466053ad24db1f6e9c22d4a9e",
+      "online_commit_tree": "06455b30cf921aa7286441cf9a5c2087cdfb644a",
+      "expected_schema": 35,
+      "fixture_kind": "exact-source-generated; not installed",
+      "release": {
+        "id": 449714451,
+        "tag": "v5.2.17",
+        "name": "KOMI Report 5.2.17 — Online & Offline (Unsigned UAT)",
+        "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.17",
+        "immutable": true,
+        "prerelease": true,
+        "published_at": "2026-11-18T08:46:57Z",
+        "technical_status": "unsigned HOLD; production approval not established"
+      },
+      "installer_assets": [
+        {
+          "id": 762617622,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe",
+          "bytes": 111807926,
+          "digest": "sha256:e1340af900eec8aecd39d956a27cf6bd39c13346e92ed3044f1256b31c5f280e",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 762629529,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe",
+          "bytes": 111797031,
+          "digest": "sha256:3de78288613e458dadeec6c7cbb8e6ced2d6c0e791d3b3fc29ab580d7ccaa278",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
+      "selected_runtime_sources_equal_between_editions": true,
+      "selected_runtime_source_map_sha256": "b2fee0e40c06d989ad91036b8954ccf61fcc4407878732fc2d4cc956fd4a253e"
+    }
+  },
+  "text_asset_fetch": {
+    "version": "5.2.12",
+    "asset_id": 587935068,
+    "asset": "RELEASE_CONTENTS.json",
+    "result": "Connector returned404 although asset is listed in release metadata; not retried",
+    "bytes_verified": false
+  }
+}

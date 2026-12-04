@@ -1,0 +1,144 @@
+name: V5.3 integrated acceptance candidate
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-integration-candidate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows desktop shard ${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            source/requirements-windows-x64.lock.txt
+            source/requirements-dev.lock.txt
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+      - name: Check runtime and integration tooling
+        run: |
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check tools/ci tools/acceptance tools/updates --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Tooling lint failed' }
+      - name: Run full isolated desktop partition
+        run: |
+          python tools/ci/run_integration_candidate.py --shard ${{ matrix.shard }} --output candidate-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop partition failed' }
+      - name: Preserve partition evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-integration-desktop-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: candidate-ci/
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      npm_config_update_notifier: 'false'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Prepare pinned test toolchain
+        shell: bash
+        run: |
+          mkdir -p web-ci
+          npm_spec=$(node -p "JSON.parse(require('fs').readFileSync('web/package.json', 'utf8')).packageManager")
+          [[ "$npm_spec" =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          npm install --global "$npm_spec" --ignore-scripts --no-audit --no-fund
+          [[ "$(node --version)" == "v$(tr -d '\r\n' < .node-version)" ]]
+          [[ "$(npm --version)" == "${npm_spec#npm@}" ]]
+          { node --version; npm --version; git rev-parse HEAD; } > web-ci/toolchain.txt
+      - name: Install locked Web test dependencies without lifecycle scripts
+        run: npm --prefix web ci --ignore-scripts --no-fund --audit=false
+      - name: Run Web tests and TypeScript only
+        shell: bash
+        run: |
+          set -o pipefail
+          status=0
+          for script in test:security test:numeric test:report-users lint; do
+            if npm --prefix web run "$script" 2>&1 | tee "web-ci/${script//:/-}.log"; then
+              echo "$script PASS" >> web-ci/results.txt
+            else
+              echo "$script FAIL" >> web-ci/results.txt
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve Web evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-integration-web-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: web-ci/
+
+  completeness:
+    if: always()
+    needs: [windows, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WINDOWS_RESULT: ${{ needs.windows.result }}
+      WEB_RESULT: ${{ needs.web.result }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: v53-integration-desktop-*
+          path: candidate-artifacts
+      - name: Verify complete exact-head desktop union and Web result
+        run: |
+          python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
+          python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == 'success'"
+      - name: Preserve integrated evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-integration-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: integrated-ci/
