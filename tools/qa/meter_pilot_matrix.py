@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import argparse
 import sys
+import uuid
 from typing import TextIO
 
 
@@ -22,20 +23,26 @@ def expected_jobs():
             )
 
 
-def write_csv(stream: TextIO, *, smoke: bool = False) -> None:
+def write_csv(stream: TextIO, *, smoke: bool = False, pilot_id: str = "") -> None:
+    pilot_id = pilot_id or uuid.uuid4().hex[:12]
     writer = csv.writer(stream, lineterminator="\n")
     writer.writerow((
         "job_id", "day", "expected_account_track", "group", "print_sender", "paper",
-        "color", "expected_pages", "auth_type", "queue_driver_verified", "baseline_recorded",
+        "color", "expected_pages", "auth_type", "pilot_id", "sheet_job_token",
+        "queue_driver_verified", "account_track_input_method", "baseline_recorded",
         "actual_paper_pages", "printer_account_track_delta", "public_delta", "other_accounts_delta",
-        "collector_owner", "report_account_track_pages", "excel_account_track_pages", "verdict",
+        "matched_per_job_evidence", "collector_owner", "report_account_track_pages", "excel_account_track_pages", "verdict",
     ))
-    jobs = [("SMOKE-AT01", 0, "AT1", "A", "primary", "A4", "mono", 1)] if smoke else expected_jobs()
+    jobs = expected_jobs()
     for job in jobs:
-        writer.writerow((*job, "account_track", *("" for _ in range(10))))
+        if smoke and not (job[1] == 1 and job[2] in {"AT1", "AT2", "AT6", "AT7"}):
+            continue
+        writer.writerow((*job, "account_track", pilot_id, f"KOMI-{pilot_id}-{job[0]}", *("" for _ in range(12))))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smoke", action="store_true", help="One-page pre-pilot expectation only")
-    write_csv(sys.stdout, smoke=parser.parse_args().smoke)
+    parser.add_argument("--smoke", action="store_true", help="Four distinct planned Day 1 jobs; two serial jobs per sender")
+    parser.add_argument("--pilot-id", default="", help="Reuse the same nonsecret pilot ID for full and smoke worksheets")
+    options = parser.parse_args()
+    write_csv(sys.stdout, smoke=options.smoke, pilot_id=options.pilot_id)

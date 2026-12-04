@@ -73,6 +73,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed; see lint.json' }
           python -m ruff check tools/ci --select F401,F811,F821,F822,F823,F841 --output-format json --output-file desktop-ci/runner-lint.json
           if ($LASTEXITCODE -ne 0) { throw 'CI runner lint failed; see runner-lint.json' }
+      - name: Verify native batch-logon vault and generated boot task in disposable lab
+        run: |
+          & ./tools/lab/windows_boot_task_lab.ps1 -Python (Get-Command python).Source -SourceRoot (Join-Path $env:GITHUB_WORKSPACE 'source') -ResultPath (Join-Path $env:GITHUB_WORKSPACE 'desktop-ci/boot-task-lab.json')
       - name: Run isolated desktop regressions from this checkout
         env:
           DIAGNOSTIC_FILES: ${{ inputs.diagnostic_files }}
@@ -101,6 +104,7 @@ jobs:
             desktop-ci/collection.log
             desktop-ci/lint.json
             desktop-ci/runner-lint.json
+            desktop-ci/boot-task-lab.json
             desktop-ci/batch-*.json
             desktop-ci/batch-*.xml
             desktop-ci/batch-*.log

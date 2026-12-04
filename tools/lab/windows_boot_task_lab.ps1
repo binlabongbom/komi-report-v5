@@ -1,0 +1,183 @@
+param(
+    [Parameter(Mandatory = $true)][string]$Python,
+    [Parameter(Mandatory = $true)][string]$SourceRoot,
+    [Parameter(Mandatory = $true)][string]$ResultPath
+)
+
+# Only a disposable GitHub-hosted Windows runner may create this lab account/task.
+# This script never installs a service, reboots, touches a printer, or uses a
+# real account password. The generated password stays in process memory only.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
+    $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Boot-task lab requires a disposable GitHub-hosted Windows runner.'
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Boot-trigger lab registration requires runner administrator authority.'
+}
+
+$nonce = [guid]::NewGuid().ToString('N')
+$userName = 'komilab' + $nonce.Substring(0, 8)
+$taskName = 'KOMI-Boot-Lab-' + $nonce
+$labRoot = Join-Path $env:ProgramData ('KOMI-Boot-Lab-' + $nonce)
+$accountCreated = $false
+$taskCreated = $false
+$stage = 'initialization'
+$result = [ordered]@{
+    status = 'blocked'
+    source_commit = $env:GITHUB_SHA
+    hosted_disposable_runner = $true
+    actual_windows_sid = $false
+    actual_credential_manager = $false
+    password_batch_logon = $false
+    generated_boot_xml_registered = $false
+    native_cli_preflight_passed = $false
+    interactive_signin_performed = $false
+    machine_rebooted = $false
+    printer_contacted = $false
+    service_installed = $false
+    task_removed = $false
+    lab_account_removed = $false
+}
+
+function Invoke-LabTask {
+    $previous = (Get-ScheduledTaskInfo -TaskName $taskName).LastRunTime
+    Start-ScheduledTask -TaskName $taskName
+    $deadline = [datetime]::UtcNow.AddSeconds(60)
+    do {
+        Start-Sleep -Milliseconds 250
+        $task = Get-ScheduledTask -TaskName $taskName
+        $info = Get-ScheduledTaskInfo -TaskName $taskName
+        if ($info.LastRunTime -gt $previous -and $task.State -eq 'Ready') {
+            if ($info.LastTaskResult -ne 0) {
+                $script:result.last_task_result = [long]$info.LastTaskResult
+                throw 'Synthetic task action failed.'
+            }
+            return
+        }
+    } while ([datetime]::UtcNow -lt $deadline)
+    throw 'Synthetic task action did not complete within its bound.'
+}
+
+try {
+    $stage = 'create_isolated_account'
+    $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36)) + 'aA1!'
+    $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+    $user = New-LocalUser -Name $userName -Password $securePassword -AccountNeverExpires
+    $accountCreated = $true
+    $account = $env:COMPUTERNAME + '\' + $userName
+    New-Item -ItemType Directory -Path $labRoot | Out-Null
+    $acl = Get-Acl -LiteralPath $labRoot
+    $acl.SetAccessRuleProtection($true, $false)
+    $inheritance = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $propagation = [Security.AccessControl.PropagationFlags]::None
+    foreach ($entry in @(
+        @($identity.User, [Security.AccessControl.FileSystemRights]::FullControl),
+        @([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), [Security.AccessControl.FileSystemRights]::FullControl),
+        @($user.SID, [Security.AccessControl.FileSystemRights]::Modify)
+    )) {
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $entry[0], $entry[1], $inheritance, $propagation, [Security.AccessControl.AccessControlType]::Allow)
+        $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $labRoot -AclObject $acl
+    Copy-Item -LiteralPath $SourceRoot -Destination (Join-Path $labRoot 'source') -Recurse
+    $fixture = Join-Path $labRoot 'fixture.py'
+    @'
+import os
+from pathlib import Path
+import secrets
+import sys
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / 'source'))
+os.environ['KOMI_DB_PATH'] = str(root / 'synthetic.sqlite3')
+os.environ['KOMI_APP_HOME'] = str(root / 'runtime')
+os.environ['KOMI_DISCOVERY_DISABLED'] = '1'
+from database import init_db
+from runtime_config import save_runtime_database_path
+from services.device_config import DeviceConfig, DeviceConfigRepository
+from services import windows_boot_collector as boot
+
+if sys.argv[2] == 'prepare':
+    init_db()
+    save_runtime_database_path(root / 'synthetic.sqlite3')
+    repository = DeviceConfigRepository()
+    repository.replace_all([DeviceConfig(0, 'Synthetic Lab', '192.0.2.10', password=secrets.token_urlsafe(24))])
+    raise SystemExit(boot.main(['--export-task', str(root / 'collector.boot-task.xml'),
+                               '--database', str(root / 'synthetic.sqlite3')]))
+if sys.argv[2] == 'cleanup':
+    DeviceConfigRepository().delete_credential('192.0.2.10')
+    raise SystemExit(0)
+raise SystemExit(2)
+'@ | Set-Content -LiteralPath $fixture -Encoding utf8
+
+    $stage = 'prepare_account_vault_in_batch_logon'
+    $prepare = New-ScheduledTaskAction -Execute $Python -Argument ('"' + $fixture + '" "' + $labRoot + '" prepare') -WorkingDirectory $labRoot
+    $trigger = New-ScheduledTaskTrigger -Once -At ([datetime]::Now.AddHours(1))
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $taskName -Action $prepare -Trigger $trigger -Settings $settings -User $account -Password $password -RunLevel Limited | Out-Null
+    $taskCreated = $true
+    Invoke-LabTask
+    $result.actual_windows_sid = $true
+    $result.actual_credential_manager = $true
+    $result.password_batch_logon = $true
+
+    $stage = 'import_generated_boot_definition'
+    [xml]$definition = Get-Content -LiteralPath (Join-Path $labRoot 'collector.boot-task.xml') -Raw
+    $namespace = [Xml.XmlNamespaceManager]::new($definition.NameTable)
+    $namespace.AddNamespace('t', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    $logon = $definition.SelectSingleNode('//t:Principal/t:LogonType', $namespace)
+    $owner = $definition.SelectSingleNode('//t:Principal/t:UserId', $namespace)
+    $bootTrigger = $definition.SelectSingleNode('//t:BootTrigger', $namespace)
+    if ($logon.InnerText -ne 'Password' -or $owner.InnerText -ne [string]$user.SID -or -not $bootTrigger) {
+        throw 'Generated task does not bind the expected boot trigger/account.'
+    }
+    # Register the generated BootTrigger/Password XML. Replace ONLY the action
+    # mode with read-only --check: no reboot or printer connection in this lab.
+    $arguments = $definition.SelectSingleNode('//t:Exec/t:Arguments', $namespace)
+    if ($arguments.InnerText -notmatch '\s--run\s') { throw 'Expected run action missing.' }
+    $arguments.InnerText = $arguments.InnerText -replace '\s--run\s', ' --check '
+    Register-ScheduledTask -TaskName $taskName -Xml $definition.OuterXml -User $account -Password $password -Force | Out-Null
+    $result.generated_boot_xml_registered = $true
+
+    $stage = 'native_cli_vault_check_in_new_batch_logon'
+    Invoke-LabTask
+    $result.native_cli_preflight_passed = $true
+
+    $stage = 'delete_synthetic_vault_credential'
+    $cleanup = New-ScheduledTaskAction -Execute $Python -Argument ('"' + $fixture + '" "' + $labRoot + '" cleanup') -WorkingDirectory $labRoot
+    Register-ScheduledTask -TaskName $taskName -Action $cleanup -Trigger $trigger -Settings $settings -User $account -Password $password -RunLevel Limited -Force | Out-Null
+    Invoke-LabTask
+    $result.status = 'passed'
+} catch {
+    # Do not emit exception text, generated account identity or credentials.
+    $result.failed_stage = $stage
+    $result.error_type = $_.Exception.GetType().FullName
+    $result.error_hresult = $_.Exception.HResult
+} finally {
+    if ($taskCreated) {
+        try {
+            Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+            $result.task_removed = $true
+        } catch { $result.status = 'blocked' }
+    }
+    if ($accountCreated) {
+        try {
+            Remove-LocalUser -SID $user.SID
+            $result.lab_account_removed = $true
+        } catch { $result.status = 'blocked' }
+    }
+    if (Test-Path -LiteralPath $labRoot) {
+        try { Remove-Item -LiteralPath $labRoot -Recurse -Force } catch { $result.status = 'blocked' }
+    }
+    $password = $null
+    $securePassword = $null
+    $destination = [IO.Path]::GetFullPath($ResultPath)
+    New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($destination)) -Force | Out-Null
+    $result | ConvertTo-Json | Set-Content -LiteralPath $destination -Encoding utf8
+}
+if ($result.status -ne 'passed') { throw 'Disposable boot-task lab failed; see static result evidence.' }

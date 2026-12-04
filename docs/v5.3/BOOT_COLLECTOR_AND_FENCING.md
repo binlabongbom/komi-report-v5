@@ -149,18 +149,30 @@ to force a pass. Confirm both approved VM environments, matching model driver,
 queue, account binding, trusted HTTPS and complete before/after counter baseline
 before any real print is sent. Use files with no customer data.
 
-First run one smoke page under AT1; its Account Track Counter must rise by one
-while Public and all other accounts do not rise. This smoke page is day 0 and is
-not part of the 50-page pilot. Only after that gate, use five days of ten one-page
-jobs: five from each VM, AT1–AT5 and AT6–AT10 alternating sender groups each day.
-Compare physical paper, device Account Track Counter, report and Excel, retaining
-collector ownership during takeover. Never substitute a synthetic pass for this.
+Read the live Account Track Input Method without changing it before assuming
+blank password fields are accepted. Start with four **planned Day 1** one-page
+jobs: primary sends AT1 then AT2; standby sends AT6 then AT7. Send serially and
+capture evidence after each job before the next one. Print the unique worksheet
+`sheet_job_token` on the page and in the driver job title. Match each job in Job
+List or prove its exact per-account **Print** counter difference, while retaining
+Public and every other account baseline without clearing counters. Equal final
+one-page totals alone cannot detect swapped accounts.
 
-`tools/qa/meter_pilot_matrix.py` emits 50 planned rows, or `--smoke` emits one
-planned row, with explicit `account_track`, driver/queue and baseline gates, Public
-and other-account delta fields. All observed results/verdicts start blank. It
-does not issue print jobs. TLS trust, the second VM's availability, driver/queue
-confirmation and real account counter validation remain physical lab blockers.
+These four successful jobs already belong to the 50-page schedule; do not add
+another smoke allocation or print them again. Record failed/retried attempts
+separately so they cannot silently inflate the counted schedule. Continue the
+five-day plan only after the per-job gate: ten one-page jobs per day, five from
+each VM, AT1–AT5 and AT6–AT10 alternating sender groups. Compare physical paper,
+device Account Track Counter, report and Excel. Log sender VM separately from
+the active Collector writer during takeover. Never substitute a synthetic pass.
+
+`tools/qa/meter_pilot_matrix.py` emits 50 planned rows; `--smoke` selects the four
+Day 1 rows above. Reuse `--pilot-id <nonsecret label>` on both exports so their
+sheet/job tokens agree. The worksheet has explicit Account Track Input Method,
+driver/queue, baseline and matched-per-job evidence fields, Public/other-account
+deltas, and separate sender/collector fields. All observed results/verdicts start
+blank. It does not issue print jobs. TLS trust, driver/account binding, baseline
+and isolated per-job counter validation remain physical lab gates.
 
 ## Release boundary
 
@@ -178,5 +190,19 @@ checked independently against device Counter, KOMI report and Excel. Its count
 and duration have not been specified; do not generate a schedule, change the MFP
 or start that round yet. Never pool its pages/results with the 50 Account Track
 pages. The primary VM's signed Konica Minolta Universal PCL v3.9.13 test queue
-and RAW port were confirmed separately without printing. The second VM is still
-unavailable; this does not remove the baseline, HTTPS and account-binding gates.
+and RAW port were confirmed separately without printing. The second VM is now connected and a separate driver worker is checking its
+permissions and queue; do not change or test that VM concurrently. No physical
+print is authorized until driver/counter evidence and isolation are ready. The
+baseline, HTTPS and account-binding gates still apply.
+
+The Windows CI workflow also runs `tools/lab/windows_boot_task_lab.ps1` only on a
+disposable GitHub-hosted runner with administrator authority. It creates a unique
+standard lab account and task using a runtime-generated password that is never
+logged or serialized. The account prepares a synthetic local DB and Windows vault,
+exports the real BootTrigger/Password XML, and runs the real CLI `--check` in a
+new Password batch logon without any interactive sign-in. Only the action mode is
+changed from `--run` to `--check`, so this test contacts no printer and does not
+reboot. It then deletes the synthetic vault credential, task, account and private
+lab directory. Only static result booleans/codes and the source SHA are uploaded.
+This isolates native task XML and cross-logon vault behavior from physical boot
+and meter collection, whose acceptance evidence is still required separately.
