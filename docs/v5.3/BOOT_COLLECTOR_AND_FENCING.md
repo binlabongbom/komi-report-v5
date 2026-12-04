@@ -88,7 +88,7 @@ meter baselines. Without signing in, prove a new meter observation is saved afte
 boot, including network/printer unavailable at boot and later recovery. Then sign
 in, open desktop during an in-flight write, close desktop into agent mode, and
 prove no overlapping writer, lost sample, duplicate posting or premature lock
-release. Test both editions. Do not shut down a production VM for this evidence.
+release. Test Online and authorized Emergency paths of the unified product. Do not shut down a production VM for this evidence.
 
 Cloud tests exercise the real CLI, Qt scheduler and SQLite save with synthetic
 printer/identity/vault. One positive collection test explicitly substitutes IPC
@@ -133,12 +133,77 @@ runtime imports, network service, deployment or SQLite schema. Tests cover:
 - coordinator outage (both fail closed), new coordinator term fencing old process;
 - backwards coordinator clock, duplicate event retry and conflicting event IDs.
 
-The model proves its transition rules only. It does not prove distributed
-consensus, crash-durable storage, TLS identity, real network partitions, or the
-existing runtime's multi-machine safety. A real coordinator, durable ingestion
-and idempotent local projection are still blocked on architecture/deployment and
-any required schema approval in the main chat. **No schema, table, column,
-migration or Schema Version is changed here.**
+The durable process lab runs with `python tools/lab/roaming_cluster_lab.py`.
+It creates a temporary local directory owned by a third coordinator process.
+Two independent collector processes communicate through OS pipes. The launcher
+binds each pipe to a member and supplies the enrolled group, serial, slot,
+settings revision and epoch. The coordinator holds an exclusive OS lock,
+persists a new term before serving, and uses its monotonic clock for expiry.
+
+The scheduler persists each planned poll ID. The coordinator checks the current
+grant and replaces its local snapshot with a flushed, durable copy before
+acknowledging a sample. A retry with the same scope, poll ID, total and observed
+time returns the original writer attribution. A changed payload for an existing
+ID is rejected. The sample's timestamp records when the collector observed it,
+including a later read after a missed poll. A restarted coordinator rejects old
+tokens and recovers both committed samples and pending poll IDs.
+
+The scenario checks two simultaneous contenders, severs a collector's pipe,
+kills that collector, advances ownership, submits a delayed stale result,
+discards a commit acknowledgement and kills the coordinator without a graceful
+shutdown. It repeats with each collector as the initial owner. Tests also
+exercise refusal of a second authority for the same directory, an interrupted
+snapshot replacement, and a corrupt ledger. A damaged ledger fails closed
+and requires recovery; never initialize an empty replacement as a takeover.
+
+The loopback mTLS integration in `tools/lab/roaming_mtls.py` uses the real
+`PeerHTTPSClient` and `PeerHTTPSServer`. The lab pins the authority certificate,
+validates its CA and hostname, and maps approved client fingerprints to members.
+Revocation, an unknown client, a claim to another member's identity, a wrong
+server pin or hostname, and a foreign scope are covered by tests. Each collector
+independently attempts to acquire or renew the bounded lease. Tests start both
+collectors, terminate the owner, and verify that the waiting process acquires
+ownership and publishes the next scheduled reading by itself in either direction.
+
+The TLS path submits the complete product `MeterReading` to the authority.
+Its configured scope, device host and enrolled writer origin bind the evidence.
+One snapshot replacement saves both the poll receipt and the immutable Web
+observation. Standbys can replay accepted events through `WebObservationStore.receive`
+into separate, already provisioned local databases. Replaying from zero twice
+leaves the reviewed baseline and one event per scheduled sample; the existing
+shared-meter view returns the same final per-user counters and timestamp on
+both copies. The lab also opens the ordinary desktop Users report snapshot and
+runs its Excel export worker against each independent database. The synthetic
+standby reverses the order of two Account Track IDs. Across the two scheduled
+readings the deltas are 2 + 1 for the first account and 1 + 6 for the second.
+Tests check the IDs, names and distinct totals in the report and re-opened
+workbooks, and check the two daily device deltas of 3 and 7. The tests use
+synthetic PKI, devices and customer-free data.
+
+The restore lab provisions an independent witness directory outside the authority
+backup tree. Each authority has a unique lineage. The witness holds an exclusive
+ownership lock and the digest of the last acknowledged authority state. For
+each transition it durably records the old and proposed digest, the authority
+persists the ledger, and the witness confirms the new digest before any ACK.
+After a crash during that transition, either exact on-disk outcome can be
+recovered. A correctly checksummed older backup is fenced. Restoring the latest
+witnessed history advances the term before serving workers. An unreachable
+witness stops scheduling, leasing and appending. Both the synthetic witness
+and ledger run on local test storage; a deployment needs an independently
+retained witness that survives restoration of the authority volume.
+
+**Acceptance remains open.** An interrupted or uncertain durable write returns
+no success. On restart, the previous or new complete snapshot determines
+whether the pending work needs collection or a duplicate submission receives
+its original acknowledgement. A physical sample that never reached durable
+storage cannot be reconstructed after a collector dies. Its poll remains
+pending and requires a new, independently timestamped reading. In particular,
+an unattended gap across midnight cannot prove the exact split of physical
+pages between the two days. Production still requires an independently
+provisioned coordinator for both VMs, enrollment and current scope revocation,
+bounded storage and backup restoration with fresh fencing terms, integration
+with the installed polling workflow, a Windows report/Excel acceptance run,
+and physical reconciliation.
 
 ## Physical Account Track pilot gate
 
@@ -176,31 +241,23 @@ and isolated per-job counter validation remain physical lab gates.
 
 ## Unified installer and release boundary
 
-Current delivery is **one Unified installer**. It starts with Online registration.
-If registration cannot complete, Emergency mode presents masked code entry.
-Successful verification grants permanent local offline use, retained in the
-account's OS vault across restart/update; it requires no repeated code entry or
-Host license exchange. The same Emergency button is present in Settings on every
-installation. Offline state is shared by the desktop and boot collector. Existing
-SQLite mode fields are reused: no table, column, migration or Schema Version is
-added. A settings flag or selecting Offline alone cannot activate the app.
+Feature development runs the Windows, web and release test suites on branch
+pushes. An acceptance build requires a separate manual request after a feature
+readiness review. Earlier packaging runs are historical lab evidence.
 
-Verification input is generated privately outside the public source checkout and
-supplied to packaging through a private build channel. No entered code, its
-origin, or real verification data is committed, logged, or shown in the UI.
-Only a validated verifier is bundled; the entered code is never bundled. The
-activation receipt is installation-bound and stays in the OS vault. A successful
-activation stops future registration/status/meter Host traffic; it waits for an
-in-flight send to drain before committing. The default path still fails closed.
-
-The foundation branch's Desktop regression runs Windows, web and release checks
-before invoking one Unified installer build. The candidate remains artifact-only
-**HOLD**, unsigned, with source SHA and SHA-256 in manifest/checksum files. It is
-not an approved signed update, production feed or customer delivery. Main is
-neither modified nor merged. Five-day physical UAT, WAL/name/Slot/Public billing,
-emergency persistence, signed/approved auto-update and backup behavior retain
-their acceptance gates. Older separate-edition artifacts are superseded and are
-not current delivery candidates.
+The single installer starts with Online registration. Emergency mode exports a
+request signed by a dedicated device key, which the Windows account stores in
+Credential Manager with local-machine persistence. The request carries a public
+key and request identity without needing printer or customer data. An authorized
+issuer returns a permanent grant bound to that request and key. The client
+checks the issuer signature against its pinned public-key bundle and proves
+possession of the local device key each time it checks the grant.
+The issuer validates the signed request with the operator-only tool
+`tools/issuer/issue_emergency_grant.py` on an authorized workstation. Its
+encrypted private key stays with the issuer. The program accepts only public
+verification keys at packaging. Retain previously approved public keys across
+upgrades to continue validating existing permanent grants. Desktop and the
+optional pre-sign-in collector run as the same Windows account.
 
 Round 2 is a separate **User Authentication** pilot after the Account Track
 round finishes. Its Windows-driver users, names/IDs and Public User must be

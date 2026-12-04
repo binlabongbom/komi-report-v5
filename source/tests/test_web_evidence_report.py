@@ -40,16 +40,28 @@ def test_bounded_explicit_request_does_not_silently_truncate(monkeypatch):
 
 def test_exports_preserve_decimal_estimates_remarks_and_escape_labels(tmp_path):
     result = project(events_for(("2026-09-18T17:00", 1000), ("2026-09-21T08:00", 1301)))
-    xlsx = tmp_path / "evidence.xlsx"
-    export_evidence_xlsx(xlsx, result, printer="=1+1", serial="SER-A", counter_label="@UNTRUSTED")
-    workbook = load_workbook(xlsx)
-    assert workbook["ขอบเขตข้อมูล"]["B1"].data_type == "s"
-    assert workbook["ขอบเขตข้อมูล"]["B1"].value == "'=1+1"
-    graph = workbook["กราฟรายวัน"]
-    assert graph["D2"].value == graph["D3"].value == 150.5
-    assert graph["E2"].value == "ประมาณการ"
-    assert "ไม่ใช่ยอดที่ยืนยัน" in workbook["ยอดตามช่วง"]["G2"].value
-    workbook.close()
+    from services.web_evidence_export import export_web_evidence
+    for language, titles in (("th", ("ขอบเขตข้อมูล", "อ่านจริง", "ยอดตามช่วง", "กราฟรายวัน")),
+                             ("en", ("Evidence scope", "Readings", "Intervals", "Daily graph"))):
+        xlsx = tmp_path / f"evidence-{language}.xlsx"
+        export_web_evidence(xlsx, result, kind="xlsx", printer="=1+1", serial="SER-A",
+            counter_label="@UNTRUSTED", language=language, cancelled=Event(), progress=lambda *_: None)
+        workbook = load_workbook(xlsx)
+        try:
+            assert tuple(workbook.sheetnames) == titles
+            summary, points, intervals, graph = (workbook[name] for name in titles)
+            assert summary["B1"].data_type == "s" and summary["B1"].value == "'=1+1"
+            assert points["A2"].value == "18/09/2026 17:00:00+07:00"
+            assert intervals["D2"].value.date() == date(2026, 9, 20)
+            assert intervals["D2"].number_format == graph["A2"].number_format == '[$-409]dd"/"mm"/"yyyy'
+            assert graph["D2"].value == graph["D3"].value == 150.5
+            assert graph["D2"].number_format == "[$-409]#,##0.##"
+            assert graph["E2"].value == ("ประมาณการ" if language == "th" else "Estimated")
+            assert ("ไม่ใช่ยอดที่ยืนยัน" if language == "th" else "exact day of usage") in intervals["G2"].value
+            assert all(cell.font.name == "Prompt" for sheet in workbook for row in sheet
+                       for cell in row if cell.value is not None)
+        finally:
+            workbook.close()
     pdf = tmp_path / "evidence.pdf"
     projection_pdf(pdf, result, title="Fixture <script> · รายงานหลักฐาน")
     assert pdf.read_bytes().startswith(b"%PDF-")

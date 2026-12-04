@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 from services.build_edition import is_offline_edition
-from services.emergency_activation import EmergencyActivation, EmergencyActivationError
+from services.emergency_activation import (
+    EmergencyActivation, EmergencyActivationError, create_emergency_request, device_identity,
+    issuer_keys, pending_request_reference, validate_emergency_request,
+)
 from services.registration_errors import SUPPORT_CODES
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -26,8 +30,10 @@ from services.installation_identity import (
 from services.offline_license import (
     VerifiedOfflineLicense,
     create_offline_request,
-    import_offline_license,
+    load_offline_license,
+    verify_offline_license,
     write_offline_request,
+    write_signed_request_file,
 )
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION
 from services.registration_envelope import runtime_platform
@@ -618,9 +624,9 @@ class V52RuntimeCoordinator(QObject):
     def set_mode(self, mode: V52Mode) -> None:
         if is_offline_edition() and mode != "offline":
             raise ValueError("Offline edition requires Offline License activation")
-        if mode == 'online' and self.emergency_active():
-            raise ValueError('Emergency mode is active')
         with registration_state_lock:
+            if mode == 'online' and self.emergency_active():
+                raise ValueError('Emergency mode is active')
             self.state_repository.set_mode(mode, now=self.clock())
             if mode == "offline":
                 self.outbox.cancel_unsent(now=self.clock())
@@ -643,6 +649,10 @@ class V52RuntimeCoordinator(QObject):
         if self.emergency_active():
             snapshot.update(mode='offline', status='emergency_offline', emergency_active=True,
                             support_code='none', next_attempt_at='', offline_license=None)
+        elif snapshot.get("mode") == "offline" and snapshot.get("status") == "offline_license":
+            eligible, reason = self.usage_eligibility()
+            if not eligible:
+                snapshot.update(status=reason, support_code=reason)
         snapshot["request_in_progress"] = bool(self._future is not None and not self._future.done())
         return snapshot
 
@@ -655,39 +665,42 @@ class V52RuntimeCoordinator(QObject):
         except (CredentialStoreError, EmergencyActivationError):
             return False
 
-    def activate_emergency(self, code: str, *, policy_loader=None) -> None:
+    def activate_emergency(self, grant_path: Path) -> None:
         """May run on a worker. No Qt timer is touched outside its owner thread."""
-        state = self._configured_state()
-        options = {} if policy_loader is None else {'policy_loader': policy_loader}
         # Existing sends hold this same lock; activation waits for their drain.
         with registration_state_lock:
-            EmergencyActivation(self.vault, **options).activate(str(state['installation_id']), code)
+            state = self._configured_state()
+            EmergencyActivation(self.vault).activate(str(state['installation_id']), grant_path)
             self.state_repository.set_mode('offline', now=self.clock())
             self.outbox.cancel_unsent(now=self.clock())
         self.status_changed.emit('emergency_offline')
 
     def usage_eligibility(self) -> tuple[bool, str]:
-        """Return whether local printer collection may run.
-
-        The air-gapped installer is its own immutable build edition.  It has no
-        Host client and therefore needs no online or file-based activation.  It
-        still requires completed local setup so an accidental empty database
-        cannot start a collector.
-        """
-
+        """Gate local collection on a verified online or installation-bound entitlement."""
         if self.emergency_active():
             return True, 'emergency_offline'
-        if is_offline_edition():
-            state = self.state_repository.internal()
-            if state is None or state["mode"] != "offline":
-                return False, "not_configured"
-            return True, "offline_edition"
         eligible, reason = self.state_repository.usage_eligibility(now=self.clock())
         if not eligible:
-            return eligible, reason
-        state = self.state_repository.internal()
-        if state is None or state["mode"] != "online":
-            return eligible, reason
+            return False, reason
+        state = self._configured_state()
+        if state["mode"] == "offline":
+            # The historical database retained only unsigned metadata. Reimport
+            # the signed v1 license to prove a time-limited grant after upgrade.
+            try:
+                identity = load_or_create_installation_identity(self.vault, str(state["installation_id"]), create_if_missing=False)
+                stored = self.state_repository.signed_offline_record()
+                if not stored:
+                    return False, "offline_license_required"
+                verified = verify_offline_license(stored["license"], identity=identity,
+                    request_payload=stored["request"], host_public_keys=issuer_keys(),
+                    now=self.clock(), adapter=self.adapter)
+            except (ValueError, OSError, TypeError, AttributeError, KeyError, RecursionError, CredentialStoreError):
+                return False, "offline_license_required"
+            if verified.license_id != state["offline_license_id"]:
+                return False, "offline_license_required"
+            return True, "offline_license"
+        if is_offline_edition():
+            return False, "offline_license_required"
         try:
             token = self.vault.load(
                 installation_token_reference(str(state["installation_id"]))
@@ -697,6 +710,16 @@ class V52RuntimeCoordinator(QObject):
         if not token:
             return False, "installation_token_unavailable"
         return True, reason
+
+    def create_emergency_request(self, path: Path) -> Path:
+        with registration_state_lock:
+            install_id = str(self._configured_state()["installation_id"])
+            identity = device_identity(self.vault, install_id, create_if_missing=True)
+            request = create_emergency_request(identity, request_id=str(uuid4()), created_at=_iso(self.clock()))
+            written = write_signed_request_file(path, request, validate=validate_emergency_request)
+            digest = hashlib.sha256(self.adapter.canonical_bytes(request)).hexdigest()
+            self.vault.save(pending_request_reference(install_id), digest)
+            return written
 
     def create_offline_request(self, path: Path) -> Path:
         state = self._configured_state()
@@ -745,14 +768,16 @@ class V52RuntimeCoordinator(QObject):
         request = self.state_repository.offline_request()
         if request is None:
             raise ValueError("Create an Offline License request before importing a license")
-        verified = import_offline_license(
-            path,
-            identity=self.processor._identity(state),
-            request_payload=request,
-            host_public_keys=host_public_keys,
-            now=self.clock(),
-            adapter=self.adapter,
-        )
+        try:
+            trusted = issuer_keys()
+        except EmergencyActivationError:
+            raise OfflineLicenseConfigurationError("Offline License issuer is not configured") from None
+        # Legacy callers provide a key map; it cannot introduce trust anchors.
+        keys = {kid: key for kid, key in trusted.items() if host_public_keys.get(kid) == key}
+        payload = load_offline_license(path)
+        identity = load_or_create_installation_identity(self.vault, str(state["installation_id"]), create_if_missing=False)
+        verified = verify_offline_license(payload, identity=identity, request_payload=request,
+            host_public_keys=keys, now=self.clock(), adapter=self.adapter)
         devices = request.get("selected_devices")
         with registration_state_lock:
             self.state_repository.save_offline_license(
@@ -760,6 +785,7 @@ class V52RuntimeCoordinator(QObject):
                 expires_at=verified.expires_at,
                 kid=verified.kid,
                 bound_devices=list(devices) if isinstance(devices, list) else [],
+                signed_record={"request": request, "license": payload},
                 now=self.clock(),
             )
             self.outbox.cancel_unsent(now=self.clock())

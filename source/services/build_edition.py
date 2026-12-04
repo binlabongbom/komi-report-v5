@@ -8,6 +8,7 @@ The legacy offline profile is retained for installed-package compatibility.
 No environment variable or customer setting can switch editions at runtime.
 """
 BUILD_EDITION = "normal"
+EMERGENCY_TRUST_BUNDLE_SHA256 = ""
 
 
 def is_offline_edition() -> bool:

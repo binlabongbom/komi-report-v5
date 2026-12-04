@@ -128,7 +128,7 @@ def validate_parser_json(path: str) -> list:
 #   QStackedWidget — ซ้อนหลาย Widget ไว้แต่แสดงทีละอัน (ใช้สลับหน้า)
 #   QScrollArea    — ห่อ Widget ให้เลื่อน scroll ได้ถ้าเนื้อหายาวเกิน
 from PyQt6.QtCore import QSize, Qt, QTimer  # ค่าคงที่ของ Qt เช่น alignment, cursor shape
-from PyQt6.QtGui import QAction, QCloseEvent, QFont, QPixmap  # QFont = ฟอนต์, QPixmap = รูปภาพ
+from PyQt6.QtGui import QAction, QCloseEvent, QPixmap
 from PyQt6.QtNetwork import QNetworkInformation
 from ui.quit_confirmation import confirm_meter_collection_exit
 from PyQt6.QtWidgets import (
@@ -152,14 +152,13 @@ from PyQt6.QtWidgets import (
 )
 
 from ui.numeric_inputs import configure_numeric_locale
+from ui.styles.typography import configure_application_font
 from config import (
     APP_TITLE,
     APP_VER,
     LOGO_FILENAME,
 )
 from ui.styles.tokens import (
-    DEFAULT_FONT_NAME,
-    DEFAULT_FONT_SIZE,
     F_LG,
     F_MD,
     F_SM,
@@ -1506,6 +1505,7 @@ if __name__ == "__main__":
     # QApplication ต้องสร้างก่อนสิ่งอื่นใดทั้งหมด
     configure_numeric_locale()
     app = QApplication(sys.argv)
+    configure_application_font(app)
     configure_qt_application_identity(app, version=APP_VER)
     app.setWindowIcon(load_application_icon())
     install_button_system(app)
@@ -1529,9 +1529,6 @@ if __name__ == "__main__":
         instance_guard.release()
         sys.exit(1)
     _install_excepthook()
-
-    # กำหนดฟอนต์ default ให้ทุก widget ที่ไม่ได้ set font เอง
-    app.setFont(QFont(DEFAULT_FONT_NAME, DEFAULT_FONT_SIZE))
 
     # เปิดใช้ High DPI icon ถ้า Qt version นั้นรองรับ
     try:
@@ -1579,6 +1576,8 @@ if __name__ == "__main__":
                 win._startup_refresh_pending = False
                 win._refresh_all()
             win.start_background_services()
+            from ui.update_panel import start_automatic_checks
+            start_automatic_checks(win)
             if "--open-web" in sys.argv:
                 win._open_web_report()
 

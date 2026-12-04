@@ -24,7 +24,6 @@ from PyQt6.QtWidgets import (
 from database import get_cfg, get_db_path, set_cfg
 from i18n import get_language, tr, translate_text
 from services.autostart import configure_autostart
-from services.build_edition import is_offline_edition
 from services.desktop_shortcuts import create_desktop_shortcuts
 from services.device_config import DeviceConfigRepository
 from services.peer_sync_authorization import (
@@ -592,30 +591,8 @@ class PageFleetSettings(QWidget):
         mode = str(snapshot.get("mode") or "online")
         effective_status = str(snapshot.get("status") or "not_configured")
         self.registration_section.emergency_button.setEnabled(not snapshot.get('emergency_active', False))
-        if is_offline_edition():
-            self.registration_summary.setText(
-                tr(
-                    "Offline Installation · พร้อมอ่าน SNMP และใช้งานภายในเครื่องโดยไม่ติดต่อ Host",
-                    "Offline Installation · local SNMP collection is ready without Host access",
-                )
-            )
-            self.registration_summary.setToolTip("")
-            self.registration_retry_button.setVisible(False)
-            self.registration_privacy_button.setVisible(False)
-            self.registration_notice_accept.setVisible(False)
-            for control in (self.registration_online_mode, self.registration_offline_mode):
-                control.setVisible(False)
-            self.offline_request_button.setVisible(False)
-            self.offline_import_button.setVisible(False)
-            self.offline_license_summary.setVisible(False)
-            self.registration_support_detail.setText(
-                tr(
-                    "Edition: Offline Installation · Host traffic: disabled · Local collection: enabled",
-                    "Edition: Offline Installation · Host traffic: disabled · Local collection: enabled",
-                )
-            )
-            return
         labels = {
+            "offline_license_required": tr("กรุณานำเข้าไฟล์อนุมัติที่ลงนามสำหรับเครื่องนี้", "Import the signed authorization issued for this computer"),
             'emergency_offline': tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'),
             "not_configured": tr("ยังไม่ได้ตั้งค่า", "Not configured"),
             "waiting_for_internet": tr("รออินเทอร์เน็ต", "Waiting for internet"),
@@ -676,8 +653,8 @@ class PageFleetSettings(QWidget):
         )
         self.registration_retry_button.setEnabled(mode == "online")
         self.registration_retry_button.setText(tr("ลองส่งอีกครั้ง", "Retry"))
-        offline_ui_visible = OFFLINE_ACTIVATION_ENABLED and mode == "offline" and not snapshot.get('emergency_active', False)
-        self.offline_request_button.setVisible(offline_ui_visible)
+        offline_ui_visible = (OFFLINE_ACTIVATION_ENABLED or bool(snapshot.get("offline_license"))) and mode == "offline" and not snapshot.get('emergency_active', False)
+        self.offline_request_button.setVisible(offline_ui_visible and OFFLINE_ACTIVATION_ENABLED)
         self.offline_import_button.setVisible(offline_ui_visible)
         self.offline_license_summary.setVisible(offline_ui_visible)
         license_metadata = snapshot.get("offline_license")
@@ -818,7 +795,7 @@ class PageFleetSettings(QWidget):
         self._emergency_dialog.open()
 
     def _import_offline_license(self) -> None:
-        if not OFFLINE_ACTIVATION_ENABLED:
+        if not OFFLINE_ACTIVATION_ENABLED and not self._registration_service().snapshot().get("offline_license"):
             return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,

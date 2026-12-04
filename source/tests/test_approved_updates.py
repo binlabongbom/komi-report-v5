@@ -1,0 +1,421 @@
+"""Local signed update checks and WAL-aware recovery without executing a binary."""
+from __future__ import annotations
+
+import base64
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import shutil
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from database import get_db_path
+from services import update_service as updates
+
+
+def put(db, row):
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("INSERT INTO settings(key,value) VALUES (?,?)", ("uat.update." + row, row))
+        conn.commit()
+
+
+def rows(db):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        return [r[0] for r in conn.execute("SELECT value FROM settings WHERE key LIKE 'uat.update.%' ORDER BY rowid")]
+
+
+def schema(db):
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        return (conn.execute("PRAGMA user_version").fetchone(),
+                conn.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
+
+
+class Fixture:
+    def __init__(self, tmp):
+        self.db = Path(get_db_path())
+        self.signer = Ed25519PrivateKey.generate()
+        self.publisher = Ed25519PrivateKey.generate()
+        self.raw = b"synthetic inert update fixture"
+        self.manifest = tmp / "approved.json"
+        self.artifact = tmp / "KOMI_Report_V5_3_1_Windows_x64_Unified_Installer.exe"
+        self.artifact.write_bytes(self.publisher.sign(self.raw) + self.raw)
+        self.release = {
+            "product": updates.PRODUCT, "platform": updates.TARGET, "decision": "approved",
+            "version": "5.3.1", "source_commit": "a" * 40, "expires_at": "2030-01-01T00:00:00Z",
+            "sha256": hashlib.sha256(self.artifact.read_bytes()).hexdigest(), "bytes": self.artifact.stat().st_size,
+        }
+        self.write_manifest()
+        put(self.db, "original")
+        publisher_pin = hashlib.sha256(self.publisher.public_key().public_bytes_raw()).hexdigest()
+        self.policy = updates.UpdatePolicy(self.signer.public_key().public_bytes_raw(), publisher_pin, self.manifest)
+        self.manager = updates.UpdateManager(self.db, self.policy, current="5.2.18",
+                                             publisher_check=self.check_publisher, clock=self.now)
+
+    @staticmethod
+    def now():
+        return datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+    def check_publisher(self, path, fingerprint):
+        payload = path.read_bytes()
+        pub = self.publisher.public_key()
+        assert hashlib.sha256(pub.public_bytes_raw()).hexdigest() == fingerprint
+        try:
+            pub.verify(payload[:64], payload[64:])
+        except InvalidSignature as exc:
+            raise updates.UpdateBlocked("untrusted_publisher") from exc
+
+    def write_manifest(self, signer=None):
+        signed = b"KOMI Approved Update v1\0" + json.dumps(
+            self.release, sort_keys=True, separators=(",", ":")
+        ).encode("ascii")
+        signature = (signer or self.signer).sign(signed)
+        self.manifest.write_text(json.dumps({"release": self.release, "signature": base64.b64encode(signature).decode()}))
+
+
+@pytest.fixture
+def candidate(tmp_path, isolated_database):
+    before = schema(Path(get_db_path()))
+    fixture = Fixture(tmp_path)
+    yield fixture
+    assert schema(fixture.db) == before
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("decision", "pending"), ("platform", "other"), ("product", "another product"),
+    ("expires_at", "2026-12-01T00:00:00Z"), ("version", "5.2.18"), ("version", "5.02.18"),
+    ("version", "../escape"), ("sha256", "0" * 64), ("bytes", True), ("bytes", 1),
+    ("url", "not-accepted"),
+])
+def test_invalid_approval_or_artifact_cannot_reach_backup_or_adapter(candidate, field, value, monkeypatch):
+    candidate.release[field] = value
+    candidate.write_manifest()
+    monkeypatch.setattr(updates, "backup_database", lambda *args: pytest.fail("backup called"))
+    candidate.manager.maintenance = lambda: pytest.fail("maintenance called")
+    with pytest.raises(updates.UpdateBlocked):
+        candidate.manager.prepare()
+    assert not candidate.manager.ready.exists()
+    assert rows(candidate.db) == ["original"]
+
+
+def test_untrusted_manifest_or_publisher_cannot_stage(candidate):
+    candidate.write_manifest(Ed25519PrivateKey.generate())
+    with pytest.raises(updates.UpdateBlocked, match="invalid_approval"):
+        candidate.manager.prepare()
+    candidate.artifact.write_bytes(Ed25519PrivateKey.generate().sign(candidate.raw) + candidate.raw)
+    candidate.release["sha256"] = hashlib.sha256(candidate.artifact.read_bytes()).hexdigest()
+    candidate.write_manifest()
+    with pytest.raises(updates.UpdateBlocked, match="untrusted_publisher"):
+        candidate.manager.prepare()
+    assert not candidate.manager.ready.exists()
+
+
+def test_missing_policy_fails_closed_without_local_io(candidate):
+    assert updates.configured_policy() is None
+    candidate.manager.policy = None
+    with pytest.raises(updates.UpdateBlocked, match="policy_unavailable"):
+        candidate.manager.prepare()
+    assert not candidate.manager.root.exists()
+
+
+def test_prepare_uses_wal_snapshot_is_idempotent_and_withdraw_keeps_backup(candidate):
+    with closing(sqlite3.connect(candidate.db)) as keeper:
+        assert keeper.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        keeper.execute("PRAGMA wal_autocheckpoint=0")
+        keeper.execute("INSERT INTO settings(key,value) VALUES('uat.update.wal-row','wal-row')")
+        keeper.commit()
+        assert Path(str(candidate.db) + "-wal").exists()
+        manager = candidate.manager
+        assert manager.prepare() == manager.prepare() == "5.3.1"
+        assert rows(manager.ready / "preview/database.sqlite3") == ["original", "wal-row"]
+        with pytest.raises(updates.UpdateBlocked, match="native_apply_unavailable"):
+            manager.apply()
+        manager.cancel()
+        assert not manager.ready.exists()
+        assert rows(next(manager.root.glob("withdrawn-*/preview/database.sqlite3"))) == rows(candidate.db)
+        candidate.manifest.write_text(json.dumps(json.loads(candidate.manifest.read_bytes()), indent=2))
+        with pytest.raises(updates.UpdateBlocked, match="release_withdrawn"):
+            manager.prepare(automatic=True)
+
+
+def test_backup_failure_never_publishes_prepared_release(candidate, monkeypatch):
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(updates, "backup_database", full)
+    with pytest.raises(OSError):
+        candidate.manager.prepare()
+    assert not candidate.manager.ready.exists()
+    assert rows(candidate.db) == ["original"]
+
+
+class Maintenance:
+    """Exclusive test adapter with durable-version stand-in and an inert installer."""
+    def __init__(self, fixture):
+        self.db = fixture.db
+        self.program = fixture.db.parent / "installed-version.txt"
+        self.previous = "5.2.18"
+        self.program.write_text(self.previous)
+        self.quiet = True
+        self.held = False
+        self.blocked = False
+        self.failure = None
+        self.install_calls = 0
+
+    @contextmanager
+    def session(self):
+        assert not self.held
+        self.held = True
+        try:
+            yield self
+        finally:
+            self.held = False
+
+    def assert_quiescent(self):
+        if not (self.held and self.quiet):
+            raise updates.UpdateBlocked("active_writer")
+
+    def verified_rollback_version(self):
+        self.assert_quiescent()
+        return self.previous
+
+    def block_restart_until_recovery(self):
+        self.blocked = True
+
+    def allow_restart(self):
+        self.blocked = False
+
+    def install(self, artifact, version):
+        self.assert_quiescent()
+        assert self.blocked and artifact.is_file()
+        self.install_calls += 1
+        self.program.write_text(version)
+        put(self.db, "install-change")
+        if self.failure == "lost-drain":
+            self.quiet = False
+            raise RuntimeError("maintenance lost")
+        if self.failure == "crash":
+            raise KeyboardInterrupt()
+        if self.failure == "failed":
+            raise RuntimeError("installation failed")
+
+    def verify_installed(self, version):
+        assert self.program.read_text() == version
+
+    def restore_previous_program(self, version):
+        assert self.blocked
+        self.assert_quiescent()
+        self.program.write_text(version)
+
+
+@pytest.mark.parametrize("failure", [None, "failed", "crash", "lost-drain"])
+def test_apply_and_recovery_through_same_manager_preserve_rows_since_prepare(candidate, failure):
+    manager = candidate.manager
+    manager.prepare()
+    put(candidate.db, "printed-after-prepare")
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    session.failure = failure
+    if failure is None:
+        manager.apply()
+        assert session.program.read_text() == "5.3.1"
+        assert rows(candidate.db) == ["original", "printed-after-prepare", "install-change"]
+    else:
+        if failure == "failed":
+            with pytest.raises(RuntimeError, match="installation failed"):
+                manager.apply()
+        else:
+            with pytest.raises((KeyboardInterrupt, updates.UpdateBlocked)):
+                manager.apply()
+            assert session.blocked
+            assert rows(candidate.db) == ["original", "printed-after-prepare", "install-change"]
+            session.quiet = True
+            restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.2.18",
+                                              publisher_check=candidate.check_publisher, clock=candidate.now,
+                                              maintenance=session.session)
+            restarted.recover()
+        assert session.program.read_text() == "5.2.18"
+        assert rows(candidate.db) == ["original", "printed-after-prepare"]
+    assert not manager.ready.exists() and not session.blocked
+    assert session.install_calls == 1
+    assert "printed-after-prepare" in rows(next(manager.root.glob("*/recovery/*/database.sqlite3")))
+
+
+def test_prepared_tamper_and_active_writer_do_not_reach_installer(candidate):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    session.quiet = False
+    with pytest.raises(updates.UpdateBlocked, match="active_writer"):
+        manager.apply()
+    session.quiet = True
+    (manager.ready / candidate.artifact.name).write_bytes(b"changed")
+    with pytest.raises(updates.UpdateBlocked, match="artifact_digest_mismatch"):
+        manager.apply()
+    assert session.install_calls == 0 and rows(candidate.db) == ["original"]
+
+
+def test_normal_app_check_timer_provisions_only_approved_source(candidate, monkeypatch):
+    from PyQt6.QtCore import QEventLoop, QTimer
+    from PyQt6.QtWidgets import QApplication, QWidget
+    from ui import update_panel
+
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
+    mode = ["online"]
+    window.registration = SimpleNamespace(snapshot=lambda: {"mode": mode[0]})
+    update_panel.start_automatic_checks(window)
+    assert not hasattr(window, "_approved_release_timer")
+    monkeypatch.setattr(update_panel, "configured_policy", lambda: candidate.policy)
+    monkeypatch.setattr(update_panel, "get_db_path", lambda: candidate.db)
+    monkeypatch.setattr(update_panel, "UpdateManager", lambda *args: candidate.manager)
+    panel = update_panel.UpdatePanel(window, registration=window.registration)
+    assert panel.check.isEnabled()
+    update_panel.start_automatic_checks(window)
+    timer = window._approved_release_timer
+    assert timer.isActive()
+    loop = QEventLoop()
+    outcomes = []
+    def finished(version, success):
+        outcomes.append((version, success))
+        loop.quit()
+    timer.parent().completed.connect(finished)
+    QTimer.singleShot(10000, loop.quit)
+    loop.exec()
+    assert outcomes == [("5.3.1", True)] and candidate.manager.ready.is_dir()
+    mode[0] = "offline"
+    timer.timeout.emit()
+    assert outcomes[-1] == ("policy_unavailable", False)
+    timer.stop()
+    panel.checks.completed.connect(finished)
+    panel.cancel.click()
+    QTimer.singleShot(10000, loop.quit)
+    loop.exec()
+    assert outcomes[-1] == ("", True) and not candidate.manager.ready.exists()
+    window.close()
+    app.processEvents()
+
+def test_prepared_release_is_rechecked_for_expiry_before_maintenance(candidate):
+    manager = candidate.manager
+    manager.prepare()
+    manager.clock = lambda: datetime(2031, 1, 1, tzinfo=timezone.utc)
+    manager.maintenance = lambda: pytest.fail("expired approval reached maintenance")
+    with pytest.raises(updates.UpdateBlocked, match="expired_or_not_newer"):
+        manager.apply()
+    assert manager.ready.is_dir() and rows(candidate.db) == ["original"]
+
+
+def test_overlapping_automatic_and_manual_checks_publish_one_snapshot(candidate):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, finish = Event(), Event()
+    def hold_signature_check(path, publisher):
+        entered.set()
+        assert finish.wait(10)
+        candidate.check_publisher(path, publisher)
+    manager = candidate.manager
+    manager.publisher_check = hold_signature_check
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(manager.prepare, automatic=True)
+        try:
+            assert entered.wait(10)
+            with pytest.raises(updates.UpdateBlocked, match="another_update_is_running"):
+                manager.prepare()
+        finally:
+            finish.set()
+        assert first.result(timeout=10) == "5.3.1"
+    assert len(list(manager.root.glob("*/preview/database.sqlite3"))) == 1
+
+
+@pytest.mark.parametrize("tamper", ["snapshot", "previous"])
+def test_recovery_rejects_corrupt_backup_or_unapproved_rollback_program(candidate, tamper):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    session.failure = "crash"
+    with pytest.raises(KeyboardInterrupt):
+        manager.apply()
+    if tamper == "snapshot":
+        snapshot = next(manager.ready.glob("recovery/*/database.sqlite3"))
+        put(snapshot, "tampered")
+    else:
+        state = manager._state()
+        state["previous"] = "5.0.0"
+        (manager.ready / "state.json").write_text(json.dumps(state))
+    with pytest.raises(updates.UpdateBlocked):
+        manager.recover()
+    assert session.blocked and session.program.read_text() == "5.3.1"
+    assert rows(candidate.db) == ["original", "install-change"]
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+    or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows",
+    reason="requires a disposable GitHub-hosted Windows runner and its native certificate store",
+)
+def test_native_authenticode_matches_embedded_microsoft_signer_and_rejects_changed_copy(tmp_path):
+    # Find an OS-supplied binary with an actual embedded signing certificate.
+    # Trust and signer identity are obtained independently from the test fixture.
+    system_root = Path(os.environ["SystemRoot"])
+    shell = system_root / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    query = r"""
+$ErrorActionPreference = 'Stop'
+$sys = [Environment]::SystemDirectory
+$preferred = @(
+    "$PSHOME\powershell.exe", "$sys\winload.exe", "$sys\ntoskrnl.exe",
+    "$sys\winload.efi", "$env:SystemRoot\Boot\EFI\bootmgfw.efi",
+    "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe"
+)
+$paths = $preferred + @([IO.Directory]::EnumerateFiles($sys, '*.exe'))
+foreach ($path in $paths) {
+    if (-not [IO.File]::Exists($path) -or ([IO.FileInfo]::new($path)).Length -gt (32 * 1024 * 1024)) { continue }
+    try { $embedded = [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($path) }
+    catch [Security.Cryptography.CryptographicException] { continue }
+    try {
+        if ($embedded.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') { continue }
+        $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $path
+        if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) { continue }
+        if ($embedded.GetCertHashString() -ne $sig.SignerCertificate.Thumbprint) { continue }
+        $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($sig.SignerCertificate.RawData)
+        [Console]::Write((@{ path = $path; publisher = [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant() } | ConvertTo-Json -Compress))
+        exit 0
+    } finally { $embedded.Dispose() }
+}
+throw 'No Windows system binary with a trusted embedded Microsoft signature was found'
+"""
+    evidence = subprocess.run(
+        [str(shell), "-NoProfile", "-NonInteractive", "-Command", query], check=True,
+        capture_output=True, timeout=120, env={**os.environ, "PSModulePath": str(shell.parent / "Modules")},
+    )
+    selected = json.loads(evidence.stdout)
+    signed = Path(selected["path"]).resolve(strict=True)
+    assert signed.is_relative_to(system_root.resolve(strict=True))
+    pin = selected["publisher"]
+    assert len(pin) == 64
+    updates._authenticode(signed, pin)
+    wrong_pin = ("0" if pin[0] != "0" else "1") + pin[1:]
+    with pytest.raises(updates.UpdateBlocked, match="untrusted_publisher"):
+        updates._authenticode(signed, wrong_pin)
+
+    altered = tmp_path / ("changed-copy" + signed.suffix)
+    shutil.copyfile(signed, altered)
+    # A reserved byte of the DOS header is covered by Authenticode. Change only
+    # the disposable copy; neither the original nor the copy is executed.
+    with altered.open("r+b") as handle:
+        assert handle.read(2) == b"MZ"
+        handle.seek(32)
+        original = handle.read(1)
+        handle.seek(32)
+        handle.write(bytes([original[0] ^ 1]))
+    with pytest.raises(updates.UpdateBlocked, match="untrusted_publisher"):
+        updates._authenticode(altered, pin)

@@ -374,7 +374,7 @@ class PageOverviewV2(QWidget):
         for period in periods:
             try:
                 stamp = datetime.strptime(period, '%Y-%m-%d' if daily else '%Y-%m')
-                labels.append(stamp.strftime('%d/%m' if daily else '%b %y'))
+                labels.append(stamp.strftime('%d/%m/%Y' if daily else '%m/%Y'))
             except ValueError:
                 labels.append(period)
         axis_x.append(labels)

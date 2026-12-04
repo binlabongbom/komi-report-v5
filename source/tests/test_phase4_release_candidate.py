@@ -18,6 +18,7 @@ from tools.build_windows_rc import (
     remove_node_build_tooling,
     source_identity,
     source_state_is_clean,
+    stage_issuer_keys,
     write_hidden_launcher,
 )
 from tools.db_recovery import backup_database, inspect_database, restore_database
@@ -253,6 +254,24 @@ def test_unified_packaged_smoke_imports_from_staged_sources(tmp_path):
         "host_transport_calls": 0,
         "offline_checks": "not-applicable",
     }
+
+
+def test_unified_profile_pins_the_exact_public_issuer_bundle(tmp_path):
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    root = tmp_path / "payload"
+    copy_runtime_sources(root / "source")
+    key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+    entry = {"kid": "synthetic", "public_key_base64url": base64.urlsafe_b64encode(key).rstrip(b"=").decode()}
+    supplied = tmp_path / "issuer.json"
+    supplied.write_text(json.dumps({"algorithm": "Ed25519", "schema_version": 1, "keys": [entry]}))
+    stage_issuer_keys(supplied, root, pin_emergency=True)
+    digest = hashlib.sha256(supplied.read_bytes()).hexdigest()
+    assert (root / "runtime-config/public-verification-keys.json").read_bytes() == supplied.read_bytes()
+    assert f'EMERGENCY_TRUST_BUNDLE_SHA256 = "{digest}"' in (root / "source/services/build_edition.py").read_text()
+    assert not (root / "source/tools/issue_emergency_grant.py").exists()
 
 
 def test_hidden_launcher_is_ascii_without_utf8_bom(tmp_path):

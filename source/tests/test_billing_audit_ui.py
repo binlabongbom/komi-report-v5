@@ -165,6 +165,8 @@ def test_billing_audit_load_more_search_and_export_include_over_100_rows(tmp_pat
     wait_until(lambda: not page.audit_reader.busy)
     assert page.table.rowCount() == 1
     assert "Audit Printer 104" == page.table.item(0, 2).text()
+    assert page.table.item(0, 1).text() == "16/07/2026"
+    assert page.table.item(0, 5).text() == "01/07/2026 – 31/07/2026"
 
     page.search.clear()
     page._reset_and_refresh()

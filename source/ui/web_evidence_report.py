@@ -16,7 +16,7 @@ from services.web_evidence_report import load_evidence, inspect_counter, review_
 from ui.counter_review import plain
 from ui.numeric_inputs import NumericDateEdit
 from ui.review_components import labeled_control, field_label
-from i18n import tr
+from i18n import get_language, tr
 from functools import partial
 from services.web_evidence_export import projection_pdf as projection_pdf, export_web_evidence
 from ui.report_export import ReportExportController
@@ -257,10 +257,10 @@ class WebEvidenceDialog(QDialog):
         self.status.setText(tr("{count:,} จุดอ่านจริง · ผลต่างรวม {total} · รอตรวจ {held:,} ช่วง · สีส้ม = ประมาณการ",
             "{count:,} actual readings · Total difference {total} · {held:,} intervals need review · Orange = estimated").format(count=len(result.points), total=display_number(result.total_usage), held=held))
         if result.issues:
-            self.status.setText(self.status.text() + "\n" + review_labels(result.issues))
+            self.status.setText(self.status.text() + "\n" + review_labels(result.issues, get_language()))
         chart = QChart()
         chart.setTitle(tr('ยอดรายวันจากช่วงอ่าน Web · สีส้มเป็นค่าประมาณ แม้แสดงเป็นจำนวนเต็ม', 'Daily usage from Web intervals. Orange values are estimates, including whole numbers.'))
-        bars = result.daily_graph()
+        bars = result.daily_graph(get_language())
         # A baseline is evidence, but not an interval with zero usage. Do not
         # attach empty QBarSets/axes or imply that usage was measured as zero.
         if not bars:
@@ -282,7 +282,7 @@ class WebEvidenceDialog(QDialog):
             series.setLabelsPrecision(12)
             chart.addSeries(series)
             axis = QBarCategoryAxis()
-            axis.append([row.day.strftime("%d/%m") for row in bars])
+            axis.append([row.day.strftime("%d/%m/%Y") for row in bars])
             chart.addAxis(axis, Qt.AlignmentFlag.AlignBottom)
             series.attachAxis(axis)
             values = QValueAxis()
@@ -315,7 +315,7 @@ class WebEvidenceDialog(QDialog):
             segment.append(interval.end.at.timestamp() * 1000, float(interval.end.value))
         from PyQt6.QtCharts import QDateTimeAxis
         dates = QDateTimeAxis()
-        dates.setFormat("dd/MM HH:mm")
+        dates.setFormat("dd/MM/yyyy HH:mm")
         cumulative.addAxis(dates, Qt.AlignmentFlag.AlignBottom)
         absolute = QValueAxis()
         cumulative.addAxis(absolute, Qt.AlignmentFlag.AlignLeft)
@@ -336,8 +336,9 @@ class WebEvidenceDialog(QDialog):
         self._replace_chart(self.cumulative, cumulative)
         self.table.setRowCount(len(result.intervals))
         for row, item in enumerate(result.intervals):
-            for col, value in enumerate((f"{item.start.at:%d/%m %H:%M} → {item.end.at:%d/%m %H:%M}", display_number(item.amount),
-                item.allocation_day.isoformat(), ", ".join(day.isoformat() for day in item.empty_days), review_labels(item.holds), item.remark)):
+            for col, value in enumerate((f"{item.start.at:%d/%m/%Y %H:%M} → {item.end.at:%d/%m/%Y %H:%M}", display_number(item.amount),
+                f"{item.allocation_day:%d/%m/%Y}", ", ".join(f"{day:%d/%m/%Y}" for day in item.empty_days),
+                review_labels(item.holds, get_language()), item.display_remark(get_language()))):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
                 cell.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -404,5 +405,5 @@ class WebEvidenceDialog(QDialog):
         if not path:
             return
         job = partial(export_web_evidence, path, self.projection, kind=kind, printer=self.printer_name,
-                      serial=self.request["serial"], counter_label=self.counter_label)
+                      serial=self.request["serial"], counter_label=self.counter_label, language=get_language())
         self._ensure_export_controller().start(job, title=tr("ส่งออกหลักฐาน Web", "Export Web evidence") + " · " + kind.upper())

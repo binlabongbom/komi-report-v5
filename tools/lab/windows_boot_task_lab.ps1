@@ -36,6 +36,7 @@ $result = [ordered]@{
     generated_boot_xml_registered = $false
     native_cli_preflight_passed = $false
     permanent_emergency_receipt_verified = $false
+    machine_local_emergency_credentials = $false
     interactive_signin_performed = $false
     machine_rebooted = $false
     printer_contacted = $false
@@ -144,12 +145,16 @@ try {
     }
     Set-Acl -LiteralPath $labRoot -AclObject $acl
     Copy-Item -LiteralPath $SourceRoot -Destination (Join-Path $labRoot 'source') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'emergency_grant_fixture.py') -Destination $labRoot
     $fixture = Join-Path $labRoot 'fixture.py'
     @'
+import hashlib
+import json
 import os
 from pathlib import Path
 import secrets
 import sys
+from uuid import uuid4
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root / 'source'))
@@ -160,7 +165,12 @@ from database import init_db
 from runtime_config import save_runtime_database_path
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services import windows_boot_collector as boot
-from services.emergency_activation import create_policy
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from emergency_grant_fixture import public_bundle, signed_grant
+from services import build_edition
+from services.emergency_activation import device_key_reference, grant_reference, pending_request_reference
+from services.installation_identity import installation_private_key_reference
+from services.offline_license_keys import PUBLIC_KEYS_FILENAME
 from services.registration_vault import platform_registration_secret_store
 from services.v5_2_runtime import V52RuntimeCoordinator
 from services.v5_2_runtime_state import V52RuntimeStateRepository
@@ -172,13 +182,36 @@ if sys.argv[2] == 'prepare':
     save_runtime_database_path(root / 'synthetic.sqlite3')
     repository = DeviceConfigRepository()
     repository.replace_all([DeviceConfig(0, 'Synthetic Lab', '192.0.2.10', password=secrets.token_urlsafe(24))])
-    V52RuntimeStateRepository().configure('online', 'Synthetic Lab', 'synthetic-lab', '2026-12-04T00:00:00Z', '', '')
+    identity = str(uuid4())
+    V52RuntimeStateRepository().configure('online', 'Synthetic Lab', identity, '2026-12-04T00:00:00Z', '', '',
+        registration_devices=[dict(serial_number="LAB-FIXTURE", model="Synthetic printer", selected=True, device_slot=1)])
     runtime = V52RuntimeCoordinator(None)
-    synthetic_code = secrets.token_urlsafe(24)
-    synthetic_policy = create_policy(synthetic_code)
-    runtime.activate_emergency(synthetic_code, policy_loader=lambda: synthetic_policy)
+    signer = Ed25519PrivateKey.generate()
+    bundle = public_bundle(signer)
+    registry = root / 'runtime-config' / PUBLIC_KEYS_FILENAME
+    registry.parent.mkdir()
+    registry.write_bytes(bundle)
+    # This lab only changes a disposable copy. The next batch logon must load
+    # the pinned issuer using the same installed-code path as the first one.
+    marker = 'EMERGENCY_TRUST_BUNDLE_SHA256 = ""'
+    origin = Path(build_edition.__file__)
+    text = origin.read_text(encoding="utf-8")
+    if text.count(marker) != 1:
+        raise RuntimeError("unexpected fixture trust profile")
+    pin = hashlib.sha256(bundle).hexdigest()
+    origin.write_text(text.replace(marker, f'EMERGENCY_TRUST_BUNDLE_SHA256 = "{pin}"'), encoding="utf-8")
+    build_edition.EMERGENCY_TRUST_BUNDLE_SHA256 = pin
+    request = runtime.create_emergency_request(root / 'device.komirequest')
+    grant = root / 'device.komilicense'
+    grant.write_text(json.dumps(signed_grant(json.loads(request.read_text(encoding="utf-8")), signer)), encoding="utf-8")
+    runtime.activate_emergency(grant)
+    from keyring.backends.Windows import WinVaultKeyring, win32cred
+    backend = WinVaultKeyring()
+    for ref in (device_key_reference(identity), pending_request_reference(identity), grant_reference(identity)):
+        credential = backend._resolve_credential("KOMI Report V5 Device Authorizations", ref)
+        assert credential and credential["UserName"] == ref
+        assert credential["Persist"] == win32cred.CRED_PERSIST_LOCAL_MACHINE
     runtime.stop(wait=True)
-    synthetic_code = ''
     raise SystemExit(boot.main(['--export-task', str(root / 'collector.boot-task.xml'),
                                '--database', str(root / 'synthetic.sqlite3')]))
 if sys.argv[2] == 'verify':
@@ -194,8 +227,10 @@ if sys.argv[2] == 'verify':
 if sys.argv[2] == 'cleanup':
     DeviceConfigRepository().delete_credential('192.0.2.10')
     vault = platform_registration_secret_store()
-    for suffix in (':key', ':receipt'):
-        vault.delete('komi-report-v5:emergency:synthetic-lab' + suffix)
+    state = V52RuntimeStateRepository().internal()
+    ident = state["installation_id"]
+    for ref in (grant_reference(ident), device_key_reference(ident), pending_request_reference(ident), installation_private_key_reference(ident)):
+        vault.delete(ref)
     raise SystemExit(0)
 raise SystemExit(2)
 '@ | Set-Content -LiteralPath $fixture -Encoding utf8
@@ -209,6 +244,7 @@ raise SystemExit(2)
     Invoke-LabTask
     $result.actual_windows_sid = $true
     $result.actual_credential_manager = $true
+    $result.machine_local_emergency_credentials = $true
     $result.password_batch_logon = $true
 
     $stage = 'import_generated_boot_definition'

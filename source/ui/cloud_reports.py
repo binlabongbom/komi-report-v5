@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 
 from i18n import ENGLISH, apply_language, get_language, tr, translate_text
 from services.legacy_history_import import build_legacy_usage_intervals
+from services.report_display import format_report_timestamp
 from services.report_chart_models import (
     build_overview_timeline,
     build_paper_mix,
@@ -950,12 +951,7 @@ class CloudReportsWidget(QWidget):
     def _visible_user_rows(self):
         if not self._show_public_users:
             return self._user_rows
-        cost_field = self._cost_field()
-        public_rows = tuple(dict(row, by_slot={
-            slot: dict(values, cost=values.get(cost_field, values['cost']))
-            for slot, values in row['by_slot'].items()
-        }) for row in self._public_user_rows)
-        return (*self._user_rows, *public_rows)
+        return (*self._user_rows, *self._public_user_rows)
 
     def _set_user_table_mode(self, mode: str) -> None:
         self._user_table_mode = mode
@@ -1459,7 +1455,8 @@ class CloudReportsWidget(QWidget):
         self._last_sync_at = last_sync_at
         self._sync_usage_device_filters()
         self.updated_label.setText(
-            f"ข้อมูลล่าสุด {last_sync_at.replace('T', ' ')[:16]}" if last_sync_at else "ยังไม่มีเวลาซิงก์ล่าสุด"
+            f'{tr("ข้อมูลล่าสุด", "Last update")} {format_report_timestamp(last_sync_at)}'
+            if last_sync_at else tr("ยังไม่มีเวลาซิงก์ล่าสุด", "No last sync yet")
         )
         self._data_revision += 1
         if self._snapshot_token is not None and self._rendered_tokens.get(loaded_index) == self._snapshot_token:
@@ -1960,10 +1957,10 @@ class CloudReportsWidget(QWidget):
             for identity, _name, _expanded in groups:
                 start, count = table.printer_columns[identity]
                 cell = table.item(index, start + count - 1)
-                cell.setToolTip(tr('ข้อมูลยอดแยกประเภทหรือค่าใช้จ่ายรายวันไม่ครบ จึงยังคำนวณค่าใช้จ่ายรวมของผู้ใช้นี้ไม่ได้',
+                cell.setToolTip(tr('ยอดรวมของเครื่องไม่มีหลักฐานระบุบัญชี จึงแสดงค่าใช้จ่ายในมุมมองรายเครื่อง',
+                    'These printer totals have no account attribution. See printer usage for their cost.') if row.get('virtual') else
+                    tr('ข้อมูลยอดแยกประเภทหรือค่าใช้จ่ายรายวันไม่ครบ จึงยังคำนวณค่าใช้จ่ายรวมของผู้ใช้นี้ไม่ได้',
                     'Incomplete category usage or daily cost evidence; a complete user cost cannot be calculated.') if cell.text() == '—' else
-                    tr('ค่าใช้จ่ายของยอดที่รวมเป็น Public User',
-                       'Cost of usage grouped under Public User') if row.get('type') == 'public' else
                     tr('ค่าใช้จ่ายจัดสรรจากสัดส่วนการใช้ A3/A4 สี/ขาวดำของแต่ละเครื่องในแต่ละวัน ไม่ใช่ใบแจ้งหนี้',
                        'Allocated from daily A3/A4 color and B&W usage per printer; not an invoice.'))
             if row['key'] == self._selected_user:

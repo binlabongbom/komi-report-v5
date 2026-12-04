@@ -12,7 +12,7 @@ import type {
   UserItem,
 } from "./dashboard-types";
 import { CloudOverview, CloudPrinters, CloudUsers } from "./cloud-report-views";
-import { formatDate, type Language, tr } from "./i18n";
+import { displayReportDay, formatDate, parseReportDay, type Language, tr } from "./i18n";
 import { SystemView, UsageView } from "./report-views";
 
 type ViewId = "overview" | "users" | "printers" | "usage" | "system";
@@ -75,6 +75,26 @@ async function allPages<T>(path: string, range: DateRange | null, extra: Record<
   }
 }
 
+function ReportDateInput({ id, label, calendarLabel, value, min, max, onChange }: {
+  id: string; label: string; calendarLabel: string; value: string; min: string; max: string;
+  onChange: (value: string) => void;
+}) {
+  return <div className="report-date">
+    <label htmlFor={id}>{label}</label>
+    <div className="report-date-controls">
+      <input id={id} type="text" placeholder="dd/mm/yyyy" maxLength={10} value={value}
+        onChange={event => onChange(event.target.value)}/>
+      <span className="report-calendar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/>
+        </svg>
+        <input type="date" aria-label={calendarLabel} title={calendarLabel} min={min} max={max}
+          value={parseReportDay(value)} onChange={event => onChange(displayReportDay(event.target.value))}/>
+      </span>
+    </div>
+  </div>;
+}
+
 export default function Home() {
   const [language, setLanguage] = useState<Language>("th");
   const [active, setActive] = useState<ViewId>("overview");
@@ -103,6 +123,10 @@ export default function Home() {
   const reportRangeKey = useRef<string | null>(null);
   const [reportLoadedAt, setReportLoadedAt] = useState<string | null>(null);
   const [usageLoadedAt, setUsageLoadedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("komi-web-language");
@@ -217,7 +241,7 @@ export default function Home() {
         if (periodData.items.length) {
           selected = { start: periodData.items[0].start, end: periodData.items[0].end };
           setRange(selected);
-          setDraftRange(selected);
+          setDraftRange({ start: displayReportDay(selected.start), end: displayReportDay(selected.end) });
         }
       } catch (error) {
         if (error instanceof Error && error.message !== "Authentication required") setPeriodError("periods");
@@ -246,7 +270,7 @@ export default function Home() {
         if (!selected && result.items.length) {
           selected = { start: result.items[0].start, end: result.items[0].end };
           setRange(selected);
-          setDraftRange(selected);
+          setDraftRange({ start: displayReportDay(selected.start), end: displayReportDay(selected.end) });
         }
       } catch { /* Keep the current selection and retry next time. */ }
     }
@@ -272,13 +296,14 @@ export default function Home() {
   })[item]).filter(Boolean), [language, reportFailures]);
 
   function applyRange() {
-    if (!draftRange.start || !draftRange.end || draftRange.start > draftRange.end) {
+    const selected = { start: parseReportDay(draftRange.start), end: parseReportDay(draftRange.end) };
+    if (!selected.start || !selected.end || selected.start > selected.end) {
       setPeriodError("invalid");
       return;
     }
     setPeriodError("");
-    setRange(draftRange);
-    void loadReports(draftRange);
+    setRange(selected);
+    void loadReports(selected);
   }
 
   function selectView(view: ViewId) {
@@ -330,12 +355,18 @@ export default function Home() {
     <section className="workspace">
       <header className="topbar"><div><p>{activeItem.group === "reports" ? tr(language, "รายงาน", "Reports") : tr(language, "ระบบ", "System")}</p><h1>{tr(language, activeItem.th, activeItem.en)}</h1></div><div className="topbar-actions"><div className="language-switch" role="group" aria-label={tr(language, "เลือกภาษา", "Choose language")}><button className={language === "th" ? "active" : ""} onClick={() => changeLanguage("th")} aria-pressed={language === "th"}>ไทย</button><button className={language === "en" ? "active" : ""} onClick={() => changeLanguage("en")} aria-pressed={language === "en"}>EN</button></div><div className={`server-pill ${health ? "" : "offline"}`}><span/>{health ? tr(language, `พร้อมใช้งาน · ${health.online_count}/${health.device_count} เครื่อง`, `Online · ${health.online_count}/${health.device_count} printers`) : tr(language, "ไม่สามารถติดต่อ Server", "Server unavailable")}</div></div></header>
       <div className="content">
-        {(isPeriodReport || active === "usage") && <p className="refresh-note" role="status">{tr(language, "อัปเดตอัตโนมัติทุก 1 นาที", "Refreshes automatically every minute")}{(isPeriodReport ? reportLoadedAt : usageLoadedAt) && <> · {tr(language, "โหลดสำเร็จล่าสุด", "Last successful refresh")}: {new Date((isPeriodReport ? reportLoadedAt : usageLoadedAt)!).toLocaleString(language === "th" ? "th-TH" : "en-GB")}</>}</p>}
+        {(isPeriodReport || active === "usage") && <p className="refresh-note" role="status">{tr(language, "อัปเดตอัตโนมัติทุก 1 นาที", "Refreshes automatically every minute")}{(isPeriodReport ? reportLoadedAt : usageLoadedAt) && <> · {tr(language, "โหลดสำเร็จล่าสุด", "Last successful refresh")}: {formatDate(isPeriodReport ? reportLoadedAt : usageLoadedAt, language)}</>}</p>}
         {((isPeriodReport && reportFailures.length > 0 && reportLoadedAt) || (active === "usage" && usageError && usageLoadedAt)) && <div className="alert info" role="alert">{tr(language, "แสดงข้อมูลที่โหลดสำเร็จล่าสุด ข้อมูลอาจเก่า — ระบบจะลองเชื่อมต่อใหม่อัตโนมัติ", "Showing the last successful data, which may be outdated. Reconnection will be retried automatically.")}</div>}
         {failureNames.length > 0 && <div className="alert error recovery" role="alert"><span>{tr(language, `โหลด ${failureNames.join(", ")} ไม่สำเร็จ ส่วนอื่นยังใช้งานได้`, `Could not load ${failureNames.join(", ")}. Other sections remain available.`)}</span><button onClick={() => void loadReports(range.start ? range : null)}>{tr(language, "ลองใหม่", "Retry")}</button></div>}
         {isPeriodReport && <section className="toolbar cloud-toolbar" aria-label={tr(language, "กำหนดช่วงรายงาน", "Report date range")}>
-          <label>{tr(language, "วันที่เริ่มต้น", "From")}<input type="date" value={draftRange.start} min={minimumDate} max={maximumDate} onChange={event => setDraftRange(current => ({ ...current, start: event.target.value }))}/></label>
-          <label>{tr(language, "วันที่สิ้นสุด", "To")}<input type="date" value={draftRange.end} min={minimumDate} max={maximumDate} onChange={event => setDraftRange(current => ({ ...current, end: event.target.value }))}/></label>
+          <ReportDateInput id="report-start" label={tr(language, "วันที่เริ่มต้น", "From")}
+            calendarLabel={tr(language, "ปฏิทินวันที่เริ่มต้น", "Start date calendar")}
+            value={draftRange.start} min={minimumDate} max={maximumDate}
+            onChange={value => setDraftRange(current => ({ ...current, start: value }))}/>
+          <ReportDateInput id="report-end" label={tr(language, "วันที่สิ้นสุด", "To")}
+            calendarLabel={tr(language, "ปฏิทินวันที่สิ้นสุด", "End date calendar")}
+            value={draftRange.end} min={minimumDate} max={maximumDate}
+            onChange={value => setDraftRange(current => ({ ...current, end: value }))}/>
           <button className="primary apply-range" onClick={applyRange} disabled={loading}>{loading ? tr(language, "กำลังโหลด…", "Loading…") : tr(language, "แสดงรายงาน", "Apply")}</button>
           <div className="sync-meta"><span>{tr(language, "ข้อมูลล่าสุด", "Last data update")}</span><strong>{formatDate(overview?.last_sync_at, language)}</strong></div>
           <button className="secondary refresh-button" onClick={refreshCurrent} disabled={loading}>{tr(language, "รีเฟรช", "Refresh")}</button>

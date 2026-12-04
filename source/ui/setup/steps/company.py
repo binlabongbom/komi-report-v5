@@ -301,8 +301,8 @@ class CompanyStep(QWidget):
         if is_offline_edition():
             privacy_title.setText("Offline Installation")
             self.privacy_notice_status.setText(tr(
-                "ไม่ต้องลงทะเบียนกับ Host และไม่ต้องใช้ไฟล์ Offline License",
-                "No Host registration or Offline License file is required.",
+                "นำเข้าไฟล์อนุมัติที่ลงนามสำหรับเครื่องนี้เพื่อเปิดใช้งาน",
+                "Import the signed authorization issued for this computer.",
             ))
             self.company_notice.setText(tr(
                 "อ่านเครื่องพิมพ์ผ่าน LAN และทำรายงานในเครื่อง · ไม่ส่งข้อมูลลงทะเบียน สถานะ หรือมิเตอร์ไปยัง Host",

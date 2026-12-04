@@ -15,8 +15,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from services.peer_https import PeerHTTPSClient, PeerHTTPSServer, PeerDataEndpoint, tls_context, MAX_BYTES
 
 
-@pytest.fixture
-def certificates(tmp_path):
+def make_certificates(tmp_path, identities=("A", "B")):
     now = datetime.now(UTC)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Isolated KOMI fixture CA')])
@@ -28,7 +27,7 @@ def certificates(tmp_path):
     ca_file = tmp_path / 'ca.pem'
     ca_file.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
     result = {'ca_file': ca_file}
-    for identity in ('A', 'B'):
+    for identity in identities:
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, identity)]))
             .issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
@@ -44,6 +43,11 @@ def certificates(tmp_path):
         result[identity] = {'certificate': cert_file, 'private_key': key_file, 'ca_file': ca_file,
                            'fingerprint': hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()}
     return result
+
+
+@pytest.fixture
+def certificates(tmp_path):
+    return make_certificates(tmp_path)
 
 
 def context(certificates, identity, *, server=False):

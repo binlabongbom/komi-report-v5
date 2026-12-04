@@ -340,7 +340,7 @@ def test_received_history_exports_actual_allocation_and_missing_read_remark(tmp_
     workbook = load_workbook(path, data_only=True)
     try:
         notes = list(workbook['หมายเหตุรายละเอียด'].values)
-        assert any(row[2] == '2026-09-20' and row[5] == 'ไม่มีจุดอ่านในวันนี้' and 'ยอดสะสมช่วงขาดการอ่าน' in row[6] for row in notes[1:])
+        assert any(row[2] == datetime(2026, 9, 20) and row[5] == 'ไม่มีจุดอ่านในวันนี้' and 'ยอดสะสมช่วงขาดการอ่าน' in row[6] for row in notes[1:])
         assert 'หมายเหตุรายงาน' in workbook.sheetnames
         machine = workbook['การใช้งานรายเครื่อง']
         assert machine.cell(5, machine.max_column - 1).value is None

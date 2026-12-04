@@ -190,8 +190,8 @@ def test_background_read_database_is_pinned_readonly_and_does_not_leak_settings(
             database.set_db_path(first)
 
 
-@pytest.mark.parametrize('archived', [False, True])
-def test_export_job_reads_selected_user_and_raw_dates_from_database(tmp_path, archived):
+@pytest.mark.parametrize('archived,language', [(False, 'en'), (True, 'th')])
+def test_export_job_reads_selected_user_and_raw_dates_from_database(tmp_path, archived, language):
     from services.report_export_job import export_report_selection, EmptyReportError
     from services.device_config import DeviceConfig, DeviceConfigRepository
     from services.pricing import PricingRepository, PriceList
@@ -223,12 +223,14 @@ def test_export_job_reads_selected_user_and_raw_dates_from_database(tmp_path, ar
     target = tmp_path/'selected.xlsx'
     selected = date(2026, 7, 2)
     export_report_selection(target, selected, selected, database_path=database.get_db_path(),
-        devices=(device,), cancelled=Event(), progress=lambda percent, text: stages.append(percent))
+        devices=(device,), language=language, cancelled=Event(), progress=lambda percent, text: stages.append(percent))
     book = load_workbook(target, data_only=True)
-    assert book['มุมมองผู้ใช้']['AA5'].value == 3
-    assert book['Legacy-ผู้ใช้']['B5'].value == 3
-    assert book['มุมมองรายวัน']['A5'].value.date() == selected
-    assert book['มุมมองรายวัน'].max_row == 5
+    users, raw_users, daily = (('Users', 'Legacy users', 'Daily usage') if language == 'en' else
+                               ('มุมมองผู้ใช้', 'Legacy-ผู้ใช้', 'มุมมองรายวัน'))
+    assert book[users]['AA5'].value == 3
+    assert book[raw_users]['B5'].value == 3
+    assert book[daily]['A5'].value.date() == selected
+    assert book[daily].max_row == 5
     book.close()
     assert stages == sorted(stages) and stages[0] == 5 and stages[-1] == 99
     with pytest.raises(EmptyReportError):

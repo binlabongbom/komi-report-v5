@@ -84,6 +84,10 @@ class Coordinator:
                 or now >= lease.expires):
             raise Fenced('expired, replaced or forged lease')
 
+    def validate(self, member, lease):
+        with self.journal.lock:
+            self._validate(member, lease, self._now())
+
     def renew(self, member, lease, *, ttl=30):
         if type(ttl) not in (int, float) or not math.isfinite(ttl) or not 0 < ttl <= 60:
             raise ValueError('invalid lease duration')
@@ -94,17 +98,24 @@ class Coordinator:
             self.journal.leases[lease.scope] = renewed
             return renewed
 
-    def commit(self, member, lease, observation_id, total):
+    def commit(self, member, lease, observation_id, total, *, observed_at=None):
         if not isinstance(observation_id, str) or not observation_id or type(total) is not int or total < 0:
             raise ValueError('invalid observation')
+        return self.commit_payload(member, lease, observation_id, (total, observed_at))
+
+    def commit_payload(self, member, lease, observation_id, payload):
         with self.journal.lock:
             now = self._now()
             self._validate(member, lease, now)
             key = (lease.scope, observation_id)
-            event = (lease.term, lease.sequence, member, total)
+            event = (lease.term, lease.sequence, member, *payload)
             previous = self.journal.events.get(key)
-            if previous is not None and previous != event:
-                raise Fenced('observation id conflicts')
+            if previous is not None:
+                if previous[3:] != event[3:]:
+                    raise Fenced('observation id conflicts')
+                # After a lost ACK, a new owner may retry the same scheduled
+                # observation. Preserve its original writer attribution.
+                return previous
             # Validation and authoritative append are ONE transaction. A lease
             # checked earlier, then followed by an independent local write,
             # would leave a partition/paused-worker race and is not acceptable.

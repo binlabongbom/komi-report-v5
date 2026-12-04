@@ -28,6 +28,6 @@ def test_existing_printer_totals_become_public_rows_without_new_auth_observation
         assert values['total'] == 48
         assert values['print_a3_color'] == 6
         assert values['print_a4_color'] == 6
-        assert values['cost'] == 96
+        assert not values['cost_available'] and values['cost'] == 0
     # The two real users and one public aggregate cover each printer exactly once.
     assert sum(row['usage'] for row in (*models['users'], *models['public_users'])) == 144

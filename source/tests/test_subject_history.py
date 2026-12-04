@@ -11,6 +11,27 @@ from services.report_scope import report_slots
 from services.subject_history import SubjectDailyCacheStore, extract_subject_totals, load_subject_history
 
 
+def test_subject_after_unobserved_date_preserves_delta_and_marks_interval_incomplete(tmp_path):
+    _setup_database(tmp_path)
+    cache = SubjectDailyCacheStore(tmp_path / "subjects")
+    first = datetime(2026, 7, 16, 17, 30, tzinfo=UTC)
+    last = first.replace(day=18)
+    cache.update_reading(0, _reading(100, collected_at=first), at=first)
+    cache.finalize_before(last.date())
+    cache.update_reading(0, _reading(107, collected_at=last), at=last)
+    observed = cache.finalize(0, last.date())
+    assert observed
+    for item in observed:
+        assert item.incomplete and "unobserved_interval" in item.warnings
+    user, = (item for item in observed if item.subject_type == "user")
+    assert (user.opening_total, user.closing_total, user.delta_total) == (100, 107, 7)
+    with database._open(commit=False) as conn:
+        saved = conn.execute("SELECT incomplete,source_json FROM daily_subject_records WHERE record_date=?",
+                             (last.date().isoformat(),)).fetchall()
+    assert all(incomplete and json.loads(source)["opening_before_gap"] == first.date().isoformat()
+               for incomplete, source in saved)
+
+
 @pytest.mark.parametrize("bounds", ["start", "end", "both"])
 def test_requested_range_does_not_parse_unrelated_old_or_future_rows(tmp_path, bounds):
     original = database.get_db_path()

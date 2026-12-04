@@ -27,21 +27,21 @@ def projection_pdf(path, projection, *, title, cancelled=None, progress=None):
         check(cancelled)
         rows.append("<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in (
             item.start.at.strftime("%d/%m/%Y %H:%M"), item.end.at.strftime("%d/%m/%Y %H:%M"),
-            display_number(item.amount), item.allocation_day.isoformat(), item.remark,
+            display_number(item.amount), f"{item.allocation_day:%d/%m/%Y}", item.remark,
             review_labels(item.holds))) + "</tr>")
     if progress: progress(15, tr("จัดหน้ารายงาน PDF…", "Laying out PDF…"))
     # Bound each rich-text layout pass: one 4,000-row document holds Qt's
     # text/font work too long even on a worker, delaying the GUI. Replace the
     # document content per chunk and keep cancellation points between chunks.
     header = (
-        "<style>body{font-family:'Tahoma';font-size:9pt}td,th{padding:5px}th{background:#eaf2f8}</style>"
+        "<style>body{font-family:'Prompt','Tahoma';font-size:9pt}td,th{padding:5px}th{background:#eaf2f8}</style>"
         f"<h2>{html.escape(title)}</h2><p>เริ่มนับจากจุด Web แรกในช่วงที่เลือก · รายงานหลักฐาน ไม่ใช่ยอดเรียกเก็บ</p>"
         f"<p>ช่วงฐานมิเตอร์: {html.escape(projection.epoch_id)} · รุ่นหลักฐาน: {html.escape(projection.revision)}</p>"
         f"<p>ข้อควรตรวจ: {html.escape(review_labels(projection.issues))}</p>"
     )
     # Keep each row intact in the generated HTML, including long gap remarks.
     graph_rows = ["<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in (
-        item.day.isoformat(), display_number(item.total), "ประมาณการ" if item.estimated else "ยอดตามช่วงอ่าน",
+        f"{item.day:%d/%m/%Y}", display_number(item.total), "ประมาณการ" if item.estimated else "ยอดตามช่วงอ่าน",
         "\n".join(item.remarks))) + "</tr>" for item in projection.daily_graph()]
     sections = (
         (rows, "ยอดตามช่วงอ่าน", ("เริ่ม", "ถึง", "ผลต่าง", "วันลงยอด", "หมายเหตุ", "รอตรวจ")),
@@ -62,7 +62,7 @@ def projection_pdf(path, projection, *, title, cancelled=None, progress=None):
     # Keep one worker-owned document/layout alive for this export.
     document = QTextDocument()
     try:
-        document.setDefaultFont(QFont("Tahoma", 9))
+        document.setDefaultFont(QFont("Prompt", 9))
         document.documentLayout().setPaintDevice(writer)
         document.setPageSize(QSizeF(writer.width(), writer.height()))
         for index, (chunk, heading, columns) in enumerate(chunks):
@@ -89,7 +89,7 @@ def projection_pdf(path, projection, *, title, cancelled=None, progress=None):
     check(cancelled)
 
 
-def export_web_evidence(path, projection, *, kind, printer, serial, counter_label, cancelled, progress):
+def export_web_evidence(path, projection, *, kind, printer, serial, counter_label, cancelled, progress, language="th"):
     """Publish only a complete export. Cancel/error preserves the old destination."""
     destination = Path(path)
     check(cancelled)
@@ -100,7 +100,7 @@ def export_web_evidence(path, projection, *, kind, printer, serial, counter_labe
     try:
         if kind == "xlsx":
             export_evidence_xlsx(temporary, projection, printer=printer, serial=serial,
-                                 counter_label=counter_label, cancelled=cancelled, progress=progress)
+                                 counter_label=counter_label, cancelled=cancelled, progress=progress, language=language)
         elif kind == "pdf":
             projection_pdf(temporary, projection, title=f"{printer} · {serial} · {counter_label}",
                            cancelled=cancelled, progress=progress)

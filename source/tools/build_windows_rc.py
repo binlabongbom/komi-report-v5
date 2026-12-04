@@ -21,9 +21,9 @@ import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
-from services.emergency_activation import validate_policy
 
 from services.offline_license_keys import (
+    MAX_PUBLIC_KEYS_BYTES,
     PUBLIC_KEYS_FILENAME,
     parse_offline_license_public_keys,
 )
@@ -93,15 +93,11 @@ RUNTIME_TOOL_FILES = (
 
 UNIFIED_CUSTOMER_README = """KOMI Report V{version} Unified UAT Installer
 
-One installer supports Online registration and permanent offline Emergency mode.
-Complete local setup and register Online. If registration cannot complete, use
-Emergency mode, enter the authorized code, and activate. A successful activation
-is retained in this Windows account's OS vault across restarts and app updates.
-Emergency mode is also available in Settings. No activation code is displayed.
-
-Use the same Windows account for desktop setup and the optional boot collector.
-Keep local data and OS-vault entries when updating. This UAT package remains HOLD;
-it is not a signed production update or an approved customer release.
+Start with Online registration. If it is unavailable, select Emergency mode,
+export this installation's signed request, then import the permanent grant
+returned by the authorized issuer. Keep the local database and this Windows
+account's vault when updating. Desktop and the optional boot collector use
+the same account. This unsigned UAT package remains on HOLD.
 
 Bundled Node runtime: {node_version}
 Build evidence: {build_evidence}
@@ -426,22 +422,25 @@ def build_web_runtime_seed(*, payload_root: Path, node_root: Path) -> None:
     (seed / BUILD_STAMP).write_text(source_hash(web_source) + "\n", encoding="utf-8")
 
 
-def copy_emergency_policy(source: Path, payload_root: Path) -> Path:
-    """Stage only a validated private verifier, never an entered code."""
-    source = source.resolve()
-    if source.is_relative_to(PROJECT_ROOT.resolve()):
-        raise ReleaseContractError('Emergency verification input must stay outside the source checkout')
+def stage_issuer_keys(source: Path, payload_root: Path, *, pin_emergency: bool) -> None:
+    """Copy the authorized Ed25519 verification bundle and pin the exact bytes."""
     try:
-        raw = source.read_bytes()
-        if not 0 < len(raw) <= 4096:
-            raise ValueError
-        policy = validate_policy(json.loads(raw))
-    except (OSError, ValueError, TypeError):
-        raise ReleaseContractError('Private Emergency verification input is unavailable or invalid') from None
-    target = payload_root / 'runtime-config' / 'emergency-policy.json'
+        with source.open("rb") as stream:
+            raw = stream.read(MAX_PUBLIC_KEYS_BYTES + 1)
+    except OSError as exc:
+        raise ReleaseContractError("Cannot read Offline License issuer public keys") from exc
+    parse_offline_license_public_keys(raw)
+    target = payload_root / "runtime-config" / PUBLIC_KEYS_FILENAME
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(policy, sort_keys=True, separators=(',', ':')), encoding='utf-8')
-    return target
+    target.write_bytes(raw)
+    if pin_emergency:
+        profile = payload_root / "source" / "services" / "build_edition.py"
+        marker = 'EMERGENCY_TRUST_BUNDLE_SHA256 = ""'
+        text = profile.read_text(encoding="utf-8")
+        if text.splitlines().count(marker) != 1:
+            raise ReleaseContractError("Unexpected staged Emergency issuer trust pin")
+        digest = hashlib.sha256(raw).hexdigest()
+        profile.write_text(text.replace(marker, f'EMERGENCY_TRUST_BUNDLE_SHA256 = "{digest}"'), encoding="utf-8")
 
 
 def copy_runtime_sources(source_destination: Path) -> None:
@@ -464,7 +463,7 @@ def build_payload(
     customer_release: bool = False,
     build_evidence: str = "not-yet-classified",
     edition: str = "normal",
-    emergency_policy_file: Path | None = None,
+    unified: bool = False,
 ) -> tuple[Path, dict[str, str]]:
     if edition not in {"normal", "offline"}:
         raise ReleaseContractError("Invalid payload edition")
@@ -472,28 +471,14 @@ def build_payload(
     if payload_root.exists():
         shutil.rmtree(payload_root)
     source_destination = payload_root / "source"
-    if emergency_policy_file is not None:
-        copy_emergency_policy(emergency_policy_file, payload_root)
-
-    offline_public_keys = os.environ.get(
-        "KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE", ""
-    ).strip()
-    offline_license_key_state = "absent-online-only"
-    if offline_public_keys:
-        public_keys_source = Path(offline_public_keys)
-        try:
-            raw_public_keys = public_keys_source.read_bytes()
-        except OSError as exc:
-            raise ReleaseContractError(
-                "Offline License public verification key file cannot be read"
-            ) from exc
-        parse_offline_license_public_keys(raw_public_keys)
-        public_keys_destination = payload_root / "runtime-config" / PUBLIC_KEYS_FILENAME
-        public_keys_destination.parent.mkdir(parents=True, exist_ok=True)
-        public_keys_destination.write_bytes(raw_public_keys)
-        offline_license_key_state = "bundled-public-only"
-
     copy_runtime_sources(source_destination)
+    public_keys_source = os.environ.get("KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE", "").strip()
+    if unified and not public_keys_source:
+        raise ReleaseContractError("Unified build requires an authorized issuer public-key bundle")
+    offline_license_key_state = "absent-online-only"
+    if public_keys_source:
+        stage_issuer_keys(Path(public_keys_source), payload_root, pin_emergency=unified)
+        offline_license_key_state = "bundled-public-only"
 
     docs_destination = payload_root / "docs"
     docs_destination.mkdir()
@@ -538,7 +523,7 @@ def build_payload(
     (payload_root / "START_DEBUG.cmd").write_text(START_DEBUG_CMD, encoding="utf-8", newline="\r\n")
     readme = (
         UNIFIED_CUSTOMER_README.replace('{version}', VERSION)
-        if emergency_policy_file is not None
+        if unified
         else (OFFLINE_CUSTOMER_README if customer_release and edition == 'offline'
               else (CUSTOMER_README if customer_release else README))
     )
@@ -688,7 +673,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=f"Build KOMI Report V{VERSION} Windows x64 RC")
     parser.add_argument("--edition", choices=("normal", "offline"), default="normal")
     parser.add_argument('--unified', action='store_true')
-    parser.add_argument('--emergency-policy', type=Path)
     parser.add_argument("--output", type=Path, default=RELEASE_ROOT)
     parser.add_argument("--iscc", type=Path)
     parser.add_argument("--virtualized", action="store_true")
@@ -706,8 +690,8 @@ def main() -> int:
         help="Sanitized Joint Desktop-Staging E2E JSON; missing evidence produces a HOLD candidate",
     )
     args = parser.parse_args()
-    if args.unified and (args.edition != 'normal' or args.emergency_policy is None):
-        raise ReleaseContractError('Unified build requires private Emergency verification input')
+    if args.unified and args.edition != 'normal':
+        raise ReleaseContractError('Unified builds require the Online registration profile')
 
     machine = platform.machine()
     if args.allow_arm64_vm_preflight:
@@ -736,7 +720,7 @@ def main() -> int:
         customer_release=args.customer_release,
         build_evidence=environment,
         edition=args.edition,
-        **({'emergency_policy_file': args.emergency_policy} if args.unified else {}),
+        **({'unified': True} if args.unified else {}),
     )
     edition_path = payload_root / "source" / "services" / "build_edition.py"
     edition_text = edition_path.read_text(encoding="utf-8")
@@ -784,7 +768,7 @@ def main() -> int:
     )
     manifest["release_profile"] = "customer-production-behavior" if args.customer_release else "rc"
     if args.unified:
-        manifest['offline_activation'] = 'verified-emergency-permanent'
+        manifest['offline_activation'] = 'issuer-signed-device-grant'
     manifest.update(runtime_evidence)
     manifest["joint_staging_e2e"] = joint_e2e
     blockers = ["Production GO requires explicit external approval; packaging never self-promotes"]

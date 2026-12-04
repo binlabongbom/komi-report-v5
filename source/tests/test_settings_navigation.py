@@ -142,7 +142,7 @@ def test_windows_settings_use_thai_font_without_changing_the_rest_of_the_app(mon
 
     app = QApplication.instance() or QApplication([])
     thai_fonts = QFontDatabase.families(QFontDatabase.WritingSystem.Thai)
-    family = next((font for font in ("Leelawadee UI", "Noto Sans Thai", "Tahoma") if font in thai_fonts), None)
+    family = next((font for font in ("Prompt", "Leelawadee UI", "Noto Sans Thai", "Tahoma") if font in thai_fonts), None)
     if not family:
         pytest.skip("No supported Thai UI font installed on this runner")
     monkeypatch.setattr(tokens, "IS_WINDOWS", True)

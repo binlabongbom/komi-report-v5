@@ -1,4 +1,4 @@
-"""Legacy file-license visibility; Emergency mode has its own code entry."""
+"""Legacy file-license visibility; Emergency mode has a signed device-grant import."""
 from __future__ import annotations
 
 # Retain file-license compatibility without exposing its former customer flow.

@@ -213,7 +213,7 @@ class ReviewStep(QWidget):
         if data.offline_edition:
             delivery_copy = (
                 f"<b>{tr('Offline Installation:', 'Offline Installation:')}</b> "
-                f"{tr('ใช้งานได้หลังตั้งค่าเสร็จโดยไม่ติดต่อ Host และไม่ต้องใช้ไฟล์ License', 'works after local setup without contacting the Host or importing a license file')}<br>"
+                f"{tr('นำเข้าไฟล์อนุมัติที่ลงนามสำหรับเครื่องนี้หลังตั้งค่าเสร็จ', 'import the signed authorization issued for this computer after local setup')}<br>"
             )
         else:
             delivery_copy = (
@@ -244,5 +244,5 @@ class ReviewStep(QWidget):
             + closing_copy
         )
         self.registration_status_label.setText(
-            tr("พร้อมใช้แบบ Offline", "Offline ready") if data.offline_edition else tr("รอลงทะเบียน", "Pending")
+            tr("รอไฟล์อนุมัติ", "Authorization required") if data.offline_edition else tr("รอลงทะเบียน", "Pending")
         )

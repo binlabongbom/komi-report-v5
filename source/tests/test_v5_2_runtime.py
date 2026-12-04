@@ -573,7 +573,7 @@ def test_offline_mode_stops_scheduler_and_meter_signal_never_queues_telemetry():
     coordinator.stop()
 
 
-def test_air_gapped_build_enables_local_collection_without_license(monkeypatch):
+def test_air_gapped_build_requires_signed_local_entitlement(monkeypatch):
     import services.build_edition as build_edition
 
     _application = QCoreApplication.instance() or QCoreApplication([])
@@ -589,14 +589,14 @@ def test_air_gapped_build_enables_local_collection_without_license(monkeypatch):
         random_unit=lambda: 0.5,
     )
 
-    assert coordinator.usage_eligibility() == (True, "offline_edition")
+    assert coordinator.usage_eligibility() == (False, "offline_license_required")
     coordinator.start()
     assert coordinator.timer.isActive() is False
     assert coordinator.processor.client is None
     coordinator.stop()
 
 
-def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path):
+def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path, monkeypatch):
     state = _configured("offline")
     vault = SessionRegistrationSecretStore()
     coordinator = V52RuntimeCoordinator(
@@ -635,10 +635,19 @@ def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path)
     license_path = tmp_path / "runtime.komilicense"
     license_path.write_text(json.dumps(license_payload), encoding="utf-8")
 
+    monkeypatch.setattr("services.v5_2_runtime.issuer_keys", lambda: {"host-test-kid": host.public_key_base64url})
     coordinator.import_offline_license(
         license_path, {"host-test-kid": host.public_key_base64url}
     )
     snapshot = coordinator.snapshot()
+    assert coordinator.usage_eligibility() == (True, "offline_license")
+    # Extending unsigned display metadata cannot extend the trusted issuer's
+    # signed expiry. The original finite grant never authorizes permanent use.
+    with _open() as conn:
+        conn.execute("UPDATE v52_runtime_state SET offline_license_expires_at='2099-01-01T00:00:00Z'")
+    coordinator.clock = lambda: datetime(2032, 1, 1, tzinfo=UTC)
+    assert coordinator.usage_eligibility()[0] is False
+    assert not coordinator.emergency_active()
     assert snapshot["mode"] == "offline"
     assert snapshot["status"] == "offline_license"
     assert snapshot["offline_license"] == {

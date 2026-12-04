@@ -33,9 +33,10 @@ def public_report_widget():
         for field, value in tuple(slot_row.items()):
             if isinstance(value, (float, int)) and not isinstance(value, bool):
                 slot_row[field] = sum(row['by_slot'][slot][field] for row in all_rows)
+        slot_row.update(cost=0.0, cost_available=False)
         public_slots[slot] = slot_row
     public_rows = freeze((dict(
-        all_rows[0], key='public:all', type='public', name='Public User',
+        all_rows[0], key='public:all', type='public', name='Public User', virtual=True,
         by_slot=public_slots, usage=sum(slot['total'] for slot in public_slots.values()),
     ),))
     models = {'users': named_rows, 'public_users': public_rows}
@@ -102,7 +103,7 @@ def test_toggle_uses_prepared_rows_and_preserves_named_selection(public_report_w
     assert widget._selected_user == selected
     assert table._left.currentRow() == 1
     assert table.item(2, 12).text() == '64'
-    assert table.item(2, 13).text() == '128.00'
+    assert table.item(2, 13).text() == '—'
     widget.public_user_checkbox.click()
     assert table.rowCount() == 2
     assert widget._selected_user == selected
@@ -124,7 +125,7 @@ def test_one_public_row_keeps_separate_printer_columns_and_hides_cleanly(public_
     for slot in range(3):
         start, count = table.printer_columns[f'slot:{slot}']
         assert table.item(2, start + count - 2).text() == ('32' if slot in (0, 1) else '0')
-        assert table.item(2, start + count - 1).text() == ('64.00' if slot in (0, 1) else '—')
+        assert table.item(2, start + count - 1).text() == '—'
     # Expanding one printer does not change the other's detail state.
     table.toggle_buttons['slot:0'].click()
     assert table.printer_columns['slot:0'][1] == 13
@@ -200,7 +201,7 @@ def test_explicit_empty_public_model_is_respected_without_daily_fallback(public_
                for row in range(widget.users_table.rowCount()))
 
 
-def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_snapshot(public_report_widget):
+def test_unattributed_cost_stays_unavailable_in_both_views_without_mutating_snapshot(public_report_widget):
     widget, payload = public_report_widget
     public_rows = freeze(tuple(dict(row, by_slot={
         slot: dict(values, gross_cost=80.0 + slot * 16, net_cost=64.0, cost=64.0)
@@ -212,7 +213,7 @@ def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_s
     widget.public_user_checkbox.click()
     table = widget.users_table
     assert table.rowCount() == 3
-    assert table.item(2, 13).text() == '128.00'
+    assert table.item(2, 13).text() == '—'
     table._left.setCurrentCell(2, 0)
     selected = widget._selected_user
 
@@ -220,11 +221,11 @@ def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_s
     widget.tabs.setCurrentIndex(3)
     widget.usage_waste_checkbox.setChecked(False)
     widget.tabs.setCurrentIndex(1)
-    assert table.item(2, 13).text() == '176.00'
+    assert table.item(2, 13).text() == '—'
     widget.user_printers_button.click()
-    for slot, expected in ((0, '80.00'), (1, '96.00')):
+    for slot in (0, 1):
         start, count = table.printer_columns[f'slot:{slot}']
-        assert table.item(2, start + count - 1).text() == expected
+        assert table.item(2, start + count - 1).text() == '—'
 
     widget.tabs.setCurrentIndex(3)
     widget.usage_waste_checkbox.setChecked(True)
@@ -232,9 +233,9 @@ def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_s
     assert widget.user_printers_button.isChecked()
     for slot in (0, 1):
         start, count = table.printer_columns[f'slot:{slot}']
-        assert table.item(2, start + count - 1).text() == '64.00'
+        assert table.item(2, start + count - 1).text() == '—'
     widget.user_overview_button.click()
-    assert table.item(2, 13).text() == '128.00'
+    assert table.item(2, 13).text() == '—'
     assert widget._selected_user == selected
     # Displaying gross costs must not rewrite cached model amounts for later use.
     assert widget._public_user_rows is public_rows

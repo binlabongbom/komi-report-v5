@@ -583,7 +583,7 @@ class PageManual(QWidget):
                     self._step(3, "Discover or add printers manually, then select and verify up to three devices."),
                     self._step(4, "Set A4/A3 Color and B&W prices, billing-cycle end day and waste-paper discount."),
                     self._step(5, "Review and save. Online Registration completes before the main window opens."),
-                    self._tip("If Online Registration cannot complete, choose Emergency mode and enter the code to enable permanent offline use."),
+                    self._tip("If Online registration cannot complete, choose Emergency mode. Export the device request, send it to your authorized issuer, and import the signed grant on the same installation."),
                 ]),
                 ("Additional computer setup", [
                     self._txt("An additional desktop can review the company configuration offered by an authorized computer on the same LAN.", bold=True),
@@ -806,7 +806,7 @@ class PageManual(QWidget):
         lay.addWidget(self._card("ลงทะเบียนก่อนเปิดโปรแกรม", [
             self._step(1, "หลังคลิก [บันทึกและเปิดโปรแกรม] ระบบจะลงทะเบียน Online และแสดงสถานะรอผล"),
             self._step(2, "เมื่อลงทะเบียนสำเร็จจะแสดงเครื่องหมายถูก แล้วเปิดหน้าหลักอัตโนมัติ"),
-            self._step(3, "ถ้าลงทะเบียนออนไลน์ไม่สำเร็จ ให้เลือก [โหมดฉุกเฉิน] และกรอกรหัสเพื่อเปิดใช้งานออฟไลน์ถาวร"),
+            self._step(3, "ถ้าลงทะเบียนออนไลน์ไม่สำเร็จ ให้เลือก [โหมดฉุกเฉิน] ส่งออกคำขอของเครื่องนี้ แล้วนำเข้าไฟล์สิทธิ์ถาวรที่ผู้มีอำนาจออกให้"),
             self._tip("โหมดฉุกเฉินหยุดส่ง Registration, Status และ Meter ข้อมูลรายงานในเครื่องยังทำงานตามปกติ"),
         ]))
 

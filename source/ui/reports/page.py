@@ -30,7 +30,8 @@ from PyQt6.QtWidgets import (
 
 import ui.reports.legacy as legacy_pages
 from database import get_billing_day, get_db_path
-from i18n import apply_language
+from i18n import apply_language, get_language, tr
+from services.report_display import format_report_timestamp
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.legacy_history_import import load_imported_legacy_history
@@ -527,7 +528,7 @@ class PageHistoryV5(PageHistory):
         )
         path, _selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Export Reports to Excel",
+            tr("ส่งออกรายงาน Excel", "Export Reports to Excel"),
             suggested,
             "Excel Workbook (*.xlsx)",
         )
@@ -545,21 +546,23 @@ class PageHistoryV5(PageHistory):
         controller.start(partial(export_report_selection, path, start, end,
             database_path=get_db_path(), devices=tuple(cloud._devices),
             monthly_records=available_records, last_sync_at=cloud._last_sync_at,
-            sections=selected.sections,
+            sections=selected.sections, language=get_language(),
             include_waste_adjustment=cloud.include_waste_adjustment()))
 
     def _report_export_failed(self, error) -> None:
         from services.report_export_job import EmptyReportError
         if isinstance(error, EmptyReportError):
-            QMessageBox.warning(self, 'ไม่พบข้อมูล', with_diagnostic(str(error), error, 'ไม่พบข้อมูล'))
+            QMessageBox.warning(self, tr('ไม่พบข้อมูล', 'No data'), with_diagnostic(str(error), error, tr('ไม่พบข้อมูล', 'No data')))
         else:
-            QMessageBox.critical(self, 'Export ไม่สำเร็จ', with_diagnostic(f'ไม่สามารถสร้างไฟล์ Excel ได้:\n{error}', error, 'Export ไม่สำเร็จ'))
+            title = tr('ส่งออกไม่สำเร็จ', 'Export failed')
+            message = tr('ไม่สามารถสร้างไฟล์ Excel ได้', 'Could not create the Excel workbook')
+            QMessageBox.critical(self, title, with_diagnostic(f'{message}\n{error}', error, title))
 
     def _report_export_succeeded(self, saved) -> None:
         QMessageBox.information(
             self,
-            "Export สำเร็จ",
-            f"บันทึกไฟล์ Excel แล้ว\n{saved}",
+            tr("ส่งออกสำเร็จ", "Export complete"),
+            tr("บันทึกไฟล์ Excel แล้ว", "Excel workbook saved") + f"\n{saved}",
         )
 
 
@@ -1883,7 +1886,7 @@ class PageHistoryV5(PageHistory):
                 observed = (f"ยอดใช้งานที่อ่านได้ {entry.observed_total:,} หน้า"
                             if entry.observed_total is not None else "ไม่มีตัวเลขมิเตอร์ที่ใช้แสดงได้")
                 reason = reasons.get(entry.reason, entry.reason)
-                warnings.append(f"{held_day.isoformat()} · {printer_name} · {observed} · {reason}")
+                warnings.append(f"{held_day:%d/%m/%Y} · {printer_name} · {observed} · {reason}")
             if len(evidence) > 50:
                 warnings.append(f"ยังมีอีก {len(evidence) - 50:,} รายการ · ลดช่วงวันที่เพื่อดูเพิ่มเติม")
         if incomplete:
@@ -2151,7 +2154,7 @@ class PageHistoryV5(PageHistory):
                         (record.latest_at or "" for record in identity_records),
                         default="",
                     )
-                    latest = (latest_value or "—").replace("T", " ")[:16]
+                    latest = format_report_timestamp(latest_value)
                     latest_total = max(
                         (record.latest_total for record in identity_records if record.latest_total is not None),
                         default=None,
@@ -2534,26 +2537,18 @@ class PageHistoryV5(PageHistory):
 
     @staticmethod
     def _history_period_label(record: MonthlyUsage, granularity: HistoryGranularity) -> str:
-        thai_months = (
-            "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
-            "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
-        )
-        start = record.period_start
-        end = record.period_end
-
-        def thai_date(value: date) -> str:
-            return f"{value:%d/%m}/{value.year + 543}"
-
+        start, end = record.period_start, record.period_end
         if granularity == "daily":
-            return thai_date(start)
+            return f"{start:%d/%m/%Y}"
+        period = f"{start:%d/%m/%Y}–{end:%d/%m/%Y}"
         if granularity == "weekly":
-            return f"{thai_date(start)}–{thai_date(end)}"
+            return period
         if granularity == "monthly":
-            return f"{thai_months[end.month - 1]} {end.year + 543} · {start:%d/%m}–{end:%d/%m}"
+            return f"{end:%m/%Y} · {period}"
         if granularity == "quarterly":
             quarter = ((end.month - 1) // 3) + 1
-            return f"ไตรมาส {quarter}/{end.year + 543} · {thai_date(start)}–{thai_date(end)}"
-        return f"ปี {end.year + 543} · {thai_date(start)}–{thai_date(end)}"
+            return f'{tr("ไตรมาส", "Quarter")} {quarter}/{end.year} · {period}'
+        return f'{tr("ปี", "Year")} {end.year} · {period}'
 
     def _refresh_monthly(self, _slot: int) -> None:
         devices = self._historical_devices()

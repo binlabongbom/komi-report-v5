@@ -32,8 +32,28 @@ REVIEW_LABELS = {
 }
 
 
-def review_labels(codes):
-    return "; ".join(REVIEW_LABELS.get(code, "หลักฐานรอตรวจสอบ") for code in codes)
+ENGLISH_REVIEW_LABELS = {
+    "normalization_schema_changed": "Review the baseline after the counter interpretation changed",
+    "same_time_counter_conflict": "Different readings at the same time",
+    "lower_counter_or_clock_conflict": "Counter decreased or reading times conflict",
+    "counter_baseline_review_required": "Review and confirm the baseline",
+    "interval_crosses_billing_period": "Reading interval crosses billing periods",
+    "interval_crosses_price_change": "Reading interval crosses a price change",
+    "selected_counter_missing_on_observed_days": "Some Web readings lack the selected counter",
+    "competing_epoch_decisions": "Conflicting slot baseline decisions require review",
+    "late_parent_evidence": "An older printer reading exceeds the confirmed baseline",
+    "counter_without_reviewed_baseline": "Counter baseline awaits confirmation",
+    "evidence_before_reviewed_baseline": "Review readings before the confirmed baseline",
+    "unverified_counter": "Counter interpretation awaits confirmation",
+    "shared_evidence_not_reconciled": "Reconcile shared meter totals before displaying cost",
+    "shared_report_index_incomplete": "Use Storage to add the remaining archived history to reports",
+}
+
+
+def review_labels(codes, language="th"):
+    if language == "en":
+        return " · ".join(ENGLISH_REVIEW_LABELS.get(code, "Evidence requires review") for code in codes)
+    return " · ".join(REVIEW_LABELS.get(code, "หลักฐานรอตรวจสอบ") for code in codes)
 
 
 def load_evidence(database_path, *, slot, serial, start, end, calendar_timezone, cancelled):
@@ -125,61 +145,84 @@ def inspect_counter(evidence, counter, *, slot, serial, start, end, calendar_tim
     return result
 
 
-def export_evidence_xlsx(path, projection, *, printer, serial, counter_label, cancelled=None, progress=None):
+def export_evidence_xlsx(path, projection, *, printer, serial, counter_label, cancelled=None, progress=None, language="th"):
     from concurrent.futures import CancelledError
-    from i18n import tr
-    def checkpoint(percent, text):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from services.report_display import format_report_timestamp
+    from services.report_excel_export import BODY_FONT, EXCEL_DATE, EXCEL_FONT, _set_cell_value
+
+    def text(thai, english):
+        return english if language == "en" else thai
+
+    def checkpoint(percent, message):
         if cancelled is not None and cancelled.is_set():
             raise CancelledError()
         if progress:
-            progress(percent, text)
-    checkpoint(5, tr("สร้างสมุดงาน…", "Creating workbook…"))
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
-    from services.report_excel_export import _neutralize_untrusted_cell_string
+            progress(percent, message)
+
+    header_font = Font(name=EXCEL_FONT, bold=True)
+
+    def write(sheet, row, values):
+        for column, value in enumerate(values, 1):
+            cell = _set_cell_value(sheet, row, column, value)
+            cell.font = header_font if row == 1 else BODY_FONT
+            if isinstance(value, date):
+                cell.number_format = EXCEL_DATE
+            elif isinstance(value, float):
+                cell.number_format = "[$-409]#,##0.##"
+
+    checkpoint(5, text("สร้างสมุดงาน…", "Creating workbook…"))
     workbook = Workbook()
     summary = workbook.active
-    summary.title = "ขอบเขตข้อมูล"
-    for row in [
-        ["เครื่องพิมพ์", printer], ["Serial", serial], ["มิเตอร์", counter_label],
-        ["รุ่นหลักฐาน", projection.revision],
-        ["ช่วงฐานมิเตอร์", projection.epoch_id],
-        ["ขอบเขต", "เริ่มนับจากจุด Web แรกในช่วงที่เลือก; รายงานหลักฐานนี้ไม่ใช่ยอดเรียกเก็บหรือการยืนยันฐานหลัง reset"],
-        ["กราฟประมาณการ", "เฉลี่ยเฉพาะวันที่ไม่มี Web ทั้งวัน ปัดเฉพาะการแสดง ยอดบันทึกวันก่อนกลับมาอ่านได้ไม่ถูกบวกซ้ำ"],
-        ["ข้อควรตรวจ", review_labels(projection.issues)],
-    ]:
-        summary.append([_neutralize_untrusted_cell_string(str(value))[0] for value in row])
-    points = workbook.create_sheet("อ่านจริง")
-    points.append(["เวลาอ่านจริง", "มิเตอร์สะสม", "Event IDs"])
+    summary.title = text("ขอบเขตข้อมูล", "Evidence scope")
+    for row, values in enumerate((
+        (text("เครื่องพิมพ์", "Printer"), printer), ("Serial", serial), (text("มิเตอร์", "Counter"), counter_label),
+        (text("รุ่นหลักฐาน", "Evidence revision"), projection.revision),
+        (text("ช่วงฐานมิเตอร์", "Meter epoch"), projection.epoch_id),
+        (text("ขอบเขต", "Scope"), text("เริ่มนับจากจุด Web แรกในช่วงที่เลือก รายงานนี้ใช้ตรวจหลักฐาน ไม่ใช้เรียกเก็บเงินหรือยืนยันฐานหลังรีเซ็ต",
+            "The first Web reading in this period is the baseline for this inspection. Billing and baseline approval use separate records.")),
+        (text("กราฟประมาณการ", "Estimated graph"), text("เฉลี่ยเฉพาะวันที่ไม่มี Web ทั้งวัน ปัดเฉพาะการแสดง ยอดบันทึกวันก่อนกลับมาอ่านได้ไม่ถูกบวกซ้ำ",
+            "Daily estimates cover days without Web readings. Rounding is for display. The graph counts each interval once.")),
+        (text("ข้อควรตรวจ", "Review"), review_labels(projection.issues, language)),
+    ), 1):
+        write(summary, row, values)
+    points = workbook.create_sheet(text("อ่านจริง", "Readings"))
+    write(points, 1, (text("เวลาอ่านจริง", "Reading time"), text("มิเตอร์สะสม", "Cumulative meter"), "Event IDs"))
     for index, point in enumerate(projection.points):
         if index % 100 == 0:
-            checkpoint(10 + int(30 * index / max(1, len(projection.points))), tr("เขียนค่ามิเตอร์…", "Writing meter readings…"))
-        points.append([point.at.isoformat(), float(point.value), ", ".join(point.evidence_ids)])
-    intervals = workbook.create_sheet("ยอดตามช่วง")
-    intervals.append(["เริ่ม", "ถึง", "ผลต่าง", "วันลงยอด", "วันที่ไม่มี Web", "รอตรวจ", "หมายเหตุ"])
+            checkpoint(10 + int(30 * index / max(1, len(projection.points))), text("เขียนค่ามิเตอร์…", "Writing meter readings…"))
+        write(points, index + 2, (format_report_timestamp(point.at.isoformat(), keep_seconds=True),
+                                  float(point.value), ", ".join(point.evidence_ids)))
+    intervals = workbook.create_sheet(text("ยอดตามช่วง", "Intervals"))
+    write(intervals, 1, (text("เริ่ม", "Start"), text("ถึง", "End"), text("ผลต่าง", "Change"),
+        text("วันลงยอด", "Posting date"), text("วันที่ไม่มี Web", "Days without Web readings"),
+        text("รอตรวจ", "Review"), text("หมายเหตุ", "Notes")))
     for index, item in enumerate(projection.intervals):
         if index % 100 == 0:
-            checkpoint(40 + int(30 * index / max(1, len(projection.intervals))), tr("เขียนช่วงหลักฐาน…", "Writing evidence intervals…"))
-        intervals.append([item.start.at.isoformat(), item.end.at.isoformat(), float(item.amount), item.allocation_day.isoformat(),
-            ", ".join(day.isoformat() for day in item.empty_days), review_labels(item.holds), item.remark])
-    graph = workbook.create_sheet("กราฟรายวัน")
-    graph.append(["วันที่", "ยอดช่วงมีข้อมูล", "ยอดประมาณการ", "ยอดแสดง", "เป็นค่าประมาณ", "หมายเหตุ"])
-    checkpoint(75, tr("เขียนกราฟรายวัน…", "Writing daily graph data…"))
-    for item in projection.daily_graph():
-        graph.append([item.day.isoformat(), float(item.observed_interval_usage), float(item.estimated_usage),
-                      float(item.total), "ประมาณการ" if item.estimated else "", "\n".join(item.remarks)])
-        for column in (2, 3, 4):
-            graph.cell(graph.max_row, column).number_format = "#,##0.##"
+            checkpoint(40 + int(30 * index / max(1, len(projection.intervals))), text("เขียนช่วงหลักฐาน…", "Writing evidence intervals…"))
+        write(intervals, index + 2, (format_report_timestamp(item.start.at.isoformat(), keep_seconds=True),
+            format_report_timestamp(item.end.at.isoformat(), keep_seconds=True), float(item.amount), item.allocation_day,
+            ", ".join(f"{day:%d/%m/%Y}" for day in item.empty_days), review_labels(item.holds, language),
+            item.display_remark(language)))
+    graph = workbook.create_sheet(text("กราฟรายวัน", "Daily graph"))
+    write(graph, 1, (text("วันที่", "Date"), text("ยอดช่วงมีข้อมูล", "Observed usage"),
+        text("ยอดประมาณการ", "Estimated usage"), text("ยอดแสดง", "Displayed usage"),
+        text("เป็นค่าประมาณ", "Estimate"), text("หมายเหตุ", "Notes")))
+    checkpoint(75, text("เขียนกราฟรายวัน…", "Writing daily graph data…"))
+    for row, item in enumerate(projection.daily_graph(language), 2):
+        if row % 100 == 0:
+            checkpoint(75, text("เขียนกราฟรายวัน…", "Writing daily graph data…"))
+        write(graph, row, (item.day, float(item.observed_interval_usage), float(item.estimated_usage), float(item.total),
+            text("ประมาณการ", "Estimated") if item.estimated else "", "\n".join(item.remarks)))
     for sheet in workbook:
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
-        for cell in sheet[1]:
-            cell.font = Font(bold=True)
         for column in "ABCDEFG":
             sheet.column_dimensions[column].width = 28 if column != "G" else 70
-    checkpoint(85, tr("บีบอัดไฟล์ Excel…", "Compressing Excel file…"))
+    checkpoint(85, text("บีบอัดไฟล์ Excel…", "Compressing Excel file…"))
     try:
         workbook.save(path)
     finally:
         workbook.close()
-    checkpoint(90, tr("ตรวจไฟล์เสร็จแล้ว", "File writing complete"))
+    checkpoint(90, text("ตรวจไฟล์เสร็จแล้ว", "File writing complete"))

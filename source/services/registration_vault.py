@@ -46,20 +46,39 @@ class KeyringRegistrationSecretStore:
         if sys.platform != "darwin" and not sys.platform.startswith("win"):
             raise CredentialStoreError("OS credential vault supports registration on macOS and Windows only")
         try:
-            import keyring
+            from keyring.errors import PasswordDeleteError
+            if sys.platform.startswith("win"):
+                from keyring.backends.Windows import WinVaultKeyring
 
-            backend = keyring.get_keyring()
-            if getattr(backend, "priority", 0) <= 0:
+                backend = WinVaultKeyring()
+                # Use a distinct WinCred service and machine-local persistence
+                # for Emergency. Leave existing online credentials untouched.
+                device_backend = WinVaultKeyring()
+                device_backend.persist = "local machine"
+            else:
+                from keyring.backends.macOS import Keyring
+
+                backend = Keyring()
+                device_backend = backend
+            if backend.priority <= 0:
                 raise CredentialStoreError("OS credential vault is unavailable")
         except (ImportError, RuntimeError) as err:
             raise CredentialStoreError("OS credential vault is unavailable") from err
-        self._keyring = keyring
+        self._keyring = backend
+        self._device_keyring = device_backend
+        self._missing_password = PasswordDeleteError
+
+    def _target(self, reference: str):
+        if reference.startswith("komi-report-v5:emergency:"):
+            return self._device_keyring, "KOMI Report V5 Device Authorizations"
+        return self._keyring, self.SERVICE_NAME
 
     def save(self, reference: str, secret: str) -> None:
         if not reference or not secret:
             raise CredentialStoreError("Registration secret reference/value is empty")
         try:
-            self._keyring.set_password(self.SERVICE_NAME, reference, secret)
+            backend, service = self._target(reference)
+            backend.set_password(service, reference, secret)
         except Exception as err:
             raise CredentialStoreError("Cannot save registration secret to OS vault") from err
 
@@ -67,7 +86,8 @@ class KeyringRegistrationSecretStore:
         if not reference:
             return None
         try:
-            return self._keyring.get_password(self.SERVICE_NAME, reference)
+            backend, service = self._target(reference)
+            return backend.get_password(service, reference)
         except Exception as err:
             raise CredentialStoreError("Cannot read registration secret from OS vault") from err
 
@@ -75,8 +95,9 @@ class KeyringRegistrationSecretStore:
         if not reference:
             return
         try:
-            self._keyring.delete_password(self.SERVICE_NAME, reference)
-        except self._keyring.errors.PasswordDeleteError:
+            backend, service = self._target(reference)
+            backend.delete_password(service, reference)
+        except self._missing_password:
             return
         except Exception as err:
             raise CredentialStoreError("Cannot delete registration secret from OS vault") from err

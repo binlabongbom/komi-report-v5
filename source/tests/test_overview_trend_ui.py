@@ -57,7 +57,7 @@ def test_today_is_default_and_dropdown_changes_chart_axis_values_and_summary(mon
         assert requests == ['day']
         assert page.period_combo.currentText() == ('วันนี้' if language == 'th' else 'Today')
         chart = page.view_bar.chart()
-        assert chart.axes(Qt.Orientation.Horizontal)[0].categories() == [f'{day:02}/09' for day in range(12, 26)]
+        assert chart.axes(Qt.Orientation.Horizontal)[0].categories() == [f'{day:02}/09/2026' for day in range(12, 26)]
         assert page.card_total_usage.lbl_val.text() == '6'
         assert [[(point.x(), point.y()) for point in series.points()] for series in chart.series()] == [
             [(10, 10), (11, 3)], [(13, 6)], [(13, 0)]]
@@ -67,7 +67,7 @@ def test_today_is_default_and_dropdown_changes_chart_axis_values_and_summary(mon
         wait_for_summary(page)
         assert page.card_total_usage.lbl_val.text() == '236'
         chart = page.view_bar.chart()
-        assert chart.axes(Qt.Orientation.Horizontal)[0].categories() == ['Aug 26', 'Sep 26']
+        assert chart.axes(Qt.Orientation.Horizontal)[0].categories() == ['08/2026', '09/2026']
         assert [[point.y() for point in series.points()] for series in chart.series()] == [[100, 206], [20, 30]]
         page.period_combo.setCurrentIndex(page.period_combo.findData('day'))
         wait_for_summary(page)

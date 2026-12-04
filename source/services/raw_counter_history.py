@@ -16,6 +16,7 @@ from functools import lru_cache
 
 from database import _open
 from komi_snmp_profiler.models import MeterReading
+from komi_snmp_profiler.subject_identity import prefer_subject_name
 
 
 @dataclass(frozen=True)
@@ -254,7 +255,7 @@ class RawCounterHistoryStore:
                     raise ValueError("Web counter must be finite and non-negative")
                 existing = connection.execute(
                     """SELECT closing_value,delta_value,reset_count,sample_count,
-                              last_success,counter_review_json
+                              last_success,counter_review_json,subject_name
                        FROM daily_raw_counter_records
                        WHERE device_slot=? AND record_date=? AND canonical_field=?
                          AND source_path=? AND subject_type=? AND subject_id=?
@@ -271,7 +272,7 @@ class RawCounterHistoryStore:
                 ).fetchone()
                 if existing is None:
                     previous_day = connection.execute(
-                        """SELECT closing_value,counter_review_json,last_success
+                        """SELECT closing_value,counter_review_json,last_success,subject_name
                            FROM daily_raw_counter_records
                            WHERE device_slot=? AND record_date<? AND canonical_field=?
                              AND source_path=? AND subject_type=? AND subject_id=?
@@ -290,6 +291,8 @@ class RawCounterHistoryStore:
                     ).fetchone()
                     opening = float(previous_day[0]) if previous_day else value
                     review = json.loads(previous_day[1]) if previous_day else None
+                    if subject_type and previous_day and value >= opening and not review:
+                        subject_name = prefer_subject_name(subject_id, previous_day[3], subject_name)
                     from services.slot_cache_bridge import raw_baseline_after_gap
                     resolved = raw_baseline_after_gap(epoch, counter, previous_day[2] if previous_day else None)
                     if resolved:
@@ -342,7 +345,7 @@ class RawCounterHistoryStore:
                     changed += 1
                     continue
 
-                closing, delta, resets, samples, last_success, review_json = existing
+                closing, delta, resets, samples, last_success, review_json, previous_name = existing
                 review = json.loads(review_json)
                 try:
                     previous_stamp = datetime.fromisoformat(str(last_success))
@@ -355,6 +358,8 @@ class RawCounterHistoryStore:
                 previous = float(closing)
                 if stamp == previous_stamp:
                     continue
+                if subject_type and value >= previous and not review:
+                    subject_name = prefer_subject_name(subject_id, previous_name, subject_name)
                 if review:
                     next_delta = float(delta)
                     next_resets = int(resets)

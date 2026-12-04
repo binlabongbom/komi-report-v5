@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -33,6 +34,59 @@ def _reading(value: int, at: datetime) -> MeterReading:
         source="fixture",
         auth_state=WebAuthState.ADMIN,
     )
+
+
+def test_web_outage_keeps_measured_interval_and_holds_unattributable_usage(tmp_path):
+    DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", "192.0.2.10", serial="SER-A")])
+    cache = DailyCacheStore(tmp_path / "cache")
+    stamp = datetime(2026, 7, 16, 17, 30, tzinfo=UTC)
+    key = "counter.paper.full_color.a4"
+    cache.update_reading(0, _reading(100, stamp), at=stamp)
+    cache.finalize_before(date(2026, 7, 17))
+
+    idle = stamp.replace(day=17)
+    cache.record_heartbeat(0, total=103, at=idle)
+    cache.record_error(0, idle.date(), "Synthetic Web outage", at=idle)
+    # Earlier builds persisted fake success timestamps for a carried baseline.
+    state = cache.load(0, idle.date())
+    state["first_success"] = state["last_success"] = idle.isoformat()
+    cache.path(0, idle.date()).write_text(json.dumps(state), encoding="utf-8")
+    held, = cache.finalize_before(date(2026, 7, 18))
+    assert (held.first_success, held.last_success, held.sample_count, held.closing) == (None, None, 0, {})
+
+    recovered = stamp.replace(day=18)
+    cache.update_reading(0, _reading(107, recovered), at=recovered,
+                         reconciliation=ReconciliationReport(checked_count=1, issues=()))
+    result, = cache.finalize_before(date(2026, 7, 19))
+    assert (result.opening[key], result.closing[key], result.delta[key], result.incomplete) == (100, 107, 7, True)
+    with _open(commit=False) as conn:
+        row = conn.execute("SELECT source_json FROM daily_meter_records WHERE record_date=?", (recovered.date().isoformat(),)).fetchone()
+        holds = conn.execute("SELECT entry_kind,hold_reason,net_cents FROM billing_ledger ORDER BY id DESC LIMIT 2").fetchall()
+    assert json.loads(row[0])["opening_before_gap"] == "2026-07-16"
+    assert holds == [("hold", "incomplete_day", 0), ("hold", "missing_web_success", 0)]
+
+
+@pytest.mark.parametrize("heartbeat", [True, False])
+def test_overnight_parser_change_rebaselines_and_rejects_future_close(tmp_path, heartbeat):
+    DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", "192.0.2.10", serial="SER-A")])
+    cache = DailyCacheStore(tmp_path / "cache")
+    key = "counter.paper.full_color.a4"
+    future = datetime(2026, 7, 20, 17, 30, tzinfo=UTC)
+    cache.update_reading(0, _reading(2100, future), at=future)
+    cache.finalize(0, future.date())
+
+    before = future.replace(day=16)
+    first = cache.update_reading(0, _reading(100, before), at=before)
+    assert (first["opening"][key], first["delta"][key]) == (100, 0)
+    cache.finalize(0, before.date())
+    after = future.replace(day=17)
+    if heartbeat:
+        cache.record_heartbeat(0, total=105, at=after)
+    reading = replace(_reading(1050, after), schema_version="synthetic-parser-v2")
+    state = cache.update_reading(0, reading, at=after)
+    assert (state["opening"][key], state["delta"][key]) == (1050, 0)
+    assert state["unsafe_reconciliation_seen"]
+    assert state["normalization_rebaseline"]["to_schema"] == reading.schema_version
 
 
 def test_daily_cache_accumulates_delta_and_rolls_up_once(tmp_path):

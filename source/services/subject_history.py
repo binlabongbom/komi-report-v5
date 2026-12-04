@@ -205,16 +205,16 @@ class SubjectDailyCacheStore:
         return json.loads(path.read_text(encoding="utf-8"))
 
     @staticmethod
-    def _previous_total(slot: int, subject_type: str, subject_id: str, day: date) -> tuple[float | None, dict, dict | None]:
+    def _previous_total(slot: int, subject_type: str, subject_id: str, day: date) -> tuple[float | None, dict, dict | None, date | None]:
         with _open(commit=False) as conn:
             row = conn.execute(
-                """SELECT closing_total,source_json FROM daily_subject_records
+                """SELECT closing_total,source_json,record_date FROM daily_subject_records
                    WHERE device_slot=? AND subject_type=? AND subject_id=? AND record_date<?
                    ORDER BY record_date DESC LIMIT 1""",
                 (slot, subject_type, subject_id, day.isoformat()),
             ).fetchone()
         if row is None:
-            return None, {}, None
+            return None, {}, None, None
         try:
             source = json.loads(row[1])
         except (TypeError, json.JSONDecodeError):
@@ -223,7 +223,7 @@ class SubjectDailyCacheStore:
         review = source.get("counter_review") if isinstance(source, dict) else None
         if isinstance(source, dict) and not review and source.get("resets") and not source.get("counter_resolutions"):
             review = {**source["resets"][-1], "reason": "legacy_reset_requires_review"}
-        return float(row[0]), identity if isinstance(identity, dict) else {}, review
+        return float(row[0]), identity if isinstance(identity, dict) else {}, review, date.fromisoformat(row[2])
 
     def update_reading(self, slot: int, reading: MeterReading, *, at: datetime | None = None) -> dict:
         stamp = at or datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00")).astimezone()
@@ -305,7 +305,7 @@ class SubjectDailyCacheStore:
         for counter in counters:
             item = subjects.get(counter.identity_key)
             if item is None:
-                previous_total, previous_identity, previous_review = self._previous_total(
+                previous_total, previous_identity, previous_review, previous_day = self._previous_total(
                     slot, counter.subject_type, counter.subject_id, day
                 )
                 has_baseline = previous_total is not None and _identity_matches(previous_identity, current_identity)
@@ -331,6 +331,9 @@ class SubjectDailyCacheStore:
                     "source": reading.source,
                     "warnings": warnings,
                 }
+                if has_baseline and previous_day and (day - previous_day).days > 1:
+                    item["opening_before_gap"] = previous_day.isoformat()
+                    warnings.append("unobserved_interval")
                 subjects[counter.identity_key] = item
                 if has_baseline and previous_review:
                     item["counter_review"] = previous_review
@@ -392,7 +395,7 @@ class SubjectDailyCacheStore:
                 int(item.get("sample_count", 0)),
                 item.get("first_success"),
                 item.get("last_success"),
-                int(incomplete),
+                int(bool(incomplete or item.get("opening_before_gap"))),
                 tuple(item.get("warnings", ())),
             )
             for item in state.get("subjects", {}).values()
@@ -441,13 +444,14 @@ class SubjectDailyCacheStore:
                         int(item.get("sample_count", 0)),
                         item.get("first_success"),
                         item.get("last_success"),
-                        int(incomplete),
+                        int(bool(incomplete or item.get("opening_before_gap"))),
                         json.dumps(warnings, ensure_ascii=False),
                         json.dumps(
                             {
                                 "canonical_field": item.get("canonical_field"),
                                 "source_path": item.get("source_path"),
                                 "source": item.get("source"),
+                                "opening_before_gap": item.get("opening_before_gap"),
                                 "device_identity": state.get("device_identity", {}),
                                 "resets": item.get("resets", []),
                                 "counter_review": item.get("counter_review"),
@@ -522,11 +526,12 @@ class SubjectDailyCacheStore:
             self._atomic_write(self.path(slot, day), state)
             return resolution
 
-    def finalize_before(self, today: date) -> tuple[SubjectDailyRecord, ...]:
+    def finalize_before(self, today: date, *, only_slot: int | None = None) -> tuple[SubjectDailyRecord, ...]:
         records: list[SubjectDailyRecord] = []
         if not self.root.exists():
             return ()
-        for path in self.root.glob("device-*/*.json"):
+        pattern = "device-*/*.json" if only_slot is None else f"device-{only_slot + 1}/*.json"
+        for path in sorted(self.root.glob(pattern)):
             try:
                 state = json.loads(path.read_text(encoding="utf-8"))
                 day = date.fromisoformat(state["record_date"])
@@ -578,7 +583,7 @@ def _daily_record_from_cache(
         sample_count=int(item.get("sample_count", 0)),
         first_success=item.get("first_success"),
         last_success=item.get("last_success"),
-        incomplete=incomplete,
+        incomplete=bool(incomplete or item.get("opening_before_gap")),
         warnings=tuple(item.get("warnings", ())),
         device_identity=device_identity,
         device_name_snapshot=device_name,

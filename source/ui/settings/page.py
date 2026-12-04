@@ -78,6 +78,9 @@ class PageSettingsV5(QWidget):
             surfaces_styles.WARNING_NOTICE
         )
         support_layout.addWidget(advanced_notice)
+        from ui.update_panel import UpdatePanel
+        self.updates = UpdatePanel(registration=registration_runtime)
+        support_layout.addWidget(self.updates)
         # Auto-start is an everyday program preference, so keep it in General
         # beside printer/registration/billing settings.  The registered command
         # starts the lightweight background agent without constructing the GUI.

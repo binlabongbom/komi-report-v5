@@ -50,11 +50,11 @@ def test_public_user_uses_daily_operation_breakdown_provisional_values_and_fixed
     assert {field: slot[field] for field in ("print_a3_color", "print_a3_bw", "print_a4_color",
             "print_a4_bw", "copy_a4_bw", "scan", "total", "cost")} == {
         "print_a3_color": 4, "print_a3_bw": 2, "print_a4_color": 10,
-        "print_a4_bw": 8, "copy_a4_bw": 4, "scan": 16, "total": 28, "cost": 66.8,
+        "print_a4_bw": 8, "copy_a4_bw": 4, "scan": 16, "total": 28, "cost": 0,
     }
-    assert slot["cost_available"] and slot["scan_available"]
-    assert slot["gross_cost"] == 70
-    assert slot["net_cost"] == slot["cost"] == 66.8
+    assert not slot["cost_available"] and slot["scan_available"]
+    assert slot["gross_cost"] == 0
+    assert slot["net_cost"] == slot["cost"] == 0
     assert len(slot["available_fields"]) == 10
     with pytest.raises(TypeError):
         slot["cost"] = 0
@@ -93,10 +93,10 @@ def test_replacements_accumulate_in_same_slot_and_all_printers_form_one_public_u
     assert row["printers"] == {"serial:printer-a": 12, "serial:new": 12, "serial:second": 12}
     assert row["by_slot"][0]["total"] == 24
     assert row["by_slot"][1]["total"] == 12
-    assert row["by_slot"][0]["gross_cost"] == 60
-    assert row["by_slot"][0]["net_cost"] == 58.8
-    assert row["by_slot"][1]["gross_cost"] == 30
-    assert row["by_slot"][1]["net_cost"] == 29.4
+    assert row["by_slot"][0]["gross_cost"] == 0
+    assert row["by_slot"][0]["net_cost"] == 0
+    assert row["by_slot"][1]["gross_cost"] == 0
+    assert row["by_slot"][1]["net_cost"] == 0
 
 
 def test_measured_zero_is_preserved_and_held_only_day_is_not_fabricated_as_zero():
@@ -106,7 +106,7 @@ def test_measured_zero_is_preserved_and_held_only_day_is_not_fabricated_as_zero(
     rows = build_public_user_rows((zero,), ())
     assert len(rows) == 1 and rows[0]["usage"] == 0
     slot = rows[0]["by_slot"][0]
-    assert slot["print_available"] and slot["cost_available"] and slot["cost"] == 0
+    assert slot["print_available"] and not slot["cost_available"] and slot["cost"] == 0
     held = replace(zero, day_count=0, held_days=1)
     assert build_public_user_rows((held,), ()) == ()
 
@@ -177,7 +177,7 @@ def test_public_availability_and_cost_flags_remain_independent_for_each_slot():
     row, = build_public_user_rows((known, partial), ())
     assert row["review"]
     complete_slot, partial_slot = row["by_slot"][0], row["by_slot"][1]
-    assert complete_slot["copy_available"] and complete_slot["cost_available"]
+    assert complete_slot["copy_available"] and not complete_slot["cost_available"]
     assert "copy_a4_bw" in complete_slot["available_fields"]
     assert not partial_slot["copy_available"] and not partial_slot["cost_available"]
     assert "copy_a4_bw" not in partial_slot["available_fields"]

@@ -25,11 +25,9 @@ concurrency:
 
 jobs:
   installer-candidate:
-    if: (github.event_name == 'workflow_dispatch' && inputs.build_installer) || (github.event_name == 'push' && github.ref == 'refs/heads/codex/komi-v5.3-foundation')
+    if: github.event_name == 'workflow_dispatch' && inputs.build_installer
     needs: [windows-desktop, web-validation, release-validation]
     uses: ./.github/workflows/windows-installer-candidate.yml
-    secrets:
-      KOMI_EMERGENCY_POLICY_B64: ${{ secrets.KOMI_EMERGENCY_POLICY_B64 }}
   windows-desktop:
     runs-on: windows-latest
     timeout-minutes: 60

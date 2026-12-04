@@ -2599,7 +2599,7 @@ class SetupWizardV5(QDialog):
     def _complete_setup_registration(self, company_name, registration_mode, installation_id):
         # Configuration stays local and durable if registration fails. The
         # application itself remains closed until Online Registration succeeds
-        # or a valid Host-signed Offline License is imported.
+        # or an issuer-signed authorization for this installation is verified.
         try:
             self.registration_state.configure(
                 registration_mode,
@@ -2630,21 +2630,11 @@ class SetupWizardV5(QDialog):
             self.accept()
             return
         if is_offline_edition():
-            # Edition is fixed by the signed/staged installer.  There is no
-            # online call and no request/license exchange in this package.
-            if self.registration_runtime is not None:
-                try:
-                    self.registration_runtime.set_mode("offline")
-                except (OSError, RuntimeError, ValueError):
-                    self._show_wizard_message(
-                        tr("เปิดใช้งาน Offline ไม่สำเร็จ", "Could not enable Offline mode"),
-                        tr("บันทึกการตั้งค่าแล้ว แต่สถานะภายในไม่พร้อม กรุณาเปิดโปรแกรมใหม่", "Setup was saved, but local state is not ready. Restart the app."),
-                    )
-                    return
-            self.registration_status_label.setText(
-                tr("พร้อมใช้แบบ Offline", "Offline ready")
-            )
-            self.accept()
+            runtime = self._registration_service()
+            if runtime.usage_eligibility()[0]:
+                self.accept()
+            else:
+                self._open_emergency_mode()
         else:
             self._start_online_registration()
 

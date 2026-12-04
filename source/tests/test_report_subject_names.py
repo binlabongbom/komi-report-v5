@@ -132,14 +132,13 @@ def test_same_person_with_different_printer_ids_has_one_row_and_separate_slot_to
     total = sum(item[4] for item in people)
     assert len(rows) == len(exported) == 1
     assert (rows[0]["name"], rows[0]["usage"], rows[0]["print"]) == ("บอม", total, total)
-    assert exported[0][:3] == ("บอม", "user", " | ".join(
-        f"Slot {slot + 1}: {identity}" for slot, _serial, identity, _name, _usage, _rate in people))
+    assert exported[0][:2 + printer_count] == ("บอม", "user", *(person[2] for person in people))
     assert exported[0][-2] == total
     for slot, _serial, _identity, _name, usage, rate in people:
         assert rows[0]["by_slot"][slot]["total"] == usage
         assert rows[0]["by_slot"][slot]["cost"] == usage * rate
         assert rows[0]["by_slot"][slot]["cost_available"]
-        start = 3 + slot * 25
+        start = 2 + printer_count + slot * 25
         assert [exported[0][start + offset] for offset in (0, 1, 21, 23, 24)] == [
             usage, usage * rate, usage, usage, usage * rate]
 
@@ -151,8 +150,8 @@ def test_same_name_multiple_local_ids_do_not_duplicate_raw_totals(tmp_path):
     exported = excel_rows(tmp_path, subjects, records)
     assert len(rows) == len(exported) == 1
     assert (rows[0]["usage"], rows[0]["print"]) == (12, 12)
-    assert exported[0][2] == "Slot 1: 00123 | Slot 1: 00456"
-    assert exported[0][3] == exported[0][-2] == 12
+    assert exported[0][2:4] == ("00123", "00456")
+    assert exported[0][4] == exported[0][-2] == 12
 
 
 def test_same_local_id_with_different_real_names_stays_separate(tmp_path):
@@ -281,8 +280,8 @@ def test_same_name_local_ids_keep_independent_counter_format_derivation(tmp_path
     assert len(rows) == len(exported) == 1
     assert (rows[0]["name"], rows[0]["usage"], rows[0]["print"]) == ("บอม", 12, 12)
     assert rows[0]["by_slot"][0]["print_a4_color"] == 12
-    assert exported[0][2] == "Slot 1: 00123 | Slot 1: 00456"
-    assert [exported[0][index] for index in (3, 24, 26, 28)] == [12, 12, 12, 12]
+    assert exported[0][2:4] == ("00123", "00456")
+    assert [exported[0][index] for index in (4, 25, 27, 29)] == [12, 12, 12, 12]
 
 
 def test_same_name_local_ids_preserve_individually_rounded_costs(tmp_path):
@@ -301,8 +300,8 @@ def test_same_name_local_ids_preserve_individually_rounded_costs(tmp_path):
     # Each exact local account owns 1/3 of the cost, rounded to 0.33 first.
     assert rows[0]["by_slot"][0]["cost"] == 0.66
     assert rows[0]["by_slot"][0]["cost_available"]
-    assert exported[0][2] == "Slot 1: 00123 | Slot 1: 00456"
-    assert [exported[0][index] for index in (3, 4, 24, 26, 27, 28)] == [
+    assert exported[0][2:4] == ("00123", "00456")
+    assert [exported[0][index] for index in (4, 5, 25, 27, 28, 29)] == [
         2, 0.66, 2, 2, 0.66, 2]
 
 
@@ -315,9 +314,9 @@ def test_merged_positive_usage_without_raw_keeps_total_cost_unavailable(tmp_path
     rows = build_user_rows(subjects, records, category_costs=costs)
     exported = excel_rows(tmp_path, subjects, records, costs=costs)
     assert len(rows) == len(exported) == 1
-    assert rows[0]["usage"] == exported[0][26] == exported[0][-2] == 2
+    assert rows[0]["usage"] == exported[0][27] == exported[0][-2] == 2
     assert not rows[0]["by_slot"][0]["cost_available"]
-    assert exported[0][27] is None
+    assert exported[0][28] is None
 
 
 @pytest.mark.parametrize("name", ["Alice", " บอม ", "00123", "123", "", "²"])

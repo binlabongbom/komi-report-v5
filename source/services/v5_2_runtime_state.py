@@ -520,6 +520,7 @@ class V52RuntimeStateRepository:
         expires_at: str,
         kid: str,
         bound_devices: list[Mapping[str, object]],
+        signed_record: Mapping[str, object] | None = None,
         now: datetime | None = None,
     ) -> None:
         with _open() as connection:
@@ -536,6 +537,22 @@ class V52RuntimeStateRepository:
                     _iso(now),
                 ),
             )
+
+            if signed_record is not None:
+                # Signed public evidence can exceed a Windows credential blob.
+                # Both this record and its display metadata commit together.
+                connection.execute(
+                    "INSERT INTO settings(key,value) VALUES('v52_local_signed_offline_license',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(signed_record, ensure_ascii=False),),
+                )
+
+    def signed_offline_record(self) -> Mapping[str, object] | None:
+        with _open(commit=False) as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='v52_local_signed_offline_license'"
+            ).fetchone()
+        return json.loads(row[0]) if row else None
 
     def mark_status(
         self,

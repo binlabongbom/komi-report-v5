@@ -121,6 +121,6 @@ def test_review_uses_supplied_snapshot_and_escapes_customer_data(app):
     assert "macOS / arm64" in step.review_sections["registration"].text()
     assert step.registration_status_label.text() == "Pending"
     step.render(replace(data, offline_edition=True))
-    assert step.registration_status_label.text() == "Offline ready"
+    assert step.registration_status_label.text() == "Authorization required"
     assert "Offline Installation" in step.review_sections["registration"].text()
     step.close()

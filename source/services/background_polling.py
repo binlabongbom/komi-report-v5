@@ -76,6 +76,7 @@ class BackgroundPollingCoordinator(QObject):
         self.executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="komi-meter")
         self.states: dict[int, DevicePollState] = {}
         self._poll_scopes = {}
+        self._slot_days: dict[int, date] = {}
         self.last_poll: dict[int, datetime] = {}
         self.active: set[int] = set()
         self._futures: dict[int, Future] = {}
@@ -408,6 +409,15 @@ class BackgroundPollingCoordinator(QObject):
         with self._rollover_lock:
             self._finalize_before_locked(today)
 
+    def _begin_poll_day(self, slot: int, day: date) -> None:
+        # One worker owns this slot. A manual/queued read may reach the new
+        # date before the next scheduler tick, or complete Web after midnight.
+        if self._slot_days.get(slot) != day:
+            with self._rollover_lock:
+                self.cache.finalize_before(day, only_slot=slot)
+                self.subject_cache.finalize_before(day, only_slot=slot)
+                self._slot_days[slot] = day
+
     def _finalize_before_locked(self, today: date) -> None:
         # A worker can start shortly before midnight and still be writing the
         # previous day's cache when the first next-day timer fires. Never seal
@@ -719,6 +729,7 @@ class BackgroundPollingCoordinator(QObject):
         now = self.clock()
         manual_round = force_web
         round_started_at = now
+        self._begin_poll_day(device.slot, now.date())
         state = self.states.setdefault(device.slot, DevicePollState(last_snmp_total=device.last_total))
         snmp_error = ""
         probe_result = None
@@ -819,6 +830,7 @@ class BackgroundPollingCoordinator(QObject):
             if observed_at.tzinfo is None:
                 raise ValueError("Web observation requires an explicit timezone")
             now = observed_at.astimezone(round_started_at.tzinfo)
+            self._begin_poll_day(device.slot, now.date())
             from komi_snmp_profiler.models import PUBLIC_USER_DISABLED_MARKER
             from services.support_diagnostics import safe_text
 

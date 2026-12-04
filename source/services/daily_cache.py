@@ -305,6 +305,48 @@ class DailyCacheStore:
             log.exception("could not append cache corruption event to Sync Log")
         return state
 
+    @staticmethod
+    def _carry_opening(slot: int, stamp: datetime, state: dict, identity: dict) -> None:
+        """Use the last observed close without crossing a device identity change."""
+        day = stamp.date()
+        with _open(commit=False) as conn:
+            rows = conn.execute(
+                """SELECT record_date,closing_json,source_json,sample_count FROM daily_meter_records
+                   WHERE device_slot=? AND record_date<? ORDER BY record_date DESC""",
+                (slot, day.isoformat()),
+            )
+            for record_date, closing, raw_source, samples in rows:
+                try:
+                    source = json.loads(raw_source)
+                except (TypeError, json.JSONDecodeError):
+                    source = {}
+                previous = source.get("device_identity") if isinstance(source, dict) else None
+                if not isinstance(previous, dict) or not _identity_matches(previous, identity):
+                    state["identity_baseline_mismatch"] = {
+                        "previous": previous if isinstance(previous, dict) else {},
+                        "current": identity, "at": stamp.isoformat(timespec="seconds"),
+                    }
+                    return
+                if not samples:
+                    # A day without a Web sample (including older SNMP-only
+                    # closes) cannot provide a new meter anchor.
+                    if (source.get("missing_web_success") or source.get("name") == "carry_forward_snmp") and not (
+                        source.get("cache_corruption") or source.get("identity_conflict")
+                        or source.get("identity_baseline_mismatch") or source.get("slot_replacements")
+                    ):
+                        continue
+                    return
+                values = json.loads(closing)
+                if not values:
+                    return
+                state["opening"] = state["latest"] = values
+                state["opening_schema"] = source.get("schema_version", "")
+                if (day - date.fromisoformat(record_date)).days > 1:
+                    # Keep the absolute difference visible, but its distribution
+                    # across the unobserved dates is unknown. Hold billing.
+                    state["opening_before_gap"] = record_date
+                return
+
     def update_reading(
         self,
         slot: int,
@@ -343,8 +385,8 @@ class DailyCacheStore:
             "latest": current,
             "delta": {key: 0 for key in current},
             "resets": [],
-            "first_success": stamp.isoformat(timespec="seconds"),
-            "last_success": stamp.isoformat(timespec="seconds"),
+            "first_success": None,
+            "last_success": None,
             "sample_count": 0,
             "error_count": 0,
             "source": {},
@@ -371,10 +413,15 @@ class DailyCacheStore:
             state["device_identity"] = identity
         elif not captured_identity.get("serial") and identity.get("serial"):
             state["device_identity"] = identity
-        if not state.get("first_success"):
-            state["opening"] = current
-            state["latest"] = current
+        if not state.get("first_success") or (
+            not state.get("sample_count") and state.get("source", {}).get("name") == "carry_forward_snmp"
+        ):
+            # Web fallback may succeed first after an outage. A fresh printer
+            # starts at its own reading if there is no identity-bound opening.
+            state["opening"] = state["latest"] = current
+            self._carry_opening(slot, stamp, state, identity)
             state["first_success"] = stamp.isoformat(timespec="seconds")
+            state["last_success"] = None
         previous = state.get("latest", {})
         previous_stamp = state.get("last_success")
         incoming_stamp = stamp.isoformat(timespec="seconds")
@@ -408,12 +455,9 @@ class DailyCacheStore:
             if isinstance(previous_source, dict)
             else ""
         )
-        if (
-            loaded is not None
-            and int(state.get("sample_count", 0)) > 0
-            and previous_schema
-            and previous_schema != reading.schema_version
-        ):
+        if int(state.get("sample_count", 0)) == 0:
+            previous_schema = state.pop("opening_schema", "")
+        if previous_schema and previous_schema != reading.schema_version:
             # A parser override (or any other normalization schema) changed
             # after this day's baseline was captured.  Mixing the two counter
             # sets could turn an absolute meter from the new schema into usage
@@ -466,6 +510,8 @@ class DailyCacheStore:
         state["latest"] = current
         state["schema_version"] = "komi.daily.cache.v2"
         state["last_success"] = incoming_stamp
+        state["last_checked"] = incoming_stamp
+        state["last_status"] = "online"
         state["sample_count"] = int(state.get("sample_count", 0)) + 1
         state["source"] = {
             "name": reading.source,
@@ -537,45 +583,24 @@ class DailyCacheStore:
         state = self._load_unlocked(slot, day, self.path(slot, day))
         identity = _device_identity_snapshot(slot)
         if state is None:
-            with _open(commit=False) as conn:
-                previous = conn.execute(
-                    """SELECT closing_json,source_json FROM daily_meter_records
-                       WHERE device_slot=? ORDER BY record_date DESC LIMIT 1""",
-                    (slot,),
-                ).fetchone()
-            previous_identity: dict = {}
-            previous_source: dict = {}
-            if previous:
-                try:
-                    previous_source = json.loads(previous[1])
-                except (TypeError, json.JSONDecodeError):
-                    previous_source = {}
-                if isinstance(previous_source, dict) and isinstance(previous_source.get("device_identity"), dict):
-                    previous_identity = previous_source["device_identity"]
-            identity_matches = bool(previous and _identity_matches(previous_identity, identity))
-            carried = json.loads(previous[0]) if identity_matches else {}
             state = {
                 "schema_version": "komi.daily.cache.v1",
                 "device_slot": slot,
                 "record_date": day.isoformat(),
-                "opening": carried,
-                "latest": carried,
-                "delta": {key: 0 for key in carried},
+                "opening": {},
+                "latest": {},
+                "delta": {},
                 "resets": [],
-                "first_success": stamp.isoformat(timespec="seconds") if carried else None,
-                "last_success": stamp.isoformat(timespec="seconds") if carried else None,
+                "first_success": None,
+                "last_success": None,
                 "sample_count": 0,
                 "error_count": 0,
                 "source": {"name": "carry_forward_snmp", "schema_version": "komi.daily.cache.v1"},
                 "device_identity": identity,
                 "counter_review": _counter_reviews_before(slot, day, identity),
             }
-            if previous and not identity_matches:
-                state["identity_baseline_mismatch"] = {
-                    "previous": previous_identity,
-                    "current": identity,
-                    "at": stamp.isoformat(timespec="seconds"),
-                }
+            self._carry_opening(slot, stamp, state, identity)
+            state["delta"] = {key: 0 for key in state["opening"]}
         captured_identity = state.get("device_identity")
         if isinstance(captured_identity, dict) and _identity_conflicts(captured_identity, identity):
             state["identity_conflict"] = {
@@ -664,7 +689,11 @@ class DailyCacheStore:
                 # Member-local first reads are not a shared accounting opening.
                 # Retain the original cache for review; never auto-post it.
                 return None
-        has_web_success = bool(state.get("first_success"))
+        # Earlier caches copied yesterday's timestamp into a heartbeat-only
+        # state. Require a Web sample before treating those values as a close.
+        has_web_success = bool(state.get("first_success") and state.get("sample_count"))
+        if not has_web_success:
+            state["first_success"] = state["last_success"] = None
         has_observation = bool(state.get("heartbeat_count") or state.get("error_count"))
         if not has_web_success and not has_observation:
             return None
@@ -672,7 +701,7 @@ class DailyCacheStore:
         # promoted into meter usage when Web Connection returned no counters.
         if "counter_review" not in state:
             state["counter_review"] = _counter_reviews_before(slot, day, state.get("device_identity", {}))
-        incomplete = bool(incomplete or not has_web_success)
+        incomplete = bool(incomplete or not has_web_success or state.get("opening_before_gap"))
         opening = state.get("opening", {}) if has_web_success else {}
         closing = state.get("latest", {}) if has_web_success else {}
         delta = state.get("delta", {}) if has_web_success else {}
@@ -705,6 +734,8 @@ class DailyCacheStore:
             "last_checked": state.get("last_checked"),
             "last_status": state.get("last_status", "pending"),
         }
+        if state.get("opening_before_gap"):
+            source_payload["opening_before_gap"] = state["opening_before_gap"]
         if not has_web_success:
             source_payload["missing_web_success"] = True
             for evidence_key in ("last_error", "last_snmp_total", "snmp_toner"):
@@ -785,12 +816,14 @@ class DailyCacheStore:
         today: date,
         *,
         exclude_slots: set[int] | frozenset[int] | None = None,
+        only_slot: int | None = None,
     ) -> list[DailyMeterRecord]:
         records: list[DailyMeterRecord] = []
         if not self.root.exists():
             return records
         excluded = exclude_slots or set()
-        for path in sorted(self.root.glob("device-*/*.json")):
+        pattern = "device-*/*.json" if only_slot is None else f"device-{only_slot + 1}/*.json"
+        for path in sorted(self.root.glob(pattern)):
             try:
                 slot = int(path.parent.name.removeprefix("device-")) - 1
                 day = date.fromisoformat(path.stem)

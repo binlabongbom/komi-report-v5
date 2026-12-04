@@ -182,70 +182,49 @@ raise SystemExit(background_agent.main())
         app.processEvents()
 
 
-def test_boot_entry_collects_synthetic_meter_through_real_scheduler(configured, tmp_path):
-    """Real CLI/Qt/gate/scheduler/storage; fake OS identity, vault, IPC, printer.
-
-    IPC listen is deliberately substituted here because Cloud forbids sockets.
-    The unmodified cross-process IPC suite remains required on Windows.
-    """
+def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_restart_and_retry(configured):
+    from services.registration_data_notice import REGISTRATION_NOTICE_VERSION
     from services.v5_2_runtime_state import V52RuntimeStateRepository
-    database.set_cfg("web_service_enabled", "0")
-    V52RuntimeStateRepository().configure("offline", "Synthetic Lab", "synthetic-lab", "2026-12-04T00:00:00Z", "", "")
-    child_code = '''
-import sys
-from pathlib import Path
-from datetime import datetime, timezone, timedelta
-from PyQt6.QtCore import QCoreApplication, QTimer
-from services import windows_boot_collector as boot, background_agent, build_edition
-from komi_snmp_profiler import credential_store
-from test_background_polling import FakeProbe, FakeReader
-from services.daily_cache import DailyCacheStore
-from database import get_cfg
-boot.current_user_sid = lambda: sys.argv[1]
-build_edition.BUILD_EDITION = 'offline'  # synthetic build fixture only
-class Vault:
-    def load(self, reference):
-        return credential_store.AdminCredential(password='synthetic-lab-only')
-credential_store.platform_credential_store = Vault
-class NoSocketServer(background_agent.QLocalServer):
-    def listen(self, name):
-        return True
-background_agent.QLocalServer = NoSocketServer
-Original = background_agent.BackgroundAgent
-class LabAgent(Original):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.repository._credential_store = Vault()
-        self.polling.probe = FakeProbe()
-        self.polling.reader = FakeReader()
-        self.polling.cache = DailyCacheStore(Path(sys.argv[3]))
-        self.polling.clock = lambda: datetime(2026,12,5,0,1,tzinfo=timezone(timedelta(hours=7)))
-        self.polling.reading_saved.connect(self.collected)
-    def start(self):
-        super().start()
-        self.polling.poll_now(0)
-        QTimer.singleShot(5000, self.stop)
-    def collected(self, slot):
-        assert not self.polling.is_paused
-        assert self.repository.get(slot).last_total == 101
-        Path(sys.argv[4]).write_text('synthetic-meter-saved')
-        self.stop()
-background_agent.BackgroundAgent = LabAgent
-raise SystemExit(boot.main(['--run','--database',sys.argv[2],'--owner-sid',sys.argv[1]]))
-'''
-    marker = tmp_path / "collected"
-    environment = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join((str(Path(boot.__file__).resolve().parents[1]), str(Path(__file__).parent))),
-    }
-    child = subprocess.run(
-        [sys.executable, "-c", child_code, SID, str(configured), str(tmp_path / "cache"), str(marker)],
-        capture_output=True, text=True, timeout=20, env=environment,
-    )
-    assert child.returncode == 0, child.stderr
-    assert marker.read_text() == "synthetic-meter-saved", child.stderr
-    with closing(sqlite3.connect(configured)) as connection:
-        assert connection.execute("SELECT last_total FROM devices WHERE slot=0").fetchone() == (101,)
+
+    stamp = "2026-12-04T00:00:00Z"
+    inventory = [dict(serial_number="SERIAL-1", model="bizhub C450i", selected=True, device_slot=1)]
+    repository = DeviceConfigRepository()
+    repository.update_runtime(0, status="online", checked_at=stamp, model="bizhub C450i", serial="SERIAL-1")
+    for key, value in (("web_service_enabled", "0"), ("snmp_interval_minutes", "1"),
+                       ("web_interval_minutes", "1"), ("sync_schedule_windows", "")):
+        database.set_cfg(key, value)
+    state = V52RuntimeStateRepository()
+    state.configure("online", "Synthetic Lab", "55555555-5555-4555-8555-555555555555", stamp, REGISTRATION_NOTICE_VERSION, stamp,
+                    registration_devices=inventory)
+    state.mark_registration_succeeded(inventory)
+    helper = Path(__file__).with_name("boot_scheduler_scenario.py")
+    for phase in ("midnight", "restart", "seal"):
+        child = subprocess.run(
+            [sys.executable, str(helper), str(configured), SID, phase], text=True, capture_output=True,
+            timeout=20, env={**os.environ, "PYTHONPATH": str(Path(boot.__file__).resolve().parents[1])},
+        )
+        assert child.returncode == 0, child.stderr
+        assert f"finished {phase}" in child.stdout, child.stderr
+
+    with closing(sqlite3.connect(configured)) as conn:
+        records = conn.execute("""SELECT record_date,opening_json,closing_json,delta_json,sample_count,
+                                         error_count,incomplete FROM daily_meter_records ORDER BY record_date""").fetchall()
+        total = "counter.total.total"
+        assert [(day, json.loads(op)[total], json.loads(cl)[total], json.loads(delta)[total], samples, errors, incomplete)
+                for day, op, cl, delta, samples, errors, incomplete in records] == [
+            ("2026-12-04", 100, 104, 4, 2, 0, 0),
+            ("2026-12-05", 104, 109, 5, 2, 0, 0),
+            ("2026-12-06", 109, 115, 6, 2, 1, 0),
+        ]
+        subjects = conn.execute("""SELECT record_date,subject_id,subject_name,opening_total,closing_total,delta_total
+                                   FROM daily_subject_records ORDER BY record_date""").fetchall()
+        assert subjects == [
+            ("2026-12-04", "1", "User 1", 10, 14, 4),
+            ("2026-12-05", "1", "User 1", 14, 19, 5),
+            ("2026-12-06", "1", "User 1", 19, 25, 6),
+        ]
+        assert conn.execute("SELECT COUNT(*),COUNT(DISTINCT source_daily_record_id) FROM billing_ledger").fetchone() == (3, 3)
+        assert conn.execute("SELECT last_total FROM devices WHERE slot=0").fetchone() == (115,)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires actual Windows SID and Credential Manager")
@@ -290,7 +269,7 @@ def test_offline_agent_construction_does_not_write_before_desktop_handoff(monkey
             assert list(connection.iterdump()) == before
         agent.registration.start()
         assert state.internal()["mode"] == "offline"
-        assert agent.registration.usage_eligibility() == (True, "offline_edition")
+        assert agent.registration.usage_eligibility() == (False, "offline_license_required")
     finally:
         agent.polling.stop(wait=True)
         agent.registration.stop(wait=True)
