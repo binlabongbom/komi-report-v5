@@ -6,7 +6,7 @@ maintenance session for the complete transaction, including any rollback.
 from __future__ import annotations
 
 import base64
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -276,6 +276,37 @@ class UpdateManager:
                 _write_json(self.root / "withdrawn-approval.json", state["approval_sha256"])
             self.ready.rename(self.root / ("withdrawn-" + uuid4().hex))
 
+    def _check_database_handles(self):
+        """A point-in-time check. The offline adapter still controls admission."""
+        if not self.database.exists():
+            return
+        try:
+            with closing(sqlite3.connect(self.database.as_uri() + "?mode=rw", uri=True, timeout=0)) as conn:
+                if conn.execute("PRAGMA locking_mode=EXCLUSIVE").fetchone()[0] != "exclusive":
+                    raise UpdateBlocked("database_exclusive_access_unavailable")
+                conn.execute("BEGIN EXCLUSIVE")
+                conn.rollback()
+        except sqlite3.OperationalError as error:
+            raise UpdateBlocked("database_exclusive_access_unavailable") from error
+
+    @contextmanager
+    def _offline_session(self):
+        # Normal desktop and Collector processes coordinate on these exact
+        # per-database paths. An external maintenance owner must also drain Web,
+        # other database profiles and tools, and prevent restart after a crash.
+        from services.background_agent import agent_lock_path, desktop_lock_path
+
+        with self.maintenance() as session, ExitStack() as locks:
+            session.assert_quiescent()
+            for owner_path in (desktop_lock_path(self.database), agent_lock_path(self.database)):
+                owner = QLockFile(str(owner_path))
+                owner.setStaleLockTime(0)
+                if not owner.tryLock(0):
+                    raise UpdateBlocked("desktop_or_collector_active")
+                locks.callback(owner.unlock)
+            self._check_database_handles()
+            yield session
+
     def apply(self):
         """Used only with a verified platform adapter; the desktop supplies none."""
         with self._locked():
@@ -286,29 +317,39 @@ class UpdateManager:
             release = _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock())
             artifact = self.ready / _filename(release)
             self._check_file(artifact, release)
-            with self.maintenance() as session:
-                session.assert_quiescent()
+            with self._offline_session() as session:
                 previous = session.verified_rollback_version()
                 if previous != self.current:
                     raise UpdateBlocked("unexpected_installed_release")
                 # Meter rows can change between preparation and exclusive maintenance.
                 snapshot = self.ready / "recovery" / uuid4().hex / "database.sqlite3"
                 backup = backup_database(self.database, snapshot)
-                state = {"status": "applying", "previous": previous, "target": release["version"],
-                         "backup_id": snapshot.parent.name, "backup_sha256": backup["sha256"]}
+                state = {"status": "arming", "previous": previous, "target": release["version"],
+                         "backup_id": snapshot.parent.name, "backup_sha256": backup["sha256"],
+                         "admission_id": uuid4().hex}
                 _write_json(self.ready / "state.json", state)
                 try:
-                    session.block_restart_until_recovery()
-                    session.assert_quiescent()
+                    session.block_restart_until_recovery(state["admission_id"])
+                    session.assert_continuous_admission(state["admission_id"])
                     _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock())
                     self._check_file(artifact, release)
+                    self._check_database_handles()
+                except Exception:
+                    # No install was attempted; newer live rows must never be
+                    # rewound merely because final verification lost its race.
+                    self._abandon_before_install(session, state)
+                    raise
+                state["status"] = "applying"
+                _write_json(self.ready / "state.json", state)
+                try:
                     session.install(artifact, release["version"])
+                    session.assert_continuous_admission(state["admission_id"])
                     session.verify_installed(release["version"])
                     _write_json(self.ready / "state.json", {**state, "status": "applied"})
                 except Exception:
                     self._restore(session, state)
                     raise
-                session.allow_restart()
+                session.allow_restart(state["admission_id"])
                 self.ready.rename(self.root / ("applied-" + uuid4().hex))
 
     def recover(self):
@@ -318,23 +359,38 @@ class UpdateManager:
                 raise UpdateBlocked("native_apply_unavailable")
             state = self._state()
             status = state.get("status")
-            with self.maintenance() as session:
-                if status in {"applied", "rolled_back"}:
+            with self._offline_session() as session:
+                if status in {"applied", "rolled_back", "aborted"}:
                     session.assert_quiescent()
                     session.verify_installed(state["target"] if status == "applied" else state["previous"])
-                    session.allow_restart()
+                    session.allow_restart(state["admission_id"])
                     self.ready.rename(self.root / ("recovered-" + uuid4().hex))
+                elif status == "arming":
+                    self._abandon_before_install(session, state)
                 elif status in {"applying", "recovery_required"}:
                     self._restore(session, state)
                 else:
                     raise UpdateBlocked("no_interrupted_apply")
 
+    def _abandon_before_install(self, session, state):
+        previous = session.verified_rollback_version()
+        if previous != state.get("previous"):
+            raise UpdateBlocked("rollback_source_untrusted")
+        session.verify_installed(previous)
+        _write_json(self.ready / "state.json", {**state, "status": "aborted"})
+        session.allow_restart(state["admission_id"])
+        self.ready.rename(self.root / ("aborted-" + uuid4().hex))
+
     def _restore(self, session, state):
-        session.block_restart_until_recovery()
         _write_json(self.ready / "state.json", {**state, "status": "recovery_required"})
-        session.assert_quiescent()
+        if not _hex(state.get("admission_id"), 32):
+            raise UpdateBlocked("continuous_admission_unverified")
+        # A new quiet session cannot prove that no jobs committed after a
+        # crash. Only the original external admission generation is acceptable.
+        session.assert_continuous_admission(state["admission_id"])
         if not _hex(state.get("backup_id"), 32) or not _hex(state.get("backup_sha256"), 64):
             raise UpdateBlocked("backup_identity_invalid")
+        self._check_database_handles()
         previous = session.verified_rollback_version()
         if _version(previous) >= _version(state.get("target")) or state.get("previous") != previous:
             raise UpdateBlocked("rollback_source_untrusted")
@@ -343,7 +399,8 @@ class UpdateManager:
             raise UpdateBlocked("backup_integrity_failure")
         session.restore_previous_program(previous)
         session.verify_installed(previous)
-        session.assert_quiescent()
+        session.assert_continuous_admission(state["admission_id"])
+        self._check_database_handles()
         if self.database.exists():
             with closing(sqlite3.connect(self.database.as_uri() + "?mode=rw", uri=True)) as conn:
                 if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] != 0:
@@ -352,5 +409,5 @@ class UpdateManager:
         if not result["critical_counts_match_backup"]:
             raise UpdateBlocked("database_restore_unverified")
         _write_json(self.ready / "state.json", {**state, "status": "rolled_back"})
-        session.allow_restart()
+        session.allow_restart(state["admission_id"])
         self.ready.rename(self.root / ("rolled-back-" + uuid4().hex))

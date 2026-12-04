@@ -166,6 +166,7 @@ class Maintenance:
         self.quiet = True
         self.held = False
         self.blocked = False
+        self.admission = None
         self.failure = None
         self.install_calls = 0
 
@@ -186,10 +187,19 @@ class Maintenance:
         self.assert_quiescent()
         return self.previous
 
-    def block_restart_until_recovery(self):
+    def block_restart_until_recovery(self, admission_id):
+        assert self.admission in {None, admission_id}
+        self.admission = admission_id
         self.blocked = True
 
-    def allow_restart(self):
+    def assert_continuous_admission(self, admission_id):
+        self.assert_quiescent()
+        if not self.blocked or self.admission != admission_id:
+            raise updates.UpdateBlocked("continuous_admission_unverified")
+
+    def allow_restart(self, admission_id):
+        assert self.admission in {None, admission_id}
+        self.admission = None
         self.blocked = False
 
     def install(self, artifact, version):
@@ -419,3 +429,131 @@ throw 'No Windows system binary with a trusted embedded Microsoft signature was 
         handle.write(bytes([original[0] ^ 1]))
     with pytest.raises(updates.UpdateBlocked, match="untrusted_publisher"):
         updates._authenticode(altered, pin)
+
+
+@pytest.mark.parametrize("operation", ["apply", "recover"])
+@pytest.mark.parametrize("owner", ["desktop", "collector", "wal_reader", "wal_writer"])
+def test_native_ownership_and_sqlite_handles_block_apply_and_recovery(candidate, owner, operation):
+    from contextlib import ExitStack
+
+    from PyQt6.QtCore import QLockFile
+    from services.background_agent import agent_lock_path, desktop_lock_path
+
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    if operation == "recover":
+        session.failure = "crash"
+        with pytest.raises(KeyboardInterrupt):
+            manager.apply()
+
+    previous_version = session.program.read_text()
+    original_rows = rows(candidate.db)
+    with ExitStack() as held:
+        if owner in {"desktop", "collector"}:
+            lock_path = (desktop_lock_path if owner == "desktop" else agent_lock_path)(candidate.db)
+            lock = QLockFile(str(lock_path))
+            assert lock.tryLock(0)
+            held.callback(lock.unlock)
+            expected = "desktop_or_collector_active"
+        else:
+            db = held.enter_context(closing(sqlite3.connect(candidate.db, timeout=0)))
+            assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+            if owner == "wal_writer":
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO settings(key,value) VALUES('uat.update.busy','busy')")
+            else:
+                db.execute("BEGIN")
+                db.execute("SELECT COUNT(*) FROM settings").fetchone()
+            expected = "database_exclusive_access_unavailable"
+
+        # The adapter's optimistic quiet flag cannot override a real owner.
+        assert session.quiet
+        with pytest.raises(updates.UpdateBlocked, match=expected):
+            getattr(manager, operation)()
+        assert session.program.read_text() == previous_version
+        if owner == "wal_writer":
+            db.commit()
+            original_rows.append("busy")
+        assert rows(candidate.db) == original_rows
+    assert session.install_calls == (1 if operation == "recover" else 0)
+
+
+def test_apply_holds_existing_launch_locks_for_entire_install_step(candidate, monkeypatch):
+    from PyQt6.QtCore import QLockFile
+    from services.background_agent import agent_lock_path, desktop_lock_path
+
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    install = session.install
+    def check_other_launches(artifact, version):
+        for owner_path in (desktop_lock_path(candidate.db), agent_lock_path(candidate.db)):
+            attempt = QLockFile(str(owner_path))
+            assert not attempt.tryLock(0)
+        install(artifact, version)
+    monkeypatch.setattr(session, "install", check_other_launches)
+    manager.apply()
+    assert session.program.read_text() == "5.3.1"
+    for owner_path in (desktop_lock_path(candidate.db), agent_lock_path(candidate.db)):
+        attempt = QLockFile(str(owner_path))
+        assert attempt.tryLock(0)
+        attempt.unlock()
+
+
+def test_preinstall_verification_failure_cannot_restore_over_newer_committed_meter_data(candidate, monkeypatch):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    def reject_after_backup(admission_id):
+        session.admission = admission_id
+        session.blocked = True
+        put(candidate.db, "printed-during-final-check")
+        raise updates.UpdateBlocked("admission_changed")
+    monkeypatch.setattr(session, "block_restart_until_recovery", reject_after_backup)
+    with pytest.raises(updates.UpdateBlocked, match="admission_changed"):
+        manager.apply()
+    assert session.install_calls == 0 and session.program.read_text() == "5.2.18"
+    assert rows(candidate.db) == ["original", "printed-during-final-check"]
+    assert not session.blocked and not manager.ready.exists()
+
+
+def test_crash_before_installer_entry_recovers_without_restoring_database(candidate, monkeypatch):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    def interrupt_after_backup(admission_id):
+        session.admission = admission_id
+        session.blocked = True
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(session, "block_restart_until_recovery", interrupt_after_backup)
+    with pytest.raises(KeyboardInterrupt):
+        manager.apply()
+    assert session.install_calls == 0 and manager._state()["status"] == "arming"
+    put(candidate.db, "printed-before-install")
+    manager.recover()
+    assert rows(candidate.db) == ["original", "printed-before-install"]
+    assert session.program.read_text() == "5.2.18" and not session.blocked
+
+
+def test_recovery_cannot_replace_a_quiet_database_after_loss_of_continuous_admission(candidate):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    session.failure = "crash"
+    with pytest.raises(KeyboardInterrupt):
+        manager.apply()
+    # The old exclusive generation was lost. An unrelated process committed
+    # to SQLite and closed its handle before the new maintenance job arrived.
+    session.admission = "a-new-maintenance-generation"
+    put(candidate.db, "printed-after-admission-loss")
+    with pytest.raises(updates.UpdateBlocked, match="continuous_admission_unverified"):
+        manager.recover()
+    assert rows(candidate.db) == ["original", "install-change", "printed-after-admission-loss"]
+    assert session.blocked and session.program.read_text() == "5.3.1"
+    assert manager._state()["status"] == "recovery_required"
