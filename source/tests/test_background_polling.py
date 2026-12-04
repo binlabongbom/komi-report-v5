@@ -400,6 +400,25 @@ def test_start_repairs_pending_daily_ledger_before_scheduler_runs(tmp_path):
     assert any(event.action == "Pending billing ledger repaired" for event in pipeline_log.snapshot())
 
 
+def test_restart_and_poll_tick_finalize_using_the_same_business_date(monkeypatch):
+    from datetime import timedelta, timezone
+
+    bangkok = timezone(timedelta(hours=7))
+    business_day = date.today() + timedelta(days=7)
+    # Just after business midnight, UTC still sees the prior calendar date.
+    instant = datetime.combine(business_day, datetime.min.time(), bangkok)
+    assert instant.astimezone(UTC).date() == business_day - timedelta(days=1)
+    coordinator = BackgroundPollingCoordinator(clock=lambda: instant)
+    rollover_days = []
+    monkeypatch.setattr(coordinator, "_finalize_before", rollover_days.append)
+    try:
+        coordinator.start()
+        coordinator.tick()
+        assert rollover_days == [business_day, business_day]
+    finally:
+        coordinator.stop(wait=True)
+
+
 def test_midnight_rollover_defers_active_slot_until_poll_finishes(tmp_path):
     QCoreApplication.instance() or QCoreApplication([])
     set_db_path(tmp_path / "active-midnight.db")

@@ -189,7 +189,8 @@ class BackgroundPollingCoordinator(QObject):
                     detail="startup idempotency repair",
                     status="ok",
                 )
-            self._finalize_before(date.today())
+            # Use the same business-day clock at restart and on subsequent ticks.
+            self._finalize_before(self.clock().date())
             pipeline_log.append(
                 stage="POLICY",
                 action="Background started",
@@ -447,7 +448,7 @@ class BackgroundPollingCoordinator(QObject):
                 action="User/Account daily rollup failed",
                 target=today.isoformat(),
                 value=type(exc).__name__,
-                detail="เก็บ RAM cache เดิมไว้และจะลองใหม่รอบถัดไป",
+                detail="เก็บไฟล์ cache เดิมไว้และจะลองใหม่รอบถัดไป",
                 status="error",
             )
             return
