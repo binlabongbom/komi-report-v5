@@ -49,30 +49,61 @@ jobs:
           $iscc = Get-ChildItem $root -Filter ISCC.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw 'Compiler missing' }
           "KOMI_CANDIDATE_ISCC=$iscc" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Prepare private Emergency verification input
+      - name: Prepare Emergency verification input
+        id: policy
+        working-directory: source
         env:
           PRIVATE_POLICY_B64: ${{ secrets.KOMI_EMERGENCY_POLICY_B64 }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:PRIVATE_POLICY_B64)) { throw 'Private Emergency verification input is missing; unified build blocked' }
-          $policy = Join-Path $env:RUNNER_TEMP 'komi-private-build/emergency-policy.json'
-          New-Item -ItemType Directory -Path (Split-Path $policy) -Force | Out-Null
-          try { [IO.File]::WriteAllBytes($policy, [Convert]::FromBase64String($env:PRIVATE_POLICY_B64)) }
-          catch { throw 'Private Emergency verification input is invalid' }
-          "KOMI_BUILD_EMERGENCY_POLICY=$policy" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Build one unsigned unified HOLD candidate from selected workflow ref
+          @'
+          import base64
+          import json
+          import os
+          import secrets
+          from pathlib import Path
+          from services.emergency_activation import create_policy, validate_policy
+
+          private = Path(os.environ["RUNNER_TEMP"]) / "komi-private-build"
+          private.mkdir(mode=0o700)
+          encoded = os.environ.get("PRIVATE_POLICY_B64", "")
+          if encoded:
+              try:
+                  raw = base64.b64decode(encoded, validate=True)
+                  if not 0 < len(raw) <= 4096:
+                      raise ValueError
+                  policy = validate_policy(json.loads(raw))
+              except (ValueError, TypeError):
+                  raise SystemExit("Private Emergency verification input is invalid") from None
+              kind = "approved"
+          else:
+              code = secrets.token_urlsafe(32)
+              policy = create_policy(code)
+              (private / "fixture-code.txt").write_text(code, encoding="utf-8")
+              kind = "fixture"
+          (private / "emergency-policy.json").write_text(json.dumps(policy), encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              print(f"kind={kind}", file=outputs)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Emergency verification input preparation failed' }
+      - name: Build one unsigned unified HOLD installer from selected workflow ref
         run: |
           $env:PYTHONPATH = Join-Path $env:GITHUB_WORKSPACE 'source'
           $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
-          python -m tools.build_windows_rc --customer-release --virtualized --unified --emergency-policy $env:KOMI_BUILD_EMERGENCY_POLICY --iscc $env:KOMI_CANDIDATE_ISCC --output $out
+          $policy = Join-Path $env:RUNNER_TEMP 'komi-private-build/emergency-policy.json'
+          python -m tools.build_windows_rc --customer-release --virtualized --unified --emergency-policy $policy --iscc $env:KOMI_CANDIDATE_ISCC --output $out
           if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
           $manifest = Get-Content (Join-Path $out 'WINDOWS_MANIFEST.json') -Raw | ConvertFrom-Json
           if ($manifest.source_commit -ne $env:GITHUB_SHA) { throw 'Source identity mismatch' }
           if ($manifest.production_go -ne $false -or $manifest.release_decision -ne 'HOLD') { throw 'Candidate must remain HOLD' }
-      - name: Verify installer hash and bundled runtimes without installing the app
+      - name: Verify installer hash and bundled runtimes
+        id: bundle
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
           $manifest = Get-Content (Join-Path $out 'WINDOWS_MANIFEST.json') -Raw | ConvertFrom-Json
-          $installer = Join-Path $out $manifest.artifact
+          $versionTag = $manifest.version.Replace('.', '_')
+          $filename = "KOMI_Report_V${versionTag}_Windows_x64_Unified_Installer.exe"
+          if ($filename -cne $manifest.artifact) { throw 'Unexpected unified installer filename' }
+          $installer = Join-Path $out $filename
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
           if ($hash -ne $manifest.artifact_sha256) { throw 'Installer hash mismatch' }
           $expectedLine = "$hash  $($manifest.artifact)"
@@ -94,17 +125,51 @@ jobs:
             installed_application = $false
             production_go = $false
           } | ConvertTo-Json | Set-Content (Join-Path $out 'BUILD_SMOKE.json') -Encoding utf8
-      - name: Remove private build input
+          "filename=$filename" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Install and exercise the unified installer on a disposable Windows runner
+        env:
+          POLICY_KIND: ${{ steps.policy.outputs.kind }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
+          $policy = Join-Path $env:RUNNER_TEMP 'komi-private-build/emergency-policy.json'
+          $options = @{}
+          if ($env:POLICY_KIND -eq 'fixture') {
+            $options.FixtureCodeFile = Join-Path $env:RUNNER_TEMP 'komi-private-build/fixture-code.txt'
+          }
+          & ./tools/lab/windows_unified_install_lab.ps1 -CandidateDirectory $out -PolicyPath $policy -ResultPath (Join-Path $out 'INSTALL_SMOKE.json') @options
+      - name: Remove private build inputs
         if: always()
         run: |
-          if ($env:KOMI_BUILD_EMERGENCY_POLICY -and (Test-Path -LiteralPath $env:KOMI_BUILD_EMERGENCY_POLICY)) { Remove-Item -LiteralPath $env:KOMI_BUILD_EMERGENCY_POLICY -Force }
-      - uses: actions/upload-artifact@v7.0.1
+          $private = Join-Path $env:RUNNER_TEMP 'komi-private-build'
+          if (Test-Path -LiteralPath $private) { Remove-Item -LiteralPath $private -Recurse -Force }
+      - name: Upload verified unified HOLD candidate
+        if: success() && steps.policy.outputs.kind == 'approved'
+        uses: actions/upload-artifact@v7.0.1
         with:
           name: windows-candidate-unified-${{ github.sha }}
           retention-days: 14
           if-no-files-found: error
           compression-level: 0
           path: |
-            ${{ runner.temp }}/komi-candidate/*.exe
-            ${{ runner.temp }}/komi-candidate/*.json
-            ${{ runner.temp }}/komi-candidate/*.sha256
+            ${{ runner.temp }}/komi-candidate/${{ steps.bundle.outputs.filename }}
+            ${{ runner.temp }}/komi-candidate/WINDOWS_MANIFEST.json
+            ${{ runner.temp }}/komi-candidate/CHECKSUMS.sha256
+            ${{ runner.temp }}/komi-candidate/BUILD_SMOKE.json
+            ${{ runner.temp }}/komi-candidate/INSTALL_SMOKE.json
+      - name: Upload synthetic installation evidence
+        if: success() && steps.policy.outputs.kind == 'fixture'
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-unified-fixture-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/komi-candidate/INSTALL_SMOKE.json
+      - name: Remove staged payload and installer
+        if: always()
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
+          if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+      - name: Report missing private input after synthetic UAT
+        if: success() && steps.policy.outputs.kind == 'fixture'
+        run: |
+          throw 'Unified candidate blocked until the private Emergency verification input is configured'

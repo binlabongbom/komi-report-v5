@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 
 import pytest
@@ -11,6 +13,7 @@ from tools.build_windows_rc import (
     RUNTIME_TOOL_FILES,
     START_CMD,
     START_VBS,
+    copy_runtime_sources,
     remove_forbidden_dependency_assets,
     remove_node_build_tooling,
     source_identity,
@@ -230,6 +233,26 @@ def test_rc_launcher_seeds_web_runtime_and_runs_canonical_source_layout():
     assert '"runtime\\pythonw.exe" "source\\app.py"' in START_CMD
     assert 'shell.Run command, 0, False' in START_VBS
     assert "db_recovery.py" in RUNTIME_TOOL_FILES
+
+
+def test_unified_packaged_smoke_imports_from_staged_sources(tmp_path):
+    staged_source = tmp_path / "source"
+    copy_runtime_sources(staged_source)
+    script = (
+        "import json, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from tools.edition_smoke import validate_edition\n"
+        "print(json.dumps(validate_edition()))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", script, str(staged_source)],
+        check=True, capture_output=True, text=True, cwd=tmp_path, timeout=30,
+    )
+    assert json.loads(result.stdout) == {
+        "edition": "normal",
+        "host_transport_calls": 0,
+        "offline_checks": "not-applicable",
+    }
 
 
 def test_hidden_launcher_is_ascii_without_utf8_bom(tmp_path):

@@ -84,6 +84,7 @@ RUNTIME_TOOL_FILES = (
     "check_parser.py",
     "db_recovery.py",
     "default_profiles.json",
+    "edition_smoke.py",
     "init_web_access.py",
     "prepare_web_runtime.py",
     "run_web_servers.py",
@@ -443,6 +444,20 @@ def copy_emergency_policy(source: Path, payload_root: Path) -> Path:
     return target
 
 
+def copy_runtime_sources(source_destination: Path) -> None:
+    source_destination.mkdir(parents=True)
+    for filename in ROOT_FILES:
+        source = SOURCE_ROOT / filename
+        if source.is_file():
+            shutil.copy2(source, source_destination / filename)
+    for directory in PACKAGE_DIRS:
+        copy_python_tree(SOURCE_ROOT / directory, source_destination / directory)
+    tools_destination = source_destination / "tools"
+    tools_destination.mkdir()
+    for filename in RUNTIME_TOOL_FILES:
+        shutil.copy2(SOURCE_ROOT / "tools" / filename, tools_destination / filename)
+
+
 def build_payload(
     output_root: Path,
     *,
@@ -457,7 +472,6 @@ def build_payload(
     if payload_root.exists():
         shutil.rmtree(payload_root)
     source_destination = payload_root / "source"
-    source_destination.mkdir(parents=True)
     if emergency_policy_file is not None:
         copy_emergency_policy(emergency_policy_file, payload_root)
 
@@ -479,16 +493,7 @@ def build_payload(
         public_keys_destination.write_bytes(raw_public_keys)
         offline_license_key_state = "bundled-public-only"
 
-    for filename in ROOT_FILES:
-        source = SOURCE_ROOT / filename
-        if source.is_file():
-            shutil.copy2(source, source_destination / filename)
-    for directory in PACKAGE_DIRS:
-        copy_python_tree(SOURCE_ROOT / directory, source_destination / directory)
-    tools_destination = source_destination / "tools"
-    tools_destination.mkdir()
-    for filename in RUNTIME_TOOL_FILES:
-        shutil.copy2(SOURCE_ROOT / "tools" / filename, tools_destination / filename)
+    copy_runtime_sources(source_destination)
 
     docs_destination = payload_root / "docs"
     docs_destination.mkdir()

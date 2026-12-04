@@ -1,10 +1,13 @@
 """Prevent false-green CI results and accidental printer/Internet traffic."""
 
+import base64
 import importlib.util
 import json
 import os
+import secrets
 import subprocess
 import sys
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -252,3 +255,78 @@ def test_inno_checksum_and_signature_checks_precede_compiler_setup():
     assert workflow.index("if ($signature.Status -ne 'Valid')") < execute
     assert "release_decision -ne 'HOLD'" in workflow
     assert "production_go -ne $false" in workflow
+
+@pytest.mark.parametrize("input_kind", ["empty", "approved", "invalid_base64", "invalid_policy", "whitespace"])
+def test_unified_workflow_build_input_fails_closed_and_separates_fixture(tmp_path, input_kind):
+    from services.emergency_activation import create_policy, validate_policy
+
+    workflow = (ROOT / ".github/workflows/windows-installer-candidate.yml").read_text(encoding="utf8")
+    script = textwrap.dedent(workflow.split("@'\n", 1)[1].split("'@ | python -", 1)[0])
+    encoded = ""
+    expected = None
+    if input_kind == "approved":
+        expected = create_policy(secrets.token_urlsafe(32))
+        encoded = base64.b64encode(json.dumps(expected).encode()).decode("ascii")
+    elif input_kind == "invalid_base64":
+        encoded = "!"
+    elif input_kind == "invalid_policy":
+        encoded = base64.b64encode(b"{}").decode("ascii")
+    elif input_kind == "whitespace":
+        encoded = " "
+    outputs = tmp_path / "outputs"
+    env = dict(os.environ, RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(outputs), PRIVATE_POLICY_B64=encoded)
+    process = subprocess.run(
+        [sys.executable, "-c", script], cwd=ROOT / "source", env=env,
+        text=True, capture_output=True, timeout=30,
+    )
+    private = tmp_path / "komi-private-build"
+    if input_kind not in ("approved", "empty"):
+        assert process.returncode != 0
+        assert not list(private.iterdir())
+        assert not outputs.exists()
+        return
+    assert process.returncode == 0
+    assert not process.stdout and not process.stderr
+    policy = validate_policy(json.loads((private / "emergency-policy.json").read_bytes()))
+    fixture = private / "fixture-code.txt"
+    if input_kind == "approved":
+        assert not fixture.exists()
+        assert outputs.read_text().strip() == "kind=approved"
+        assert policy == expected
+    else:
+        from services.emergency_activation import EmergencyActivation
+        from komi_snmp_profiler.credential_store import SessionCredentialStore
+
+        assert outputs.read_text().strip() == "kind=fixture"
+        code = fixture.read_text(encoding="utf-8")
+        assert len(code) >= 32
+        activation = EmergencyActivation(SessionCredentialStore(), policy_loader=lambda: policy)
+        activation.activate("synthetic-workflow-test", code)
+        assert activation.active("synthetic-workflow-test")
+
+
+def test_unified_workflow_uploads_installed_candidate_or_fixture_evidence_only():
+    workflow = (ROOT / ".github/workflows/windows-installer-candidate.yml").read_text(encoding="utf8")
+    steps = {part.splitlines()[0]: part for part in workflow.split("      - name: ")[1:]}
+    install = steps["Install and exercise the unified installer on a disposable Windows runner"]
+    assert "windows_unified_install_lab.ps1 -CandidateDirectory $out -PolicyPath $policy -ResultPath" in install
+    assert "$env:POLICY_KIND -eq 'fixture'" in install and "$options.FixtureCodeFile" in install
+    candidate = steps["Upload verified unified HOLD candidate"]
+    fixture = steps["Upload synthetic installation evidence"]
+    assert "if: success() && steps.policy.outputs.kind == 'approved'" in candidate
+    assert "if: success() && steps.policy.outputs.kind == 'fixture'" in fixture
+    prefix = "${{ runner.temp }}/komi-candidate/"
+    paths = [line.strip().removeprefix(prefix) for line in candidate.split("path: |")[1].splitlines() if line.strip()]
+    assert paths == [
+        "${{ steps.bundle.outputs.filename }}", "WINDOWS_MANIFEST.json",
+        "CHECKSUMS.sha256", "BUILD_SMOKE.json", "INSTALL_SMOKE.json",
+    ]
+    assert fixture.split("path: ", 1)[1].strip() == prefix + "INSTALL_SMOKE.json"
+    assert workflow.count("actions/upload-artifact@") == 2
+    for cleanup in ("Remove private build inputs", "Remove staged payload and installer"):
+        assert "if: always()" in steps[cleanup]
+    block = steps["Report missing private input after synthetic UAT"]
+    assert "if: success() && steps.policy.outputs.kind == 'fixture'" in block
+    assert "throw 'Unified candidate blocked" in block
+    assert workflow.index(install) < workflow.index(candidate)
+    assert workflow.index(install) < workflow.index(fixture) < workflow.index(block)
