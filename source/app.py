@@ -1517,6 +1517,17 @@ if __name__ == "__main__":
     if not instance_guard.acquire(command="open-web" if "--open-web" in sys.argv else "activate"):
         log.warning("another KOMI Report V5 instance is already running")
         sys.exit(0)
+    # The updater must acquire this same desktop lock before arming.
+    from services.maintenance_admission import MaintenancePending, require_writer_admission
+    try:
+        require_writer_admission(get_db_path())
+    except MaintenancePending:
+        log.warning("database startup held for maintenance recovery")
+        instance_guard.release()
+        QMessageBox.information(None, "KOMI Report V5",
+            tr("ฐานข้อมูลอยู่ระหว่างการกู้คืน กรุณาเปิดโปรแกรมอีกครั้งเมื่อเสร็จ",
+               "Database maintenance is pending. Reopen the application after recovery."))
+        sys.exit(3)
     # Hold desktop ownership before stopping the agent, and never start a second
     # set of collectors while its current transactions are still completing.
     if not stop_running_background_agent(Path(get_db_path())):

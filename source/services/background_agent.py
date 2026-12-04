@@ -243,6 +243,16 @@ def main(*, initialize_database: bool = True) -> int:
         if handoff is None:
             desktop_lock.unlock()
         return 0
+    # The agent lock remains held during handoff and until all workers finish.
+    from services.maintenance_admission import MaintenancePending, require_writer_admission
+    try:
+        require_writer_admission(get_db_path())
+    except MaintenancePending:
+        log.warning("database startup held for maintenance recovery")
+        lock.unlock()
+        if handoff is None:
+            desktop_lock.unlock()
+        return 3
     # Duplicate launches must never initialize/migrate a database beside its
     # owner. A boot task has already validated the existing schema read-only.
     # A handoff initializes only after the desktop has drained its workers.

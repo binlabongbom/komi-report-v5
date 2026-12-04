@@ -356,7 +356,7 @@ def test_recovery_rejects_corrupt_backup_or_unapproved_rollback_program(candidat
     with pytest.raises(KeyboardInterrupt):
         manager.apply()
     if tamper == "snapshot":
-        snapshot = next(manager.ready.glob("recovery/*/database.sqlite3"))
+        snapshot = manager.ready / "recovery" / manager._state()["backup_id"] / "database.sqlite3"
         put(snapshot, "tampered")
     else:
         state = manager._state()
@@ -540,6 +540,52 @@ def test_crash_before_installer_entry_recovers_without_restoring_database(candid
     assert session.program.read_text() == "5.2.18" and not session.blocked
 
 
+@pytest.mark.parametrize("interrupt", ["failed-install", "during-final-backup", "after-applying"])
+def test_last_meter_commit_before_successful_admission_survives_rollback(candidate, monkeypatch, interrupt):
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    block = session.block_restart_until_recovery
+
+    def finish_old_writer_then_block(admission_id):
+        put(candidate.db, "last-meter-row")
+        block(admission_id)
+
+    monkeypatch.setattr(session, "block_restart_until_recovery", finish_old_writer_then_block)
+    if interrupt == "during-final-backup":
+        backup = updates.backup_database
+
+        def interrupt_final_backup(*args):
+            result = backup(*args)
+            if session.blocked:
+                raise KeyboardInterrupt()
+            return result
+
+        monkeypatch.setattr(updates, "backup_database", interrupt_final_backup)
+    elif interrupt == "after-applying":
+        write = updates._write_json
+
+        def interrupt_after_applying(path, state):
+            write(path, state)
+            if state["status"] == "applying":
+                raise KeyboardInterrupt()
+
+        monkeypatch.setattr(updates, "_write_json", interrupt_after_applying)
+
+    session.failure = "failed"
+    if interrupt == "failed-install":
+        with pytest.raises(RuntimeError, match="installation failed"):
+            manager.apply()
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            manager.apply()
+        assert manager._state()["status"] == ("arming" if interrupt == "during-final-backup" else "applying")
+        manager.recover()
+    assert rows(candidate.db) == ["original", "last-meter-row"]
+    assert session.program.read_text() == session.previous and not session.blocked
+
+
 def test_recovery_cannot_replace_a_quiet_database_after_loss_of_continuous_admission(candidate):
     manager = candidate.manager
     manager.prepare()
@@ -557,3 +603,86 @@ def test_recovery_cannot_replace_a_quiet_database_after_loss_of_continuous_admis
     assert rows(candidate.db) == ["original", "install-change", "printed-after-admission-loss"]
     assert session.blocked and session.program.read_text() == "5.3.1"
     assert manager._state()["status"] == "recovery_required"
+
+
+def collector_meter(candidate):
+    from datetime import timedelta
+    from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
+    from services.device_config import DeviceConfig, DeviceConfigRepository
+    from services.raw_counter_history import RawCounterHistoryStore, load_raw_counter_history
+
+    DeviceConfigRepository().replace_all([DeviceConfig(0, "Fixture", "printer.invalid", serial="FIXTURE")])
+    store = RawCounterHistoryStore()
+    start = datetime(2026, 8, 1, 8, tzinfo=timezone.utc)
+
+    def commit(value, hour):
+        at = start + timedelta(hours=hour)
+        store.update_reading(0, MeterReading("printer.invalid", at.isoformat(), (
+            WebCounterValue("counter.print.total", "Print", value, "fixture", "/print"),
+        ), "fixture", WebAuthState.ADMIN), at=at)
+
+    def total():
+        record, = load_raw_counter_history([0])
+        return record.delta_value
+
+    commit(0, 0)
+    commit(3, 1)
+    assert total() == 3
+    return commit, total
+
+
+@pytest.mark.parametrize("failure", ["failed", "crash"])
+def test_real_recovery_entry_preserves_ten_pages_after_final_collector_commit(candidate, monkeypatch, failure):
+    commit, total = collector_meter(candidate)
+    manager = candidate.manager
+    manager.prepare()  # The provisional backup contains only 3 pages.
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    block = session.block_restart_until_recovery
+
+    def drain(admission_id):
+        commit(10, 2)  # Last Collector transaction completes before exclusion.
+        block(admission_id)
+
+    monkeypatch.setattr(session, "block_restart_until_recovery", drain)
+    session.failure = failure
+    with pytest.raises(RuntimeError if failure == "failed" else KeyboardInterrupt):
+        manager.apply()
+    if failure == "crash":
+        restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.2.18",
+            publisher_check=candidate.check_publisher, clock=candidate.now, maintenance=session.session)
+        restarted.recover()
+    assert total() == 10
+    assert session.program.read_text() == session.previous
+    assert not session.blocked and not manager.ready.exists()
+
+
+@pytest.mark.parametrize("status", ["applying", "recovery_required"])
+@pytest.mark.parametrize("proof", [None, "f" * 32])
+def test_old_or_unproven_backup_never_replaces_latest_ten_pages(candidate, monkeypatch, status, proof):
+    commit, total = collector_meter(candidate)
+    manager = candidate.manager
+    manager.prepare()
+    session = Maintenance(candidate)
+    manager.maintenance = session.session
+    session.failure = "crash"
+    with pytest.raises(KeyboardInterrupt):
+        manager.apply()
+    # This is a valid old backup with a valid hash and continuous admission,
+    # but no proof it was captured after the final Collector commit.
+    commit(10, 2)
+    state = manager._state()
+    state["status"] = status
+    state.pop("backup_admission_id")
+    if proof is not None:
+        state["backup_admission_id"] = proof
+    updates._write_json(manager.ready / "state.json", state)
+    before = updates.inspect_database(candidate.db)["sha256"]
+    monkeypatch.setattr(updates, "restore_database", lambda *a: pytest.fail("DB restore must not run"))
+    monkeypatch.setattr(session, "restore_previous_program", lambda *a: pytest.fail("Program restore must not run"))
+    with pytest.raises(updates.UpdateBlocked, match="backup_admission_unverified"):
+        manager.recover()
+    assert updates.inspect_database(candidate.db)["sha256"] == before
+    assert total() == 10
+    assert session.blocked and manager.ready.exists()
+    assert session.program.read_text() == "5.3.1"

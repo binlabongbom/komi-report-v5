@@ -400,6 +400,8 @@ def init_db():
     รองรับ: DB ใหม่ (สร้างเปล่า) และ DB เก่า v1.x → v4.x (migration อัตโนมัติ)
     Schema version: 9; additive migrations are recorded in schema_migrations.
     """
+    from services.maintenance_admission import require_writer_admission
+    require_writer_admission(_db_path)
     before_version = schema_version(_db_path)
     require_supported_schema_version(before_version)
     backup_path = backup_before_migration(_db_path, from_version=before_version)

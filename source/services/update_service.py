@@ -218,7 +218,7 @@ class UpdateManager:
         self.publisher_check(path, self.policy.publisher_sha256)
 
     def _state(self):
-        return json.loads(_small_file(self.ready / "state.json"))
+        return json.loads(_small_file(self.ready / "state.json"), object_pairs_hook=_object)
 
     def prepare(self, *, automatic=False):
         """Prepare one approved payload, and take a verified online SQLite snapshot."""
@@ -334,12 +334,19 @@ class UpdateManager:
                     _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock())
                     self._check_file(artifact, release)
                     self._check_database_handles()
+                    # A writer can finish between the provisional backup and admission.
+                    # Only a snapshot taken under this generation can be restored.
+                    final_snapshot = self.ready / "recovery" / uuid4().hex / "database.sqlite3"
+                    final_backup = backup_database(self.database, final_snapshot)
+                    session.assert_continuous_admission(state["admission_id"])
                 except Exception:
                     # No install was attempted; newer live rows must never be
                     # rewound merely because final verification lost its race.
                     self._abandon_before_install(session, state)
                     raise
-                state["status"] = "applying"
+                state.update(status="applying", backup_id=final_snapshot.parent.name,
+                             backup_sha256=final_backup["sha256"],
+                             backup_admission_id=state["admission_id"])
                 _write_json(self.ready / "state.json", state)
                 try:
                     session.install(artifact, release["version"])
@@ -388,6 +395,11 @@ class UpdateManager:
         # A new quiet session cannot prove that no jobs committed after a
         # crash. Only the original external admission generation is acceptable.
         session.assert_continuous_admission(state["admission_id"])
+        # Older journals can name a valid snapshot taken before Collector
+        # drained. A quiet DB and a matching hash cannot prove its ordering.
+        # Only the final snapshot journaled under this admission may replace DB.
+        if state.get("backup_admission_id") != state["admission_id"]:
+            raise UpdateBlocked("backup_admission_unverified")
         if not _hex(state.get("backup_id"), 32) or not _hex(state.get("backup_sha256"), 64):
             raise UpdateBlocked("backup_identity_invalid")
         self._check_database_handles()

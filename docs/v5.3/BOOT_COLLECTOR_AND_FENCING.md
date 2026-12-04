@@ -100,6 +100,32 @@ reads it through the real CLI in a child, and deletes it; it covers the current
 logon session only. Cross-day restart and tick use the same business clock, and
 rollover defers a slot whose worker is still writing.
 
+## Writer admission after interrupted maintenance
+
+For the configured local DB, Desktop and Collector (including boot and tray handoff)
+hold their existing lifetime owner lock when inspecting the existing update journal,
+before opening the DB for writes. A new owner may proceed with no active transaction
+or a complete, well-formed prepared release. A damaged, unknown, interrupted or
+terminal transaction still in the prepared directory holds startup until recovery
+archives it. The startup check never clears the journal. It requires no schema change.
+
+The restore snapshot must be captured under continuous maintenance ownership. A
+writer can complete before the external owner confirms exclusion. Recovery ignores
+the provisional snapshot while arming and uses the final snapshot only after the
+applying record has been written. A failed continuity check must preserve the DB.
+The applying journal records `backup_admission_id` only after the final snapshot
+and the following continuity check both complete. Recovery requires it to match
+the original `admission_id`. Older pending applying/recovery-required journals
+without this evidence stop with `backup_admission_unverified`, retaining the
+live database and pending transaction for investigation. A valid backup hash or
+a newly quiet Collector alone cannot establish that the backup includes its
+last commit. This journal field does not change the database schema.
+
+This scoped check assumes the same configured DB path and an intact journal.
+Raw SQLite clients, a standalone Web process with an existing handle, old binaries,
+switching database profiles, filesystem aliases and loss or rewind of the journal
+require independent admission and recovery verification before native deployment.
+
 ## Roaming: independent coordinator and enforced commit boundary
 
 Existing `ReaderElection` explicitly favors availability and permits both sides
