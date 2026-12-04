@@ -12,6 +12,7 @@ from pathlib import Path
 
 from database import _open, get_cfg, get_db_path
 from komi_snmp_profiler.models import MeterReading
+from services.counter_evidence import require_consistent_counters
 from services.pricing import PricingRepository
 from services.reconciliation import ReconciliationReport
 from services.observation_time import compare_observation_time, observation_stamp
@@ -359,6 +360,7 @@ class DailyCacheStore:
         at: datetime | None = None,
         reconciliation: ReconciliationReport | None = None,
     ) -> dict:
+        require_consistent_counters(reading)
         stamp = at or datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00")).astimezone()
         path = self.path(slot, stamp.date())
         with self._path_lock(path):

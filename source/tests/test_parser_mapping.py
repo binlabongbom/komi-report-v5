@@ -200,8 +200,9 @@ def test_mapping_revision_rebaselines_and_holds_same_day_billing(tmp_path):
     )
 
     assert normalized_first.schema_version != normalized_second.schema_version
-    assert state["normalization_rebaseline"] == {
-        "at": second_at.isoformat(timespec="seconds"),
+    assert {**state["normalization_rebaseline"],
+            "at": datetime.fromisoformat(state["normalization_rebaseline"]["at"])} == {
+        "at": second_at,
         "from_schema": normalized_first.schema_version,
         "to_schema": normalized_second.schema_version,
     }

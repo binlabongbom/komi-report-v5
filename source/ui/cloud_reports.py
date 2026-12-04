@@ -372,6 +372,8 @@ class CloudReportsWidget(QWidget):
         self._render_tail_timer.timeout.connect(self._run_render_tail)
         self._row_revisions = {"users": -1, "printers": -1}
         self._loading = False
+        self._loading_message = ("กำลังโหลดรายงาน…", "Loading reports…")
+        self._report_language = None
         self._tab_loading: set[int] = set()
         self._built_tabs: set[int] = set()
         self._tab_hosts: dict[int, QWidget] = {}
@@ -452,6 +454,7 @@ class CloudReportsWidget(QWidget):
         root.addWidget(self.header)
 
         self.error_label = QLabel("")
+        self.error_label.setProperty("i18n_data", True)
         self.error_label.setObjectName("cloud_error")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
@@ -483,6 +486,7 @@ class CloudReportsWidget(QWidget):
         self.loading_indicator.setFixedSize(36, 8)
         self.loading_indicator.setAccessibleName(tr("กำลังโหลดรายงาน", "Loading reports"))
         self.loading_label = QLabel(tr("กำลังโหลดรายงาน…", "Loading reports…"))
+        self.loading_label.setProperty("i18n_data", True)
         self.loading_label.setObjectName("cloud_subtitle")
         self.loading_label.setWordWrap(True)
         self.loading_label.setMinimumWidth(0)
@@ -601,8 +605,10 @@ class CloudReportsWidget(QWidget):
             self.error_label.hide()
             if not was_loading:
                 self._slow_loading_timer.start()
-                self.loading_label.setText(tr("กำลังอัปเดตรายงาน…", "Updating reports…") if self.has_data
-                                           else tr("กำลังโหลดรายงาน…", "Loading reports…"))
+                if self.has_data:
+                    self._set_loading_message("กำลังอัปเดตรายงาน…", "Updating reports…")
+                else:
+                    self._set_loading_message("กำลังโหลดรายงาน…", "Loading reports…")
         else:
             self._slow_loading_timer.stop()
         self._update_loading_visibility()
@@ -626,7 +632,7 @@ class CloudReportsWidget(QWidget):
             self._empty_header_status if self._preview_blocked_period is not None else self.updated_label)
         self.loading_indicator.setVisible(busy)
         if busy and not self._slow_loading_timer.isActive() and not self._loading:
-            self.loading_label.setText(tr("กำลังโหลดรายงาน…", "Loading reports…"))
+            self._set_loading_message("กำลังโหลดรายงาน…", "Loading reports…")
             self._slow_loading_timer.start()
         if not busy:
             self._slow_loading_timer.stop()
@@ -642,8 +648,90 @@ class CloudReportsWidget(QWidget):
 
     def _show_slow_loading(self) -> None:
         if self._loading or self.tabs.currentIndex() in self._tab_loading:
-            self.loading_label.setText(tr("ใช้เวลานานกว่าปกติ · ยังโหลดอยู่", "Taking longer · Still loading"))
+            self._set_loading_message("ใช้เวลานานกว่าปกติ · ยังโหลดอยู่", "Taking longer · Still loading")
             self.retry_button.show()
+
+    def _set_loading_message(self, thai: str, english: str) -> None:
+        self._loading_message = thai, english
+        self.loading_label.setText(tr(thai, english))
+
+    def _apply_i18n_visibility(self, language: str) -> None:
+        """Relabel a completed report in place, without reloading its evidence."""
+        if self._report_language == language:
+            return
+        self._report_language = language
+        self.loading_label.setText(tr(*self._loading_message))
+        self.loading_indicator.setAccessibleName(tr("กำลังโหลดรายงาน", "Loading reports"))
+        self.retry_button.setText(tr("ลองอีกครั้ง", "Retry"))
+        self.retry_button.setToolTip(tr("เริ่มโหลดรายงานอีกครั้ง", "Restart report loading"))
+        self.updated_label.setText(
+            tr("ข้อมูลล่าสุด", "Last update") + " " + format_report_timestamp(self._last_sync_at)
+            if self._last_sync_at else tr("ยังไม่มีเวลาซิงก์ล่าสุด", "No last sync yet"))
+        for _layout, controls in self._period_toolbars:
+            controls[0].setText(tr("ช่วงรายงาน · สูงสุด 12 เดือน", "Report period · up to 12 months"))
+        if hasattr(self, "usage_monthly_table"):
+            self.usage_filter_title.setText(tr("เครื่องพิมพ์ที่แสดง", "Displayed printers"))
+            table = self.usage_monthly_table
+            heading = {"D": tr("วัน", "Day"), "M": tr("เดือน", "Month"), "Y": tr("ปี", "Year")}[self.usage_granularity]
+            for item in (table.horizontalHeaderItem(0), table.groupedHeaderItem(0, 0)):
+                if item is not None:
+                    item.setText(heading)
+            column = 1
+            for label, span, _color in self._usage_group_headers():
+                if (item := table.groupedHeaderItem(0, column)) is not None:
+                    item.setText(label)
+                column += span
+            for column, label in enumerate(self._compact_usage_labels(), 1):
+                if (item := table.groupedHeaderItem(1, column)) is not None:
+                    item.setText(label)
+            table._fit_timer.start(0)
+            self._localize_matrix_headers(self.usage_printer_table, heading, include_total=False)
+        if hasattr(self, "users_table"):
+            self._localize_matrix_headers(self.users_table, "User / Account", include_total=True)
+        for checkbox in self.usage_device_filters.values():
+            checkbox.setAccessibleName(tr("แสดงข้อมูล ", "Show data ") + checkbox.text())
+
+    def _localize_matrix_headers(self, table, period_label, *, include_total):
+        # Device labels are source data. Only operation headings/actions change.
+        for item in (table.horizontalHeaderItem(0), table.groupedHeaderItem(0, 0)):
+            if item is not None:
+                item.setText(period_label)
+        column_labels = []
+        for identity, source_name, expanded in table._printer_groups:
+            name = tr("ทุกเครื่อง", "All printers") if identity == "all" else source_name
+            start, _count = table.printer_columns[identity]
+            if (item := table.groupedHeaderItem(0, start)) is not None:
+                item.setText(name)
+            host = table._group_right.cellWidget(0, start - 1)
+            if host is not None:
+                label = host.findChild(QLabel)
+                label.setProperty("i18n_data", True)
+                label.setText(name)
+                label.setToolTip(name)
+            button = table.toggle_buttons.get(identity)
+            if button is not None:
+                button.setProperty("i18n_data", True)
+                action = tr("ยุบรายละเอียด", "Collapse details") if expanded else tr("ขยายรายละเอียด", "Expand details")
+                button.setToolTip(action + " " + name)
+                button.setAccessibleName(action + " " + name)
+            compact = ("Print", "Copy", "Scan") + ((tr("รวม", "Total"),) if include_total else ()) + (tr("ค่าใช้จ่าย", "Cost"),)
+            labels = self._compact_usage_labels() if include_total else self._compact_usage_labels()[:11] + (tr("บาท", "THB"),)
+            labels = tuple(label.replace(" ", "\n", 1) if label.startswith(("A3 ", "A4 ")) else label for label in labels) if expanded else compact
+            last_row = table._group_right.rowCount() - 1 if expanded else 1
+            for offset, label in enumerate(labels):
+                for item in (table.horizontalHeaderItem(start + offset), table.groupedHeaderItem(last_row, start + offset)):
+                    if item is not None:
+                        item.setText(label)
+            if expanded:
+                middle = start
+                groups = (("Print", 5), ("Copy", 5), ("Scan", 1)) + (((tr("รวม", "Total"), 1),) if include_total else ()) + ((tr("ค่าใช้จ่าย", "Cost"), 1),)
+                for label, span in groups:
+                    if (item := table.groupedHeaderItem(1, middle)) is not None:
+                        item.setText(label)
+                    middle += span
+            column_labels.extend(labels)
+        table._column_labels = tuple(column_labels)
+        table._fit_timer.start(0)
 
     def _scrolling_tab(self, page: QWidget) -> QWidget:
         wrapper = QWidget()
@@ -1396,9 +1484,9 @@ class CloudReportsWidget(QWidget):
         self.set_loading(False)
         self.error_label.setText(message)
         self.error_label.show()
-        self.loading_label.setText(tr("โหลดรายงานไม่สำเร็จ", "Report loading failed"))
+        self._set_loading_message("โหลดรายงานไม่สำเร็จ", "Report loading failed")
         if self._staged and self.has_data:
-            self.loading_label.setText(tr("โหลดไม่สำเร็จ · แสดงข้อมูลเดิม", "Load failed · Previous data shown"))
+            self._set_loading_message("โหลดไม่สำเร็จ · แสดงข้อมูลเดิม", "Load failed · Previous data shown")
         self._update_loading_visibility()
         if self._staged:
             return
@@ -1523,7 +1611,7 @@ class CloudReportsWidget(QWidget):
             self._data_revision, self._render_generation, index, tables, charts,
         )
         self._update_loading_visibility()
-        self.loading_label.setText(tr("กำลังเตรียมตาราง…", "Preparing tables…"))
+        self._set_loading_message("กำลังเตรียมตาราง…", "Preparing tables…")
         self._render_tail_timer.start(0)
 
     def _run_render_tail(self) -> None:
@@ -1542,7 +1630,7 @@ class CloudReportsWidget(QWidget):
             if charts is not None:
                 # Let completed tables paint before chart construction.
                 self._pending_render_tail = (revision, generation, index, None, charts)
-                self.loading_label.setText(tr("กำลังวาดกราฟ…", "Drawing charts…"))
+                self._set_loading_message("กำลังวาดกราฟ…", "Drawing charts…")
                 self._render_tail_timer.start(0)
                 return
         elif charts is not None:
@@ -1582,7 +1670,8 @@ class CloudReportsWidget(QWidget):
             checkbox = self.usage_device_filters.get(slot)
             if checkbox is None:
                 checkbox = VisibleCheckBox(label)
-                checkbox.setAccessibleName(f"แสดงข้อมูล {label}")
+                checkbox.setProperty("i18n_data", True)
+                checkbox.setAccessibleName(tr("แสดงข้อมูล ", "Show data ") + label)
                 checkbox.setChecked(True)
                 checkbox.toggled.connect(
                     lambda checked, selected_slot=slot: self._set_usage_slot_selected(
@@ -1929,6 +2018,7 @@ class CloudReportsWidget(QWidget):
         detail_labels = self._compact_usage_labels()
         blockers = [QSignalBlocker(target) for target in (table, table._left, table._right)]
         table.set_printers('User / Account', groups, detail_labels, include_total=True)
+        self._localize_matrix_headers(table, "User / Account", include_total=True)
         rows = []
         for row in user_rows:
             values = [row["name"]]
@@ -2377,6 +2467,7 @@ class CloudReportsWidget(QWidget):
         detail_fields = tuple(field for field, _, _ in USAGE_METRICS if field != 'total')
         detail_labels = self._compact_usage_labels()[:11] + (tr('บาท', 'THB'),)
         table.set_printers(period_label, groups, detail_labels)
+        self._localize_matrix_headers(table, period_label, include_total=False)
 
         def fields(expanded):
             return detail_fields if expanded else ('print', 'copy', 'scan', 'cost')

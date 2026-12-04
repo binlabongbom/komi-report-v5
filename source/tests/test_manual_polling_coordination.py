@@ -162,7 +162,7 @@ def test_read_crossing_midnight_uses_real_web_day_and_keeps_schedule_anchor(monk
         assert worker._poll_device(device, force_web=False)
         assert worker.states[0].last_web_at == actual
         assert worker.states[0].last_scheduled_web_at == now[0]
-        assert worker.cache.load(0, actual.date())["last_success"] == actual.isoformat(timespec="seconds")
+        assert datetime.fromisoformat(worker.cache.load(0, actual.date())["last_success"]) == actual
         assert not (worker.cache.load(0, now[0].date()) or {}).get("sample_count")
         assert worker.observations.page()["events"][0]["payload"]["observed_at"] == actual.isoformat()
     finally:

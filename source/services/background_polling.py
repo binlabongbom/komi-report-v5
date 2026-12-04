@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import sqlite3
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
@@ -14,12 +16,13 @@ from komi_snmp_profiler.connectors import (
     WebConnectionUnsupportedError,
 )
 from komi_snmp_profiler.meter import MeterReader
+from services.computer_names import local_computer_name
 from services.daily_cache import DailyCacheStore
 from services.device_config import DatabaseCredentialStore, DeviceConfig, DeviceConfigRepository
 from services.live_meter_service import meter_reading_to_report
+from services.observation_time import compare_observation_time, observation_stamp
 from services.parser_mapping import apply_parser_mapping_overrides
 from services.pipeline_log import pipeline_log
-from services.computer_names import local_computer_name
 from services.polling import DevicePollState, PollingPolicy, PollingStateMachine
 from services.raw_counter_history import RawCounterHistoryStore
 from services.reconciliation import reconcile_web_counters
@@ -713,6 +716,58 @@ class BackgroundPollingCoordinator(QObject):
                 self.last_poll.pop(device.slot, None)
                 runtime_snapshots.clear(device.slot)
 
+    def _newer_recorded_web_success(self, device, serial, epoch_id, observed_at):
+        """Read bounded scope proof after restart; a slot's scalar time is insufficient.
+
+        Never reconstruct a Web reading from normalized cache/ledger counters.
+        An existing actual cache or frozen source can protect its success time.
+        """
+        if not serial or device.serial != serial or not device.last_success_at:
+            return None
+        try:
+            prior = datetime.fromisoformat(device.last_success_at.replace('Z', '+00:00'))
+            day = prior.astimezone(observed_at.tzinfo).date()
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+        def matches(source):
+            identity = source.get('device_identity')
+            if not isinstance(identity, dict) or identity.get('serial') != serial:
+                return False
+            captured = source.get('slot_epoch')
+            if isinstance(captured, dict):
+                keys = [captured[name] for name in ('id', 'epoch_id') if name in captured]
+                if not keys or any(not isinstance(value, str) or value != keys[0] for value in keys):
+                    return False
+                captured = keys[0]
+            return captured == epoch_id
+
+        candidates = []
+        read_cache = getattr(self.cache, 'read_pending_review', None)
+        if read_cache is not None:
+            cached = read_cache(device.slot, day, identity={'serial': serial})
+            if cached and cached.get('sample_count') and matches(cached):
+                candidates.append(cached.get('last_success'))
+        try:
+            from database import _open
+            with _open(commit=False) as connection:
+                row = connection.execute('''SELECT source_json,last_success FROM daily_meter_records
+                    WHERE device_slot=? AND record_date=?''', (device.slot, day.isoformat())).fetchone()
+            if row:
+                source = json.loads(row[0])
+                if isinstance(source, dict) and matches(source):
+                    candidates.append(row[1])
+        except (OSError, TypeError, ValueError, sqlite3.Error):
+            pass  # An unreadable source is not scope proof.
+        newer = []
+        for text in candidates:
+            try:
+                if compare_observation_time(observed_at, text) < 0:
+                    newer.append((datetime.fromisoformat(text.replace('Z', '+00:00')).astimezone(), text))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return max(newer)[1] if newer else None
+
     def _poll_device(self, device: DeviceConfig, force_web: bool) -> bool:
         # A future queued before deactivation may start after pause() raced
         # with ThreadPoolExecutor. Do not let it issue its first SNMP/Web read.
@@ -892,8 +947,15 @@ class BackgroundPollingCoordinator(QObject):
                     device_slot=device.slot, device_name=device.name, host=device.host,
                     target="web_observations", value="Missing printer Serial",
                     detail="Local report only; no shareable Web observation queued", status="warning", at=now)
-            ram_snapshot = runtime_snapshots.update(device.slot, reading, serial=observed_serial,
-                epoch_id=read_epoch_id, event_id=saved_event['id'] if saved_event else '')
+            saved_success = self._newer_recorded_web_success(device, observed_serial, read_epoch_id, now)
+            if saved_success is not None:
+                ram_snapshot = runtime_snapshots.get(device.slot)
+                if ram_snapshot is not None and (ram_snapshot.serial, ram_snapshot.epoch_id) != (observed_serial, read_epoch_id or ''):
+                    runtime_snapshots.clear(device.slot)
+                    ram_snapshot = None
+            else:
+                ram_snapshot = runtime_snapshots.update(device.slot, reading, serial=observed_serial,
+                    epoch_id=read_epoch_id, event_id=saved_event['id'] if saved_event else '')
             subject_state = self.subject_cache.update_reading(device.slot, reading, at=now)
             try:
                 raw_counter_count = self.raw_counter_history.update_reading(
@@ -923,9 +985,9 @@ class BackgroundPollingCoordinator(QObject):
                 device_name=device.name,
                 host=device.host,
                 target="runtime_snapshots",
-                value=f"Web={len(ram_snapshot.web_rows)} · User/Track={len(ram_snapshot.subject_rows)}",
+                value=f"Web={len(ram_snapshot.web_rows) if ram_snapshot else 0} · User/Track={len(ram_snapshot.subject_rows) if ram_snapshot else 0}",
                 detail=(
-                    f"source={ram_snapshot.source} · collected_at={ram_snapshot.collected_at} · "
+                    f"source={reading.source} · collected_at={ram_snapshot.collected_at if ram_snapshot else 'newer saved observation retained'} · "
                     f"subject daily cache={len(subject_state.get('subjects', {}))} · "
                     f"raw counters={raw_counter_count}"
                 ),
@@ -1058,13 +1120,18 @@ class BackgroundPollingCoordinator(QObject):
             )
             report = meter_reading_to_report(reading, machine_name=device.name)
             total = int(report.get("total_counter", state.last_snmp_total or 0))
-            state.last_snmp_total = max(state.last_snmp_total or 0, total)
-            self.machine.web_success(state, now, scheduled=scheduled_read, scheduled_at=round_started_at)
+            stale_view = saved_success is not None or (
+                ram_snapshot is not None and datetime.fromisoformat(ram_snapshot.collected_at.replace('Z', '+00:00')) > now)
+            if not stale_view:
+                state.last_snmp_total = max(state.last_snmp_total or 0, total)
+            success_at = saved_success or observation_stamp(now)
+            accepted_at = datetime.fromisoformat(success_at.replace('Z', '+00:00')).astimezone(now.tzinfo)
+            self.machine.web_success(state, accepted_at, scheduled=scheduled_read, scheduled_at=round_started_at)
             self.repository.update_runtime(
                 device.slot,
                 status="online",
-                checked_at=now.isoformat(timespec="seconds"),
-                success_at=now.isoformat(timespec="seconds"),
+                checked_at=max(round_started_at, now).isoformat(timespec="seconds"),
+                success_at=success_at,
                 total=state.last_snmp_total,
             )
             return True

@@ -14,6 +14,7 @@ from komi_snmp_profiler.models import MeterReading, WebCounterValue
 from komi_snmp_profiler.subject_identity import prefer_subject_name, subject_name_is_placeholder
 from services.billing_periods import billing_month_range
 from services.daily_cache import DailyCacheStore
+from services.counter_evidence import require_consistent_counters
 from services.observation_time import compare_observation_time, observation_stamp
 
 
@@ -154,7 +155,7 @@ def _number(value: int | float) -> float:
 def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
     """Return exact User/Account total counters without estimating size or color."""
 
-    grouped: dict[tuple[str, str, str], list[WebCounterValue]] = {}
+    grouped: dict[tuple[str, str], list[WebCounterValue]] = {}
     for counter in reading.counters:
         subject_type = (counter.subject_type or "").strip().lower()
         if subject_type not in {"user", "track", "account"}:
@@ -165,10 +166,10 @@ def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
         raw_id = (counter.subject_id or "").strip()
         name = str(counter.subject_name or "").strip() or raw_id or "Unknown"
         subject_id = raw_id or f"name:{name.casefold()}"
-        grouped.setdefault((subject_type, subject_id, name), []).append(counter)
+        grouped.setdefault((subject_type, subject_id), []).append(counter)
 
     result: list[SubjectCounter] = []
-    for (subject_type, subject_id, name), counters in sorted(grouped.items()):
+    for (subject_type, subject_id), counters in sorted(grouped.items()):
         values = {_number(counter.count) for counter in counters}
         warnings: list[str] = []
         if subject_id.startswith("name:"):
@@ -176,6 +177,11 @@ def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
         if len(values) > 1:
             warnings.append("conflicting_total_fields")
         selected = counters[-1]
+        name = ""
+        # Keep the prior preference for genuine names over numeric aliases,
+        # with the same sorted-name tie order used by the old grouped loop.
+        for candidate in sorted({str(item.subject_name or "").strip() or subject_id for item in counters}):
+            name = prefer_subject_name(subject_id, name, candidate)
         result.append(
             SubjectCounter(
                 subject_type=subject_type,
@@ -227,6 +233,7 @@ class SubjectDailyCacheStore:
         return float(row[0]), identity if isinstance(identity, dict) else {}, review, date.fromisoformat(row[2])
 
     def update_reading(self, slot: int, reading: MeterReading, *, at: datetime | None = None) -> dict:
+        require_consistent_counters(reading)
         stamp = at or datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00")).astimezone()
         with DailyCacheStore._path_lock(self.path(slot, stamp.date())):
             return self._update_reading(slot, reading, at=stamp)

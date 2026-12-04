@@ -1,0 +1,478 @@
+{
+  "synthetic": true,
+  "baseline_local": "f7dcf47871b17264ef38eb583019c9a35aac1ccf",
+  "baseline_remote_equivalent": "b54ba9d6dd763d082cff941216dad656df14d1cb",
+  "measured_working_head": "6f90a772178eaf7c6bd1532c6654aa36ca377578",
+  "platform": "linux",
+  "runs_per_mode": 5,
+  "source_sha256": {
+    "source/services/report_subject_names.py": "a532f8ca118a408baac5415b24a2b7a057a4bf025a93347a2b1d1114f3cbde60",
+    "source/services/report_models.py": "cb7667d535440943e5de92d996c41cf0d36476b942c9a42ad1e933540d598242",
+    "source/services/report_snapshot.py": "1c79a25b11325acf330307ec8eca4647fa9d09b4b1f392dc41a63fe5cd8583d1",
+    "source/ui/cloud_reports.py": "a0130ed2947fe7873d70fbbea787acb07c61741a4bea1a6505dc52d615656f69"
+  },
+  "pipeline_raw_sha256": "db95e3c203c22c8bd572969e2ec331db0753e5cd550c1319359f0584bee22966",
+  "model_raw_sha256": "b0e3cb38b11e4fd670be1970435c79863240f9b44a97937d8b0ba56c4db5dc24",
+  "workloads": [
+    {
+      "users": 3,
+      "printers": 1,
+      "days": 7,
+      "raw_rows": 224,
+      "expected_pages": 168,
+      "model_medians": {
+        "baseline": 0.005299092001223471,
+        "current": 0.005250227004580665
+      },
+      "model_samples": {
+        "baseline": [
+          0.005310631000611465,
+          0.005302245001075789,
+          0.005297562005580403,
+          0.005284191996906884,
+          0.005299092001223471
+        ],
+        "current": [
+          0.005269768997095525,
+          0.005250227004580665,
+          0.00530527899536537,
+          0.005217764002736658,
+          0.005204831002629362
+        ]
+      },
+      "snapshot_modes": {
+        "cold_projection": {
+          "median_seconds": {
+            "baseline": 0.014225958999304567,
+            "current": 0.01454704999923706
+          },
+          "samples": {
+            "baseline": [
+              0.014468373999989126,
+              0.014225958999304567,
+              0.013893034003558569,
+              0.025131387999863364,
+              0.01392966400453588
+            ],
+            "current": [
+              0.01402629599760985,
+              0.01454704999923706,
+              0.015498503998969682,
+              0.023484240999096073,
+              0.013872663999791257
+            ]
+          },
+          "snapshot_sha256": "7806b644f0a10025d08fd379e5f8243c7254827e86fd894fcdf88a4e64c1e835",
+          "models_sha256": "b87991100f87e28f34b357f6c26e79aa8cab06b1cabc7bc62dc5811039363a3e"
+        },
+        "warm_projection": {
+          "median_seconds": {
+            "baseline": 0.012461271006031893,
+            "current": 0.012319806002778932
+          },
+          "samples": {
+            "baseline": [
+              0.012342098001681734,
+              0.012619730994629208,
+              0.012461271006031893,
+              0.012221567005326506,
+              0.01251658199907979
+            ],
+            "current": [
+              0.012679598999966402,
+              0.012278253998374566,
+              0.012319806002778932,
+              0.012681328997132368,
+              0.012234459005412646
+            ]
+          },
+          "snapshot_sha256": "7806b644f0a10025d08fd379e5f8243c7254827e86fd894fcdf88a4e64c1e835",
+          "models_sha256": "b87991100f87e28f34b357f6c26e79aa8cab06b1cabc7bc62dc5811039363a3e"
+        }
+      },
+      "ui": {
+        "median_construct_seconds": {
+          "baseline": 0.12111670000012964,
+          "current": 0.12422183500166284
+        },
+        "median_render_seconds": {
+          "baseline": 0.018793285998981446,
+          "current": 0.01846392499282956
+        },
+        "runs": {
+          "baseline": [
+            {
+              "construct_seconds": 0.17746732200612314,
+              "render_seconds": 0.025783856006455608,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.12111670000012964,
+              "render_seconds": 0.019611302006524056,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.1208782039975631,
+              "render_seconds": 0.01746945799823152,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.12184014700324042,
+              "render_seconds": 0.018793285998981446,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.11961047200020403,
+              "render_seconds": 0.017076552998332772,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            }
+          ],
+          "current": [
+            {
+              "construct_seconds": 0.12422183500166284,
+              "render_seconds": 0.021011741999245714,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.1290130909983418,
+              "render_seconds": 0.017868807997729164,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.12112528600118821,
+              "render_seconds": 0.01846392499282956,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.13172810999822104,
+              "render_seconds": 0.017270898999413475,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.12214950699853944,
+              "render_seconds": 0.02044718099932652,
+              "table_sha256": "f24c1347635c7ba8d115109523c700c7bece333fdc1b05f5aa44a2b132463f76",
+              "columns": 14
+            }
+          ]
+        }
+      }
+    },
+    {
+      "users": 90,
+      "printers": 3,
+      "days": 30,
+      "raw_rows": 65520,
+      "expected_pages": 64800,
+      "model_medians": {
+        "baseline": 0.3959904499934055,
+        "current": 0.3695328920002794
+      },
+      "model_samples": {
+        "baseline": [
+          0.38856239699816797,
+          0.3959904499934055,
+          0.39566732900129864,
+          0.3968529630001285,
+          0.4237668159985333
+        ],
+        "current": [
+          0.3745790449975175,
+          0.3662436910017277,
+          0.37299086400162196,
+          0.36581845799810253,
+          0.3695328920002794
+        ]
+      },
+      "snapshot_modes": {
+        "cold_projection": {
+          "median_seconds": {
+            "baseline": 0.9694624900002964,
+            "current": 0.9459998849997646
+          },
+          "samples": {
+            "baseline": [
+              0.9616981229992234,
+              0.9827049429950421,
+              0.9946764380001696,
+              0.9694624900002964,
+              0.9686007679993054
+            ],
+            "current": [
+              0.9338863839948317,
+              0.9422691340005258,
+              1.0197386769941659,
+              0.9698599360053777,
+              0.9459998849997646
+            ]
+          },
+          "snapshot_sha256": "7de3e64ce350318a5fd7e2e8eeb380111762282205ce07d96ccd522e31aeb1f9",
+          "models_sha256": "1808bd0b48f138d0b6dfaf2f552fb63405dd8dfcfd54f97eeb40471b18ed8d08"
+        },
+        "warm_projection": {
+          "median_seconds": {
+            "baseline": 0.5929513259980013,
+            "current": 0.5606346959975781
+          },
+          "samples": {
+            "baseline": [
+              0.5784336580036324,
+              0.606625135995273,
+              0.5845042209984967,
+              0.5959528980019968,
+              0.5929513259980013
+            ],
+            "current": [
+              0.5503279569966253,
+              0.5619122879943461,
+              0.5688530640036333,
+              0.5548563219999778,
+              0.5606346959975781
+            ]
+          },
+          "snapshot_sha256": "7de3e64ce350318a5fd7e2e8eeb380111762282205ce07d96ccd522e31aeb1f9",
+          "models_sha256": "1808bd0b48f138d0b6dfaf2f552fb63405dd8dfcfd54f97eeb40471b18ed8d08"
+        }
+      },
+      "ui": {
+        "median_construct_seconds": {
+          "baseline": 0.08886018600605894,
+          "current": 0.09297345100640086
+        },
+        "median_render_seconds": {
+          "baseline": 0.030427655001403764,
+          "current": 0.030557683006918523
+        },
+        "runs": {
+          "baseline": [
+            {
+              "construct_seconds": 0.08853100799751701,
+              "render_seconds": 0.031010071994387545,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.12431679800647544,
+              "render_seconds": 0.03406138600257691,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.11923720100458013,
+              "render_seconds": 0.030427655001403764,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.08675170900096418,
+              "render_seconds": 0.029635132996190805,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.08886018600605894,
+              "render_seconds": 0.029906471994763706,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            }
+          ],
+          "current": [
+            {
+              "construct_seconds": 0.10558413899707375,
+              "render_seconds": 0.03145976600353606,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.1200840759993298,
+              "render_seconds": 0.03175559899682412,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09297345100640086,
+              "render_seconds": 0.030296129996713717,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.08665132599708159,
+              "render_seconds": 0.030557683006918523,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.087996028996713,
+              "render_seconds": 0.029989443995873444,
+              "table_sha256": "ffc6cbf63a74a5cfecb43f9d92093efa19b3baa197e6d021f543e666c4f75495",
+              "columns": 14
+            }
+          ]
+        }
+      }
+    },
+    {
+      "users": 90,
+      "printers": 3,
+      "days": 90,
+      "raw_rows": 196560,
+      "expected_pages": 194400,
+      "model_medians": {
+        "baseline": 1.1847990059977747,
+        "current": 1.0742525789974025
+      },
+      "model_samples": {
+        "baseline": [
+          1.1847990059977747,
+          1.2220204709956306,
+          1.1626566679988173,
+          1.1866213459943538,
+          1.1470674950032844
+        ],
+        "current": [
+          1.1080407739937073,
+          1.0998727319965838,
+          1.0712996470028884,
+          1.0623704140016343,
+          1.0742525789974025
+        ]
+      },
+      "snapshot_modes": {
+        "cold_projection": {
+          "median_seconds": {
+            "baseline": 3.294483699995908,
+            "current": 3.128191149997292
+          },
+          "samples": {
+            "baseline": [
+              3.224752145993989,
+              3.13262873399799,
+              3.3035132000004523,
+              3.342820458005008,
+              3.294483699995908
+            ],
+            "current": [
+              3.0857240300028934,
+              2.994343324993679,
+              3.2330985209991923,
+              3.2136902769998414,
+              3.128191149997292
+            ]
+          },
+          "snapshot_sha256": "696f8366565ea8c6a34ac5f8379d4b1201ff6dd2d1f01e063263e9636d6f6284",
+          "models_sha256": "adbb2ad3183cfdf920bc2622d335eb15e9be4834d81af7359969601eda8fea24"
+        },
+        "warm_projection": {
+          "median_seconds": {
+            "baseline": 1.9039581359975273,
+            "current": 1.7681314619985642
+          },
+          "samples": {
+            "baseline": [
+              1.9039010420019622,
+              1.9039581359975273,
+              1.8971254429998226,
+              1.931096886000887,
+              1.9292006789983134
+            ],
+            "current": [
+              1.7601214210008038,
+              1.7681314619985642,
+              1.749371500001871,
+              1.8074074659962207,
+              1.8909301360035897
+            ]
+          },
+          "snapshot_sha256": "696f8366565ea8c6a34ac5f8379d4b1201ff6dd2d1f01e063263e9636d6f6284",
+          "models_sha256": "adbb2ad3183cfdf920bc2622d335eb15e9be4834d81af7359969601eda8fea24"
+        }
+      },
+      "ui": {
+        "median_construct_seconds": {
+          "baseline": 0.09120465000160038,
+          "current": 0.09242989000631496
+        },
+        "median_render_seconds": {
+          "baseline": 0.032114992005517706,
+          "current": 0.0305543030044646
+        },
+        "runs": {
+          "baseline": [
+            {
+              "construct_seconds": 0.10956208800052991,
+              "render_seconds": 0.032114992005517706,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09093079499871237,
+              "render_seconds": 0.03148976900411071,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.1002256749998196,
+              "render_seconds": 0.03222087700123666,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09120465000160038,
+              "render_seconds": 0.03244208799878834,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09039446999668144,
+              "render_seconds": 0.030384817997401115,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            }
+          ],
+          "current": [
+            {
+              "construct_seconds": 0.09193125300225802,
+              "render_seconds": 0.030676989001221955,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.1149234129989054,
+              "render_seconds": 0.029328890996112023,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09318409999832511,
+              "render_seconds": 0.030067759995290544,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09179464900080347,
+              "render_seconds": 0.03100279899808811,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            },
+            {
+              "construct_seconds": 0.09242989000631496,
+              "render_seconds": 0.0305543030044646,
+              "table_sha256": "58dfaafc0d391320b596f50f676f61a712a1b981135eff5af2275fedc83fa1bc",
+              "columns": 14
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "limits": "Real readers/model/staged Users table; synchronous snapshot timing excludes worker dispatch; OS/module caches warm"
+}

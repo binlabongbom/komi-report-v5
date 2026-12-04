@@ -1188,11 +1188,15 @@ def apply_language(root: QWidget) -> None:
                         continue
                     if not item.data(ITEM_TRANSLATABLE_ROLE):
                         continue
+                    previous = item.text()
                     original = item.data(_ITEM_SOURCE_ROLE)
                     if original is None or any("\u0e00" <= char <= "\u0e7f" for char in item.text()):
                         original = item.text()
                         item.setData(_ITEM_SOURCE_ROLE, original)
-                    item.setText(str(original) if _language == THAI else translate_text(str(original)))
+                    rendered = str(original) if _language == THAI else translate_text(str(original))
+                    item.setText(rendered)
+                    if item.toolTip() in (previous, str(original)):
+                        item.setToolTip(rendered)
 
     title = root.windowTitle()
     if title:
