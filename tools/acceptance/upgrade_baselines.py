@@ -10,7 +10,6 @@ import argparse
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -19,7 +18,6 @@ import re
 import sqlite3
 import subprocess
 import sys
-import tarfile
 
 REPO = Path(__file__).resolve().parents[2]
 CATALOG = Path(__file__).with_name("upgrade_baseline_catalog.json")
@@ -39,8 +37,8 @@ class BaselineBlocked(ValueError):
     pass
 
 
-def git(*args):
-    result = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, timeout=60)
+def git(*args, input_bytes=None):
+    result = subprocess.run(["git", "-C", str(REPO), *args], input=input_bytes, capture_output=True, timeout=60)
     if result.returncode:
         raise BaselineBlocked("historical_source_unavailable")
     return result.stdout
@@ -72,6 +70,34 @@ def source_entries(ref):
 
 def blob_sha(raw):
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+
+
+def extract_raw_blobs(root, entries):
+    # Git archive can apply checkout conversions on Windows. Read object bytes,
+    # not a working-tree/archive representation, and check every object hash.
+    request = b"".join(sha.encode("ascii") + b"\n" for sha in entries.values())
+    raw = git("cat-file", "--batch", input_bytes=request)
+    offset = 0
+    for path, sha in entries.items():
+        end = raw.find(b"\n", offset)
+        if end < 0:
+            raise BaselineBlocked("incomplete_historical_objects")
+        header = raw[offset:end].decode("ascii").split()
+        if len(header) != 3 or header[0] != sha or header[1] != "blob":
+            raise BaselineBlocked("historical_object_mismatch")
+        size = int(header[2])
+        if not 0 <= size <= 4 * 1024 * 1024:
+            raise BaselineBlocked("bounded_source_files_required")
+        offset = end + 1
+        data = raw[offset:offset + size]
+        if len(data) != size or raw[offset + size:offset + size + 1] != b"\n" or blob_sha(data) != sha:
+            raise BaselineBlocked("pinned_source_bytes_mismatch")
+        offset += size + 1
+        target = root / "_source" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if offset != len(raw):
+        raise BaselineBlocked("unexpected_historical_objects")
 
 
 def verify_source(root, version):
@@ -240,19 +266,7 @@ def generate(root, version):
     (root / "data").mkdir()
     (root / "runtime.toml").write_text("# Disposable historical-source fixture only\n")
     entries = source_entries(selected["source_ref"])
-    raw = git("archive", "--format=tar", selected["source_ref"], "source")
-    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
-        for member in archive:
-            if member.name not in entries:
-                continue
-            if not member.isfile() or member.size > 4 * 1024 * 1024:
-                raise BaselineBlocked("ordinary_source_files_required")
-            data = archive.extractfile(member).read()
-            if blob_sha(data) != entries[member.name]:
-                raise BaselineBlocked("pinned_source_bytes_mismatch")
-            target = root / "_source" / member.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+    extract_raw_blobs(root, entries)
     verify_source(root, version)
     env = child_environment(root)
     child = subprocess.run([sys.executable, str(Path(__file__).resolve()), "_seed", "--version", version,

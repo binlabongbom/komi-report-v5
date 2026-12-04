@@ -54,6 +54,9 @@ or its tree/blob check fails, it stops before creating a replacement database.
 CI uses a full-history source checkout to supply those objects. Source runtime
 Python/QSS files are extracted from Git; historical tests, scripts/binaries and
 bundled Python/SQLite runtimes are not executed.
+Extraction reads raw objects with `git cat-file --batch` and rechecks their Git
+blob hashes; it does not rely on archive/checkout text conversion. The same
+pinned source bytes must be used on Cloud and Windows.
 
 A fresh Python child rechecks the source bytes, then imports those exact modules
 without falling back to current application source. It runs historical
