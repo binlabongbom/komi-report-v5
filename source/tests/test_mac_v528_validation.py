@@ -200,7 +200,11 @@ def test_excel_export_available_from_every_report_tab(window, monkeypatch, tmp_p
     workbook.close()
 
 
-def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("language", "title", "message"), [
+    pytest.param("th", "ส่งออกไม่สำเร็จ", "ไม่สามารถสร้างไฟล์ Excel ได้", id="th"),
+    pytest.param("en", "Export failed", "Could not create the Excel workbook", id="en"),
+])
+def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tmp_path, language, title, message):
     from ui.reports import page as report_page
     import services.report_export_job as export_job
     from test_report_export_job import wait_until
@@ -208,6 +212,7 @@ def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tm
     def failed_read(*_args, **_kwargs):
         raise RuntimeError("synthetic read failure")
 
+    window.language_combo.setCurrentIndex(window.language_combo.findData(language))
     window._nav(window.nav_btns[2])
     QTest.qWait(300)
     page = window.pg_history
@@ -222,6 +227,7 @@ def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tm
     page._export_report_center_excel()
     wait_until(lambda: not page._export_controller.busy)
     assert len(errors) == 1
-    assert errors[0][0] == "Export ไม่สำเร็จ"
-    assert "synthetic read failure" in errors[0][1]
+    actual_title, actual_message = errors[0]
+    assert actual_title == title
+    assert actual_message.startswith(f"{message}\nsynthetic read failure")
     assert not output.exists()

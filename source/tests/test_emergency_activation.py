@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import pytest
@@ -129,11 +128,11 @@ def test_trusted_device_grant_survives_restart_and_large_clock_change(lab):
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("installation_id", str(uuid4())),
-        ("request_sha256", "0" * 64),
-        ("purpose", "online"),
-        ("kid", "unknown"),
-        ("grant_version", True),
+        pytest.param("installation_id", "00000000-0000-4000-8000-000000000002", id="different-installation"),
+        pytest.param("request_sha256", "0" * 64, id="changed-request-digest"),
+        pytest.param("purpose", "online", id="wrong-purpose"),
+        pytest.param("kid", "unknown", id="unknown-issuer"),
+        pytest.param("grant_version", True, id="boolean-version"),
     ],
 )
 def test_changed_grant_claims_are_rejected(lab, field, value):
