@@ -86,10 +86,12 @@ def test_modified_code_or_enabling_policy_is_not_grandfathered_by_filename(stage
         assert_update_runtime_profile(staged, profile="closed-pilot")
 
 
-def test_windows_crlf_does_not_change_reviewed_source_semantics(staged):
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["LF", "CRLF"])
+def test_standard_checkout_line_endings_preserve_reviewed_source_semantics(staged, newline):
     for relative in CLOSED_PILOT_RUNTIME_SHA256:
         path = staged / relative
-        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        canonical = path.read_bytes().replace(b"\r\n", b"\n")
+        path.write_bytes(canonical.replace(b"\n", newline))
     assert assert_update_runtime_profile(staged, profile="closed-pilot") == PILOT_UPDATE_STATE
 
 

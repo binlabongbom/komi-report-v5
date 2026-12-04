@@ -325,7 +325,7 @@
         "test_v5_2_outbox.py",
         "test_web_catchup.py"
       ],
-      "expected_collected": 385
+      "expected_collected": 386
     }
   ]
 }
