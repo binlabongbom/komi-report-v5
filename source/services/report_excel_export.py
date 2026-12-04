@@ -34,6 +34,7 @@ from services.report_export_options import ALL_REPORT_SECTIONS, REPORT_SECTIONS,
 from services.report_display import format_report_timestamp
 from services.report_period_policy import EXPORT_YEARS, validate_report_period
 from services.report_subject_names import build_subject_name_index, subject_device_identity
+from services.report_raw_identity import raw_device_identity as _raw_device_identity, raw_device_key as _raw_device_key
 
 NAVY = "123262"
 BLUE = "1677C8"
@@ -447,28 +448,6 @@ def _raw_display_label(
         1 for item in all_types if (item[1] or item[0] or "Unknown") == base
     ) > 1
     return f"{base} [{source_path}]" if duplicate and source_path else base
-
-
-def _raw_device_identity(
-    slot: int,
-    serial: str,
-    name: str,
-) -> str:
-    normalized_serial = str(serial or "").strip().casefold()
-    if normalized_serial:
-        return f"serial:{normalized_serial}"
-    return f"unknown:{slot}:{str(name or '').strip().casefold()}"
-
-
-def _raw_device_key(record: RawCounterDailyRecord) -> tuple[int, str]:
-    return (
-        int(record.device_slot),
-        _raw_device_identity(
-            int(record.device_slot),
-            record.device_serial_snapshot,
-            record.device_name_snapshot,
-        ),
-    )
 
 
 def _masked_serial(serial: str) -> str:
