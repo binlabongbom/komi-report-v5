@@ -14,6 +14,7 @@ from komi_snmp_profiler.models import MeterReading, WebCounterValue
 from komi_snmp_profiler.subject_identity import prefer_subject_name, subject_name_is_placeholder
 from services.billing_periods import billing_month_range
 from services.daily_cache import DailyCacheStore
+from services.observation_time import compare_observation_time, observation_stamp
 
 
 def _timestamp(value: str) -> float:
@@ -269,13 +270,11 @@ class SubjectDailyCacheStore:
                 item["counter_review"] = {**item["resets"][-1], "reason": "legacy_reset_requires_review"}
                 item["warnings"] = sorted(set(item.get("warnings", ())) | {"counter_baseline_review"})
         counters = extract_subject_totals(reading)
-        incoming_stamp = stamp.isoformat(timespec="seconds")
+        incoming_stamp = observation_stamp(stamp)
         previous_stamp = state.get("last_success")
         if loaded is not None and previous_stamp:
             try:
-                ordering = (_timestamp(incoming_stamp) > _timestamp(previous_stamp)) - (
-                    _timestamp(incoming_stamp) < _timestamp(previous_stamp)
-                )
+                ordering = compare_observation_time(stamp, previous_stamp)
             except (TypeError, ValueError):
                 ordering = -1
             same_values = all(

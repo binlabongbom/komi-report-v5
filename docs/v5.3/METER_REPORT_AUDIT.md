@@ -14,6 +14,8 @@ DB schema/version and billing rules are unchanged.
 - `4169c1848468666d6feb8fd446663b7891b1ab87`: per-counter evidence and pipeline tests.
 - `5d46368747e4624a0ce7843e404b080050351504`: snapshot-local Legacy lookups.
 - `b0f4bd18ab6e6d09a688be255f731106d82a7c57`: report states and localization.
+- `7f12855be6bc426d4b4028b944717c2bfb20c33e`: precise observations and legacy
+  timestamp compatibility, found during the same audit.
 
 The earlier update/upgrade patch stays separate:
 `KOMI-V53-update-upgrade-d3c50ce-a3cb7f1.patch`, SHA-256
@@ -38,6 +40,35 @@ Ten new fixture cases against the old `a3cb7f1` DailyCacheStore: 7 failed,
 3 passed. After correction, the new fixture and related daily/raw/reset/subject/
 shared-read selection passed 85 cases. The fixture checks Raw and reopened
 selected Legacy Excel against independently computed 10/7-page intervals.
+
+## Additional precision defect found during the audit
+
+Supported manual entry `BackgroundPollingCoordinator.poll_now(0)` accepted two
+distinct immutable Web observations at Bangkok `23:59:59.100000` and
+`23:59:59.900000`, with total meter 100 -> 130. Daily and Subject caches truncated
+both timestamps to one second and rejected the second reading. Raw retained 30
+pages, while Daily/Track retained zero and moved the 30-page interval to the
+following day on the next read. Raw could also accept a genuinely conflicting
+same-time payload or mistake a late subsecond sample for a reset.
+
+New observations now retain six fractional digits, including `.000000` for an
+exact whole-second input, in the existing ISO timestamp fields. A shared
+ordering helper compares those exact instants. Legacy second-only timestamps
+cannot prove order within that second, so they keep conservative equal-time
+handling until an unambiguous later second establishes a precise anchor. No
+fractions are invented, no journal lookup is assumed, and no finalized source
+or ledger is rewritten. Schema/version and genuine equal-time conflict rules
+remain unchanged. Existing timestamp assertions compare parsed instants rather
+than requiring the old lossy string format.
+
+Seven new manual-entry cases against the previous code: 6 failed, 1 passed.
+They cover zero/nonzero opening fractions, precise replay/sample counts, true
+same-time conflicts, late samples without false resets, old-format anchors,
+whole-second input and unchanged finalized legacy records. Independent expected
+usage is 30 pages on the observed day and zero on the next day.
+The final related selection passed 107 cases. The prior three production modules
+from `1a8ae269` were substituted in memory before importing pytest for the
+before comparison; no checkout or index was reverted.
 
 ## Collector to report and Excel
 
@@ -123,7 +154,7 @@ visual/installed acceptance is still separate.
 
 ## Combined validation and Windows gate
 
-The dedicated workflow selects 49 files / 523 cases, including the prior
+The initial workflow selected 49 files / 523 cases, including the prior
 update/upgrade coverage. Local invocation uses `tools/ci/run_desktop_tests.py`
 with `--batch-size 8`, output `/workspace/scratch/v53-meter-audit-combined` and
 the exact `--files` list from `.github/workflows/v53-recovery-legacy-regression.yml`.
@@ -136,9 +167,35 @@ collection and all batches exited 0, no missing or unexpected node IDs. Subseque
 changes in this handoff commit are only the test workflow, this evidence and
 the numeric benchmark result; the tested source/test bytes are unchanged.
 
-Windows keeps `--batch-size 1`, uses hosted `windows-latest`, and has one test-only
-job. The new branch trigger does not match other installer/release workflows.
+After the precision correction, the main local selection at source
+`7f12855be6bc426d4b4028b944717c2bfb20c33e` passed 528, skipped 2,
+failed/errored 0: 530 cases / 50 files / 67 fresh processes. A separate seven-file
+reader selection passed all 91 cases in 12 fresh processes. Both runners report
+complete results and no missing/unexpected node IDs. The two file sets are
+disjoint: total 619 passed, 2 Windows-specific skips across 621 cases / 57 files.
+
+Reader selection command:
+
+```sh
+source/.venv/bin/python tools/ci/run_desktop_tests.py --output-dir /workspace/scratch/v53-reader-audit --batch-size 8 --files test_snmp_probe_v5.py profiler/test_snmp_client.py profiler/test_web_connection_connector.py profiler/test_meter_reader.py profiler/test_meter_reader_public_name_enrichment.py profiler/test_explicit_web_protocol.py profiler/test_device_meter_profiles.py
+```
+
+Windows keeps `--batch-size 1` for the main suite and runs the reader fixtures in
+parallel using `--batch-size 8`, each on hosted `windows-latest`. The workflow has
+two test-only jobs; YAML parsing, distinct file selection and read-only repository
+permissions were checked. The new branch trigger does not match other
+installer/release workflows. The tested production and test bytes are unchanged
+by this final workflow/evidence update.
 Results from prior remote `908ae386` are not results for this round. Attach the
 new run's head SHA, conclusion and uploaded result JSON before claiming Windows
 success. No installed 5.2.12/5.2.17 upgrade, production update application,
 hardware print or remote meter deployment is verified by this audit.
+
+First Windows audit run, before the additional timestamp correction:
+[`47393969516`](https://github.com/binlabongbom/komi-report-v5/actions/runs/47393969516)
+at `736241fba6d02ed3deead5a823d12a24ffce886d`: 522 passed, 1 skipped,
+0 failures/errors across 523 cases; runtime lint, test job and artifact upload
+succeeded. Artifact `15874615117`, SHA-256
+`e35bfd358cc9f013100f13b80e392fc62fd1fec4d4cf6fd31920dcc8064a3459`.
+That result is not proof for the later timestamp correction; require the next
+run's exact head and results separately.

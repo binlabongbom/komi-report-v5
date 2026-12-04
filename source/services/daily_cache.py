@@ -14,6 +14,7 @@ from database import _open, get_cfg, get_db_path
 from komi_snmp_profiler.models import MeterReading
 from services.pricing import PricingRepository
 from services.reconciliation import ReconciliationReport
+from services.observation_time import compare_observation_time, observation_stamp
 
 log = logging.getLogger(__name__)
 
@@ -427,16 +428,14 @@ class DailyCacheStore:
             # starts at its own reading if there is no identity-bound opening.
             state["opening"] = state["latest"] = current
             self._carry_opening(slot, stamp, state, identity)
-            state["first_success"] = stamp.isoformat(timespec="seconds")
+            state["first_success"] = observation_stamp(stamp)
             state["last_success"] = None
         previous = state.get("latest", {})
         previous_stamp = state.get("last_success")
-        incoming_stamp = stamp.isoformat(timespec="seconds")
+        incoming_stamp = observation_stamp(stamp)
         if loaded is not None and int(state.get("sample_count", 0)) > 0 and previous_stamp:
             try:
-                ordering = (_timestamp(incoming_stamp) > _timestamp(previous_stamp)) - (
-                    _timestamp(incoming_stamp) < _timestamp(previous_stamp)
-                )
+                ordering = compare_observation_time(stamp, previous_stamp)
             except (TypeError, ValueError):
                 ordering = -1
             if ordering < 0 or (ordering == 0 and current != previous):

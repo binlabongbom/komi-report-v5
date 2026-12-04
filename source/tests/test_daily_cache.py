@@ -353,7 +353,7 @@ def test_late_reading_is_rejected_without_inflating_delta(tmp_path):
 
     assert state["latest"]["counter.paper.full_color.a4"] == 125
     assert state["delta"]["counter.paper.full_color.a4"] == 25
-    assert state["last_success"] == latest.isoformat(timespec="seconds")
+    assert datetime.fromisoformat(state["last_success"]) == latest
     assert state["out_of_order"] is True
     assert state["ordering_issues"][-1]["reason"] == "late_sample"
 

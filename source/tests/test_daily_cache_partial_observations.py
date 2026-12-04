@@ -71,9 +71,10 @@ def test_missing_field_retains_its_observation_time_without_inventing_a_new_read
     state = save(history, missing_at, None, total=105)
     assert BW not in state["latest"]
     assert BW not in state["source"]["counter_sources"]
-    assert state["last_success"] == missing_at.isoformat(timespec="seconds")
-    assert state["counter_anchors"]["values"][BW] == {
-        "value": 100, "observed_at": FIRST.isoformat(timespec="seconds")}
+    assert datetime.fromisoformat(state["last_success"]) == missing_at
+    anchor = state["counter_anchors"]["values"][BW]
+    assert anchor["value"] == 100
+    assert datetime.fromisoformat(anchor["observed_at"]) == FIRST
 
 
 def test_first_appearance_creates_its_own_zero_usage_baseline(history):
@@ -106,7 +107,7 @@ def test_partial_close_carries_real_anchor_across_day_and_holds_uncertain_day_al
     assert BW not in first.closing
     with _open(commit=False) as conn:
         source, = conn.execute("SELECT source_json FROM daily_meter_records").fetchone()
-    assert json.loads(source)["counter_anchors"]["values"][BW]["observed_at"] == FIRST.isoformat(timespec="seconds")
+    assert datetime.fromisoformat(json.loads(source)["counter_anchors"]["values"][BW]["observed_at"]) == FIRST
     returned_at = FIRST + timedelta(days=1)
     state = save(history, returned_at, 110)
     raw, = [r for r in load_raw_counter_history([0]) if r.canonical_field == BW and r.record_date == returned_at.date()]
@@ -142,6 +143,8 @@ def test_legacy_cache_without_anchor_metadata_keeps_source_shape_and_retry_idemp
     cache, _ = history
     state = save(history, FIRST, 100)
     state.pop("counter_anchors", None)
+    for key in ("first_success", "last_success", "last_checked"):
+        state[key] = datetime.fromisoformat(state[key]).isoformat(timespec="seconds")
     cached = json.dumps(state)
     cache.path(0, FIRST.date()).write_text(cached, encoding="utf-8")
     assert cache.finalize(0, FIRST.date()) is not None

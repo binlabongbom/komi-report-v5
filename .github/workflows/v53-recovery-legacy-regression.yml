@@ -45,7 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
       - name: Exercise recovery, Collector ownership, Legacy tab and selected Excel exports
         run: |
-          python tools/ci/run_desktop_tests.py --output-dir v53-ci --batch-size 1 --files test_approved_updates.py test_update_upgrade_compatibility.py test_maintenance_admission.py test_background_agent_lifecycle.py test_background_agent_startup_gate.py test_windows_boot_collector.py test_agent_handoff.py test_tray_lifecycle.py test_startup_sync.py test_legacy_user_identity.py test_report_models.py test_report_excel_export.py test_report_subject_names.py test_report_wal_account_evidence.py test_report_export_job.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_snapshot.py test_reader_jobs.py test_reader_election.py test_shared_web_read.py test_peer_network_runtime.py test_peer_network.py test_roaming_fencing_lab.py test_roaming_durable_lab.py test_roaming_restore_witness.py test_roaming_mtls_lab.py test_daily_cache_partial_observations.py test_meter_pipeline_audit.py test_report_lookup_regression.py test_report_ui_states.py test_daily_cache.py test_raw_counter_history.py test_raw_counter_review.py test_subject_history.py test_background_polling.py test_web_observations.py test_shared_report_history.py test_usage.py test_usage_printer_matrix.py test_reconciliation.py test_pricing.py test_monthly_history.py test_monthly_history_bounds.py test_billing_ledger.py test_report_public_users.py test_report_locale.py test_report_loading_layout.py test_i18n.py
+          python tools/ci/run_desktop_tests.py --output-dir v53-ci --batch-size 1 --files test_approved_updates.py test_update_upgrade_compatibility.py test_maintenance_admission.py test_background_agent_lifecycle.py test_background_agent_startup_gate.py test_windows_boot_collector.py test_agent_handoff.py test_tray_lifecycle.py test_startup_sync.py test_legacy_user_identity.py test_report_models.py test_report_excel_export.py test_report_subject_names.py test_report_wal_account_evidence.py test_report_export_job.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_snapshot.py test_reader_jobs.py test_reader_election.py test_shared_web_read.py test_peer_network_runtime.py test_peer_network.py test_roaming_fencing_lab.py test_roaming_durable_lab.py test_roaming_restore_witness.py test_roaming_mtls_lab.py test_daily_cache_partial_observations.py test_meter_subsecond_observations.py test_meter_pipeline_audit.py test_report_lookup_regression.py test_report_ui_states.py test_daily_cache.py test_raw_counter_history.py test_raw_counter_review.py test_subject_history.py test_background_polling.py test_web_observations.py test_shared_report_history.py test_usage.py test_usage_printer_matrix.py test_reconciliation.py test_pricing.py test_monthly_history.py test_monthly_history_bounds.py test_billing_ledger.py test_report_public_users.py test_report_locale.py test_report_loading_layout.py test_i18n.py
           if ($LASTEXITCODE -ne 0) { throw 'V5.3 regression failed; see results.json and batch logs' }
       - name: Upload regression evidence
         if: always()
@@ -55,3 +55,42 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
           path: v53-ci/
+
+  reader-regression:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            source/requirements-windows-x64.lock.txt
+            source/requirements-dev.lock.txt
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+      - name: Exercise synthetic SNMP and Web reader fixtures
+        run: |
+          python tools/ci/run_desktop_tests.py --output-dir v53-reader-ci --batch-size 8 --files test_snmp_probe_v5.py profiler/test_snmp_client.py profiler/test_web_connection_connector.py profiler/test_meter_reader.py profiler/test_meter_reader_public_name_enrichment.py profiler/test_explicit_web_protocol.py profiler/test_device_meter_profiles.py
+          if ($LASTEXITCODE -ne 0) { throw 'Reader regression failed; see results.json and batch logs' }
+      - name: Upload reader regression evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-reader-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: v53-reader-ci/

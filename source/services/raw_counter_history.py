@@ -17,6 +17,7 @@ from functools import lru_cache
 from database import _open
 from komi_snmp_profiler.models import MeterReading
 from komi_snmp_profiler.subject_identity import prefer_subject_name
+from services.observation_time import compare_observation_time, observation_stamp
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,7 @@ class RawCounterHistoryStore:
         stamp = at or datetime.fromisoformat(
             reading.collected_at.replace("Z", "+00:00")
         ).astimezone()
-        stamp_text = stamp.isoformat(timespec="seconds")
+        stamp_text = observation_stamp(stamp)
         day = stamp.date().isoformat()
         with _open() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -348,15 +349,13 @@ class RawCounterHistoryStore:
                 closing, delta, resets, samples, last_success, review_json, previous_name = existing
                 review = json.loads(review_json)
                 try:
-                    previous_stamp = datetime.fromisoformat(str(last_success))
-                    if previous_stamp.tzinfo is None:
-                        previous_stamp = previous_stamp.astimezone()
+                    ordering = compare_observation_time(stamp, str(last_success))
                 except (TypeError, ValueError):
-                    previous_stamp = stamp
-                if stamp < previous_stamp:
+                    ordering = 0
+                if ordering < 0:
                     continue
                 previous = float(closing)
-                if stamp == previous_stamp:
+                if ordering == 0:
                     continue
                 if subject_type and value >= previous and not review:
                     subject_name = prefer_subject_name(subject_id, previous_name, subject_name)
