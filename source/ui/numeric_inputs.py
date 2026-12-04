@@ -4,6 +4,9 @@ from PyQt6.QtCore import QLocale
 from PyQt6.QtWidgets import QDateEdit, QDoubleSpinBox, QSpinBox, QTimeEdit
 
 
+DATE_DISPLAY_FORMAT = "dd/MM/yyyy"
+
+
 def configure_numeric_locale():
     """Set the application fallback before creating Qt widgets or delegates.
 
@@ -35,6 +38,7 @@ class NumericDateEdit(QDateEdit):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setLocale(QLocale("en_US"))
+        self.setDisplayFormat(DATE_DISPLAY_FORMAT)
 
 
 class NumericTimeEdit(QTimeEdit):

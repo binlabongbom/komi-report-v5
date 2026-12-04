@@ -20,15 +20,15 @@ class NumericInputTests(unittest.TestCase):
     def test_date_calendar_and_time_under_regional_locales(self):
         previous = QLocale()
         try:
-            for name in ("th_TH", "ar_EG", "fa_IR", "de_DE"):
+            for name in ("th_TH", "en_US", "ar_EG", "fa_IR", "de_DE"):
                 with self.subTest(locale=name):
                     QLocale.setDefault(QLocale(name))
                     parent = QWidget()
                     parent.setLocale(QLocale(name))
-                    editor = NumericDateEdit(QDate(2026, 9, 17), parent)
-                    editor.setDisplayFormat("dd/MM/yyyy")
+                    editor = NumericDateEdit(QDate(2026, 12, 4), parent)
                     editor.setCalendarPopup(True)
-                    self.assertEqual(editor.text(), "17/09/2026")
+                    self.assertEqual(editor.text(), "04/12/2026")
+                    self.assertEqual(editor.date(), QDate(2026, 12, 4))
                     calendar = editor.calendarWidget()
                     self.assertEqual(calendar.locale().zeroDigit(), "0")
                     calendar.setSelectedDate(QDate(2026, 10, 23))

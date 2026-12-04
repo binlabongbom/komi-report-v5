@@ -8,12 +8,13 @@ from threading import Event
 from PyQt6.QtCore import QDate, QDateTime, QTimer, Qt
 from PyQt6.QtGui import QColor, QPen
 from PyQt6.QtCharts import QChart, QChartView, QBarSeries, QBarSet, QBarCategoryAxis, QValueAxis, QLineSeries, QScatterSeries
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QDateEdit,
+from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QComboBox,
     QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QFileDialog, QHeaderView, QPlainTextEdit)
 
 from database import get_db_path
 from services.web_evidence_report import load_evidence, inspect_counter, review_labels
 from ui.counter_review import plain
+from ui.numeric_inputs import NumericDateEdit
 from ui.review_components import labeled_control, field_label
 from i18n import tr
 from functools import partial
@@ -53,10 +54,9 @@ class WebEvidenceDialog(QDialog):
                 self.devices.addItem(f"Slot {device.slot + 1} · {device.name} · {device.serial}", (device.slot, device.serial, device.name))
         controls.addWidget(labeled_control(self.devices, "เครื่องพิมพ์", "Printer"), 2)
         current = today or datetime.now().date()
-        self.start_date = QDateEdit(QDate(current - timedelta(days=30)))
-        self.end_date = QDateEdit(QDate(current))
+        self.start_date = NumericDateEdit(QDate(current - timedelta(days=30)))
+        self.end_date = NumericDateEdit(QDate(current))
         for picker, thai, english in ((self.start_date, "วันที่เริ่มต้น", "Start date"), (self.end_date, "วันที่สิ้นสุด", "End date")):
-            picker.setDisplayFormat("dd/MM/yyyy")
             picker.setCalendarPopup(True)
             controls.addWidget(labeled_control(picker, thai, english))
         self.load_button = QPushButton("เรียกดูข้อมูล")
