@@ -1,0 +1,214 @@
+# Windows acceptance kit: dry run and future installed acceptance
+
+Application source baseline:
+[`8bf8d776713e514112c1fca09371433435677d8a`](https://github.com/binlabongbom/komi-report-v5/commit/8bf8d776713e514112c1fca09371433435677d8a).
+[Windows regression 47409278038](https://github.com/binlabongbom/komi-report-v5/actions/runs/47409278038)
+completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic,
+loopback and offscreen evidence, not an installed upgrade, reboot, deployed
+two-host handoff or physical print result.
+
+This kit adds documentation and offline evidence tooling. It does not change
+application code/schema/version, build an installer, register/start/stop a task
+or service, launch KOMI, access a vault, connect to a printer, operate a VM, or
+perform an update/restore. Its fixture creator writes only a new disposable
+workspace. No real acceptance was performed while preparing this kit.
+
+## Preconditions and evidence ownership
+
+An installed acceptance window is a separate main-workstream decision. Before
+using the real checklist, its operator must supply an approved lab candidate,
+candidate program/package hashes and source mapping, a rollback owner, and
+independent customer-free starting fixtures from the exact 5.2.12 and 5.2.17
+releases. Use both standalone and enrolled/shared modes for each release.
+Do not relabel the minimal synthetic v7 fixture as either installed release.
+
+At the baseline, `source/komi_version.py` still identifies 5.2.18 and the
+existing version gates retain the 5.2 line. This kit does not resolve or bypass
+that separate 5.3 build-identity gate. An executable's FileVersion (possibly the
+Python runtime's version) is not proof of KOMI's About version or package source.
+Record all three independently before an installed acceptance decision.
+
+Only use disposable sanitized copies in this kit's database inspector. Create
+a consistent snapshot with the existing SQLite backup procedure; copying only
+the main file of an active WAL database can omit committed readings. Sanitize
+the copy privately. Neither a command-line assertion nor a marker proves that
+sanitization or starting-version provenance was performed.
+
+Keep original screenshots, logs, account mappings and physical printer evidence
+in an approved private evidence location. Published material contains opaque
+aliases, timestamps, counts and hashes only. Never commit databases, raw task
+XML, principal identifiers, task arguments, credentials, network addresses,
+printer names, account names or customer details. Map stable A/B account aliases
+privately and never relabel an account to evade its daily print limit.
+
+## Offline operator entry points
+
+Run from the repository root with an available Python runtime. These examples
+create a new evidence directory, not the installed application's data directory:
+
+```powershell
+python tools/acceptance/windows_acceptance.py init --workspace C:\KomiAcceptance\dry-001 --mode dry_run
+python tools/acceptance/windows_acceptance.py make-fixture --workspace C:\KomiAcceptance\dry-001
+python tools/acceptance/windows_acceptance.py inspect-fixture --workspace C:\KomiAcceptance\dry-001 --database C:\KomiAcceptance\dry-001\data\synthetic-v7.sqlite3 --source-release synthetic-v7 --sanitized-copy --output C:\KomiAcceptance\dry-001\counts.json
+python tools/acceptance/windows_acceptance.py check --record C:\KomiAcceptance\dry-001\simulated-record.json --output C:\KomiAcceptance\dry-001\dry-result.json
+```
+
+Expected: one daily, one subject and one ledger row; schema user_version 7;
+absent optional tables are `null`, not zero. `source_release_proven=false` and
+`accepted=false`. The example record has 14 complete synthetic cases and returns
+`dry_run_complete`, exit 0. This tests the kit, not KOMI's functional behavior.
+
+Checking the untouched `record.json` instead returns `blocked`, exit 2: its
+required fields are deliberately empty. Existing outputs/workspaces are never
+overwritten. JSON with duplicate or unknown fields, naive timestamps, missing
+checks or arithmetic contradictions is blocked. Errors use static codes and do
+not echo private input, paths or SQL error text.
+
+For a future real record, initialize a separate new workspace with `--mode real`.
+Place only closed sanitized backup copies under its `data` directory, then use
+`inspect-fixture` with the declared `--source-release 5.2.12` or `5.2.17` and
+`--sanitized-copy`. The inspector never imports KOMI or runs a migration. It
+reads a bounded local regular file with SQLite read-only/immutable mode, first
+rejecting WAL/SHM/journal sidecars, symlinks, hard links and paths outside the
+workspace. It exports only a SHA-256, schema number, integrity boolean and
+whitelisted table counts. Missing required tables produce an incomplete capture
+and exit 2. Counts alone cannot prove that IDs, prices, row contents or totals
+survived; retain separate semantic UI/Excel evidence.
+
+Complete `record.json` from real observations. `checks` are operator attestations,
+not discoveries made by the checker. Each case needs `state=recorded`,
+`origin=operator`, an offset-aware `observed_at`, a private original artifact's
+64-character lowercase SHA-256, every named check set to JSON `true`, and the
+case's measurements. `make-fixture` supplies a **synthetic-only syntax example**;
+do not copy its observations into real evidence. Real records require captures
+after the baseline CI and reject future-dated captures/events. External host
+clock synchronization must be verified privately; clock disagreement is a block.
+
+The checker tests completeness, chronology, quotas and the prescribed arithmetic.
+It does not open or authenticate the referenced original artifacts. A complete
+real record returns `review_required`, exit 0, **always `accepted=false`**. A human
+reviewer must inspect original evidence and authorize acceptance separately.
+Missing evidence never closes a gate, and changing only `mode` cannot promote a
+synthetic record. Exit 0 means the named tool operation completed, not product
+acceptance. Preserve the JSON status, not just the process exit code.
+
+## Read-only native Windows metadata capture
+
+Run only on an authorized lab host. Supply private paths/names locally; the
+script emits none of them. It queries local Windows CIM/Task Scheduler/optional
+service metadata and hashes bounded local executable/log files. It does not
+export log content or access credentials. Fixed-drive/reparse-point checks keep
+file capture local. Use an archived stable log; a changing or oversized log
+produces incomplete evidence. Local policy/access failure remains incomplete;
+do not change policy or elevate just to obtain a green capture.
+
+```powershell
+.\tools\acceptance\collect_windows_readiness.ps1 -TaskName "PRIVATE_TASK_NAME" -ExecutablePath "C:\PRIVATE\application.exe" -LogPath "C:\PRIVATE\archived.log" -OutputPath "C:\KomiAcceptance\real-001\native-before.json"
+```
+
+`-TaskPath` defaults to the local scheduler root; supply the actual private folder
+when needed. `-ServiceName` is optional: this Collector uses an opt-in task, so
+absence of a separate service is not itself a failure. If requested, its running
+and automatic-start booleans are captured. No service name/account is exported.
+
+Task evidence contains enabled BootTrigger, Password logon, least privilege,
+expected entry-point flag booleans, last-run UTC timestamp/result and current
+running boolean. Same Windows account and exact persisted DB still require
+private verification. A zero LastTaskResult, a running task or a complete
+metadata capture does not prove a durable collection before Sign in. A missing
+task/boot trigger/version/log leaves an incomplete result (exit 2), never a pass.
+Task result codes for an actively running task are recorded without pretending
+they are completion codes. Capture executable and log hashes before/after the
+window under new output filenames; retain all originals.
+
+## Acceptance matrix and expected outcomes
+
+All rows below are **pending real evidence**. The current tools do not execute
+these operations. The installed application's ordinary UI is the entry point;
+manual reboot, host ownership changes, MFP mode changes and physical jobs belong
+to the separately authorized main-workstream operator.
+
+| Record case | Operator route and preconditions | Required outcome/evidence |
+| --- | --- | --- |
+| `clean` | Approved candidate, new disposable Windows profile/data fixture; normal first launch and Reports | Correct About/source/package identity, intended empty DB, no automatic customer enrollment, no stale history or hidden error |
+| `upgrade_5_2_12` | Independent exact-release fixture, standalone **and** enrolled/shared copies; normal approved upgrade/first launch/relaunch | Same intended DB/profile/enrollment, supported schema, historical IDs/prices/ledger and selected UI/Excel results unchanged; restart adds no migration/duplicate |
+| `upgrade_5_2_17` | Repeat with separately generated exact-release fixtures in both modes | Same expectations; no reused already migrated starting copy |
+| `reject_unapproved` | Normal Settings update check against inert local unapproved fixture | Program hash and closed DB hash unchanged, latest selected value stays 10, `installer_entered=false`, `backup_attempted=false`; no restore/rollback is needed because installation never began |
+| `reject_corrupt` | Same normal route, inert corrupt package | Same unchanged state; rejection is explicit and usable UI remains; no live update download |
+| `failed_upgrade_rollback` | Disposable-copy test only; failed/crashed inert upgrade after final Collector save and proven drain/admission | Previous supported program restored, latest 10 pages retained, final backup closed after Collector save, continuous admission proven; record failure and crash variants privately |
+| `unproven_backup` | Disposable-copy recovery with a backup containing 3, latest state containing 10, missing/old admission proof | Recovery blocks without restoring; 10 remains 10; `restore_attempted=false`. A valid hash alone does not authorize overwrite |
+| `boot_before_signin` | Approved lab task under the same desktop account/DB; authorized reboot with independent first Sign-in witness; no interactive credential prompt | Strict `boot_at < collector_saved_at < first_signin_at`, actual durable commit and private source proof, native probe hash, same account/DB. Task/preflight success alone is insufficient |
+| `midnight_restart` | One controlled page on each side of Asia/Bangkok midnight, same physical/epoch scope; normal restart/replay of observations, no reprinting | 1 page on day D, 1 on D+1, total 2 before and after replay/restart, 2 distinct day postings. No fabricated midnight allocation through a missing observation |
+| `handoff_103_105` | Two genuinely separate authorized hosts, aliases VM103 -> VM105, same enrolled physical scope; close/open Collector through supported UI/ownership flow | For one already produced observation: at least 2 delivery attempts, exactly 1 authoritative commit, UI/Excel delta 1, old-owner commits 0; source/receipt/lease evidence private |
+| `handoff_105_103` | Repeat in reverse with the next authorized observation; retain fencing evidence | Same 1/1/0 outcomes; total remains unchanged on replay and after both host restarts. One-process models/hosted CI do not close either row |
+| `ui_excel` | Normal Reports -> selected period/device -> Printer/Users/Daily/Legacy -> Excel; reopen and repeat export replacing existing workbook | Historical synthetic ID `007` is text; two physical identities in one slot show 5/7 (total 12). Separate operation fixture: Print20 + Copy10=30, Scan9 separate, charge86. First-day user charge remains unavailable/Review. Thai/English Summary/Empty/Loading/Error coherent; zero differs from unavailable |
+| `account_track_print` | Physical Account Track first, ordinary browser Ctrl+P or app print, A4 BW, one page, one copy; privately verify selected physical queue | Physical output seen; corresponding account and physical meter before/after +1; timestamps and private evidence hash. Cleared spooler, PDF output or submitted queue alone is insufficient |
+| `user_authentication` | Only after completed Account Track evidence and separate approval for the lab MFP mode; normal authentication and print flow | Authentication timestamp follows completed Track record; physical output and corresponding meter +1. Historical Track evidence remains intact and separately identified |
+
+For each exact old release, retain four private matrix records: standalone/shared
+before and after. The two aggregate upgrade cases may be attested only after
+both mode rows are reviewed. Record zero separately from an unread counter;
+unknown pricing/baselines stay unavailable/Review. Do not change the pricing or
+Public-user policy to force the expected fixture charge.
+
+## Physical page budget and minimal sequence
+
+Maximum **two stable account aliases per Asia/Bangkok calendar day, one page per
+account per day, one copy** across the entire campaign, including User
+Authentication. The checker enforces A/B aliases, page/copy=1, measured delta=1
+and the shared per-day quota across Track and Authentication entries. It cannot
+discover unrecorded jobs; the operator must include every actual page and check
+the independent physical counter. The selected single-MFP window must be exclusive:
+successive recorded physical totals must connect exactly; unrelated pages or a
+reset block continuity instead of being silently accepted. A failed/uncertain output consumes its attempt;
+stop and defer a retry rather than sending another page under that account.
+
+A minimal plan reuses printed observations rather than printing for each row:
+
+1. Day D: Track account A prints one page before midnight; observe/record it.
+2. Day D+1: Track A prints one page after midnight; observe/record it. Use these
+   existing two observations for midnight, restart, both handoffs and export
+   comparisons. Replay an observation, never the physical print job.
+3. After Track evidence is complete and reviewed, the main operator may authorize
+   the lab User Authentication mode and account B's one-page job on D+1. Total
+   day D=1, day D+1=2, each account/day=1. Keep scope changes explicit; never
+   merge incompatible account/epoch identities to manufacture continuity.
+
+The record supports one or two Track jobs and one or two Authentication jobs;
+each job needs `account_alias`, offset-aware `at`, integer physical `before` and
+`after`, `pages=1`, `copies=1`, `route=browser_ctrl_p` or `app_print`, and private
+`artifact_sha256`. For example the two Track dates can be recorded in one Track
+case, followed by the later authentication case. Do not substitute a spooler
+event for either physical counter or output evidence.
+
+## Stop, preserve and rollback
+
+Stop on mismatched source/version/DB/scope, clock ambiguity, unavailable counter,
+unexpected page, duplicate commit, unsupported rollback schema, lost ownership
+or admission proof, or private-data exposure. Preserve current/latest state and
+all evidence. Never force an older backup over newer readings. Counts alone,
+file hashes alone and a manual confirmation flag do not prove Collector drain.
+
+Before any future installed upgrade, the separate operator must hold a verified
+latest SQLite backup including committed WAL, referenced archives/witness state,
+the exact previous approved program, and the existing supported offline recovery
+procedure. Preserve current data again before a deliberate historical restore.
+Resume only after intended state and same-account ownership are reviewed. Use
+ordinary supported UI/procedures; this kit provides no stop/start/register,
+forced migration, enrollment reset, task modification or restore command.
+Roll back a lab authentication configuration only under its existing owner,
+retaining private before/after evidence. Do not change license/signing policy.
+
+## Kit verification boundary
+
+```powershell
+python -m unittest discover -s tests/acceptance -v
+```
+
+The dedicated test-only workflow checks the public CLI with disposable fixtures,
+missing fields, old-format counts, WAL refusal, path/row privacy, day arithmetic,
+replay, rollback/rejection, physical page quotas and Track/Auth ordering. On
+Windows it also runs the actual PowerShell entry point with mocked task metadata
+and local executable/log copies, then queries an intentionally nonexistent
+synthetic task with real local cmdlets. It never registers a task or starts KOMI.
+Hosted native probe success still does not close any real matrix row above.
