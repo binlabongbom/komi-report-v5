@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -17,6 +17,7 @@ import platform
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,7 @@ from tools.db_recovery import backup_database, inspect_database, restore_databas
 TRUSTED_POLICY_SHA256 = None
 PRODUCT = "KOMI Report V5"
 TARGET = "windows-x64"
+ADMISSION_DOMAIN = b"KOMI Update Admission v1\0"
 
 
 class UpdateBlocked(ValueError):
@@ -41,10 +43,19 @@ class UpdateBlocked(ValueError):
 
 
 @dataclass(frozen=True)
+class ReceiptPolicy:
+    key: bytes
+    ring: str
+    max_validity_seconds: int
+    path: Path
+
+
+@dataclass(frozen=True)
 class UpdatePolicy:
     approval_key: bytes
     publisher_sha256: str
     manifest: Path
+    receipt: ReceiptPolicy | None = None
 
 
 def _hex(value, length):
@@ -79,23 +90,129 @@ def _local_path(path):
     return path
 
 
+def _policy_platform_supported():
+    return sys.platform == "win32" and platform.machine().lower() in {"amd64", "x86_64"}
+
+
 def configured_policy():
-    if (not _hex(TRUSTED_POLICY_SHA256, 64) or sys.platform != "win32"
-            or platform.machine().lower() not in {"amd64", "x86_64"}):
+    if not _hex(TRUSTED_POLICY_SHA256, 64) or not _policy_platform_supported():
         return None
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     try:
         raw = _small_file(root / "runtime-config" / "approved-updates.json")
         if hashlib.sha256(raw).hexdigest() != TRUSTED_POLICY_SHA256:
             return None
-        policy = json.loads(raw, object_pairs_hook=_object)
-        if (not isinstance(policy, dict) or set(policy) != {"approval_key", "publisher_sha256", "manifest"}
-                or not _hex(policy["approval_key"], 64) or not _hex(policy["publisher_sha256"], 64)):
-            return None
-        return UpdatePolicy(bytes.fromhex(policy["approval_key"]), policy["publisher_sha256"],
-                            _local_path(policy["manifest"]))
+        return _parse_policy(raw)
     except (OSError, TypeError, ValueError):
         return None
+
+
+def _parse_policy(raw):
+    """Only the compiled hash above authorizes this file, including its mode.
+
+    Existing reviewed three-field policies retain their local-manifest channel.
+    A malformed/missing receipt in a receipt-mode policy never falls back to it.
+    """
+    policy = json.loads(raw, object_pairs_hook=_object)
+    fields = {"approval_key", "publisher_sha256", "manifest"}
+    if (not isinstance(policy, dict) or set(policy) not in (fields, fields | {"receipt"})
+            or not _hex(policy["approval_key"], 64) or not _hex(policy["publisher_sha256"], 64)):
+        raise UpdateBlocked("invalid_update_policy")
+    receipt = None
+    if "receipt" in policy:
+        body = policy["receipt"]
+        if (not isinstance(body, dict) or set(body) != {"key", "ring", "max_validity_seconds", "path"}
+                or not _hex(body["key"], 64)):
+            raise UpdateBlocked("invalid_receipt_policy")
+        receipt = ReceiptPolicy(bytes.fromhex(body["key"]), body["ring"], body["max_validity_seconds"],
+                                _local_path(body["path"]))
+    result = UpdatePolicy(bytes.fromhex(policy["approval_key"]), policy["publisher_sha256"],
+                          _local_path(policy["manifest"]), receipt)
+    _receipt_policy(result)
+    return result
+
+
+def _receipt_policy(policy):
+    receipt = policy.receipt
+    if receipt is not None:
+        if (not isinstance(receipt.key, bytes) or len(receipt.key) != 32 or receipt.key == policy.approval_key
+                or receipt.ring not in {"test", "pilot"} or type(receipt.max_validity_seconds) is not int
+                or not 0 < receipt.max_validity_seconds <= 7200):
+            raise UpdateBlocked("invalid_receipt_policy")
+        _local_path(receipt.path)
+    return receipt
+
+
+def _plain_file(path):
+    path = _local_path(path)
+    if any(p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in (path, *path.parents)):
+        raise UpdateBlocked("plain_local_package_required")
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise UpdateBlocked("plain_local_package_required")
+    return path
+
+
+def _receipt_documents(policy):
+    manifest = _plain_file(policy.manifest)
+    if manifest.name != "approved.json" or manifest.parent.name != "consumer":
+        raise UpdateBlocked("invalid_handoff_layout")
+    bundle = manifest.parent.parent
+    return {"admission.json": _small_file(_plain_file(policy.receipt.path)),
+            "provenance.json": _small_file(_plain_file(bundle / "provenance.json")),
+            "handoff-receipt.json": _small_file(_plain_file(bundle / "receipt.json"))}
+
+
+def _receipt_policy_digest(policy):
+    receipt = policy.receipt
+    return hashlib.sha256(_canonical_release({"approval_key": policy.approval_key.hex(),
+        "publisher_sha256": policy.publisher_sha256, "receipt_key": receipt.key.hex(),
+        "ring": receipt.ring, "max_validity_seconds": receipt.max_validity_seconds})).hexdigest()
+
+
+def _utc_time(value):
+    result = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if result.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+        raise UpdateBlocked("invalid_admission_time")
+    return result
+
+
+def _admitted(raw, release, documents, policy, current, now):
+    """An independent trusted receipt authorizes preparation of exact bytes.
+
+    The tooling's review-only handoff receipt is evidence, not authority. Its
+    raw bytes and provenance must be explicitly attested by this new receipt.
+    Neither envelope supplies a URL, executable command or trust policy.
+    """
+    try:
+        rule = _receipt_policy(policy)
+        envelope = json.loads(documents["admission.json"], object_pairs_hook=_object)
+        if not isinstance(envelope, dict) or set(envelope) != {"admission", "signature"}:
+            raise UpdateBlocked("invalid_admission_receipt")
+        body = envelope["admission"]
+        Ed25519PublicKey.from_public_bytes(rule.key).verify(
+            base64.b64decode(envelope["signature"], validate=True), ADMISSION_DOMAIN + _canonical_release(body))
+        if not isinstance(body, dict) or not _hex(body.get("receipt_id"), 32):
+            raise UpdateBlocked("invalid_admission_receipt")
+        issued, expires = _utc_time(body["issued_at"]), _utc_time(body["expires_at"])
+        if (now.utcoffset() is None or not issued <= now < expires <= _utc_time(release["expires_at"])
+                or expires > issued + timedelta(seconds=rule.max_validity_seconds)):
+            raise UpdateBlocked("invalid_admission_time")
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        expected = {"schema": "komi.update-admission.v1", "product": PRODUCT, "platform": TARGET,
+            "ring": rule.ring, "decision": "approved_for_preparation", "receipt_id": body["receipt_id"],
+            "issued_at": body["issued_at"], "expires_at": body["expires_at"],
+            "current_version": current, "target_version": release["version"],
+            "source_commit": release["source_commit"], "manifest_sha256": sha(raw),
+            "provenance_sha256": sha(documents["provenance.json"]),
+            "handoff_receipt_sha256": sha(documents["handoff-receipt.json"]),
+            "artifact_sha256": release["sha256"], "artifact_bytes": release["bytes"]}
+        if body != expected or type(body["artifact_bytes"]) is not int:
+            raise UpdateBlocked("admission_binding_mismatch")
+    except UpdateBlocked:
+        raise
+    except (InvalidSignature, UnicodeError, KeyError, ValueError, TypeError, RecursionError) as error:
+        raise UpdateBlocked("invalid_admission_receipt") from error
 
 
 def _version(value):
@@ -220,12 +337,42 @@ class UpdateManager:
     def _state(self):
         return json.loads(_small_file(self.ready / "state.json"), object_pairs_hook=_object)
 
+    def _prepared_release(self, directory=None):
+        directory = self.ready if directory is None else directory
+        raw = _small_file(directory / "approval.json")
+        release = _approved(raw, self.policy, self.current, self.clock())
+        proof = directory / "admission"
+        if _receipt_policy(self.policy) is not None:
+            documents = {name: _small_file(_plain_file(proof / name)) for name in
+                         ("admission.json", "provenance.json", "handoff-receipt.json")}
+            pin = json.loads(_small_file(_plain_file(proof / "policy.json")), object_pairs_hook=_object)
+            if pin != {"sha256": _receipt_policy_digest(self.policy)}:
+                raise UpdateBlocked("prepared_receipt_policy_changed")
+            _admitted(raw, release, documents, self.policy, self.current, self.clock())
+        elif proof.exists() or proof.is_symlink():
+            # An already admitted package cannot silently change channels.
+            raise UpdateBlocked("prepared_receipt_policy_required")
+        return release
+
     def prepare(self, *, automatic=False):
         """Prepare one approved payload, and take a verified online SQLite snapshot."""
+        if self.policy is None:
+            raise UpdateBlocked("policy_unavailable")
+        rule = _receipt_policy(self.policy)
+        documents = None
+        if rule is not None:
+            # Reject unadmitted input before creating a transaction directory,
+            # preview backup or opening the application database.
+            raw = _small_file(_plain_file(self.policy.manifest))
+            release = _approved(raw, self.policy, self.current, self.clock())
+            documents = _receipt_documents(self.policy)
+            _admitted(raw, release, documents, self.policy, self.current, self.clock())
+            self._check_file(_plain_file(self.policy.manifest.parent / _filename(release)), release)
         with self._locked():
             manifest = _local_path(self.policy.manifest)
-            raw = _small_file(manifest)
-            release = _approved(raw, self.policy, self.current, self.clock())
+            if documents is None:
+                raw = _small_file(manifest)
+                release = _approved(raw, self.policy, self.current, self.clock())
             approval_hash = hashlib.sha256(_canonical_release(release)).hexdigest()
             declined = self.root / "withdrawn-approval.json"
             if (automatic and declined.is_file()
@@ -233,7 +380,10 @@ class UpdateManager:
                 raise UpdateBlocked("release_withdrawn")
             if self.ready.exists():
                 if (self._state().get("status") == "prepared"
-                        and _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock()) == release):
+                        and self._prepared_release() == release):
+                    if documents is not None and any(
+                            _small_file(self.ready / "admission" / name) != data for name, data in documents.items()):
+                        raise UpdateBlocked("pending_transaction")
                     self._check_file(self.ready / _filename(release), release)
                     return release["version"]
                 raise UpdateBlocked("pending_transaction")
@@ -257,6 +407,14 @@ class UpdateManager:
                     os.fsync(output.fileno())
                 self._check_file(path, release)
                 (staged / "approval.json").write_bytes(raw)
+                if documents is not None:
+                    (staged / "admission").mkdir()
+                    for name, data in documents.items():
+                        (staged / "admission" / name).write_bytes(data)
+                    _write_json(staged / "admission/policy.json", {"sha256": _receipt_policy_digest(self.policy)})
+                    # Read the frozen evidence back before taking any snapshot.
+                    if self._prepared_release(staged) != release:
+                        raise UpdateBlocked("prepared_release_changed")
                 backup = backup_database(self.database, staged / "preview" / "database.sqlite3")
                 _write_json(staged / "state.json", {"status": "prepared", "approval_sha256": approval_hash,
                                                    "preview_backup_sha256": backup["sha256"]})
@@ -314,7 +472,7 @@ class UpdateManager:
                 raise UpdateBlocked("native_apply_unavailable")
             if self._state().get("status") != "prepared":
                 raise UpdateBlocked("recovery_required")
-            release = _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock())
+            release = self._prepared_release()
             artifact = self.ready / _filename(release)
             self._check_file(artifact, release)
             with self._offline_session() as session:
@@ -331,7 +489,8 @@ class UpdateManager:
                 try:
                     session.block_restart_until_recovery(state["admission_id"])
                     session.assert_continuous_admission(state["admission_id"])
-                    _approved(_small_file(self.ready / "approval.json"), self.policy, self.current, self.clock())
+                    if self._prepared_release() != release:
+                        raise UpdateBlocked("prepared_release_changed")
                     self._check_file(artifact, release)
                     self._check_database_handles()
                     # A writer can finish between the provisional backup and admission.

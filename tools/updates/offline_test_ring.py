@@ -2,7 +2,9 @@
 
 All authorities are publicly reproducible TEST keys. No key/config argument is
 accepted. Reuse the application's approved-manifest verifier and artifact name;
-an outer signed provenance/receipt is tooling-only, not an app ring contract.
+the original outer provenance/receipt stays review-only. receiver-demo adds
+an explicitly separate TEST admission for the app contract, without provisioning
+a runtime trust policy.
 """
 from __future__ import annotations
 
@@ -57,7 +59,7 @@ def _time(value):
 
 def test_key(role):
     """Public fixture derivation, NOT a secret or real authorization authority."""
-    if role not in {"approval", "publisher", "receipt"}:
+    if role not in {"approval", "publisher", "receipt", "admission"}:
         raise Blocked("unknown_test_key_role")
     seed = hashlib.sha256(b"KOMI PUBLIC INSECURE TEST FIXTURE KEY v1\0" + role.encode()).digest()
     return Ed25519PrivateKey.from_private_bytes(seed)
@@ -339,6 +341,36 @@ def verify(root, *, clock=now):
     return {**_summary(body, receipt_hash), "status": "offline_test_handoff_verified"}
 
 
+def receiver_policy(root):
+    """Synthetic injection only. Does not provision configured_policy()."""
+    policy = test_policy(root / "handoff/prepared")
+    return updates.UpdatePolicy(policy.approval_key, policy.publisher_sha256, policy.manifest,
+        updates.ReceiptPolicy(test_key("admission").public_key().public_bytes_raw(), "test", 7200,
+                              root / "handoff/admission.json"))
+
+
+def init_receiver_demo(root, clock=now):
+    """New inert workspace + explicit TEST admission; no production key input."""
+    init_demo(root, clock=clock)
+    prepare(root, clock=clock)
+    policy = receiver_policy(root)
+    bundle = root / "handoff/prepared"
+    raw = _read(policy.manifest)
+    release = updates._approved(raw, policy, CURRENT, clock())
+    body = {"schema": "komi.update-admission.v1", "product": updates.PRODUCT, "platform": updates.TARGET,
+        "ring": "test", "decision": "approved_for_preparation", "receipt_id": uuid4().hex,
+        "issued_at": _stamp(clock()), "expires_at": release["expires_at"],
+        "current_version": CURRENT, "target_version": release["version"], "source_commit": release["source_commit"],
+        "manifest_sha256": _sha(raw), "provenance_sha256": _sha(_read(bundle / "provenance.json")),
+        "handoff_receipt_sha256": _sha(_read(bundle / "receipt.json")),
+        "artifact_sha256": release["sha256"], "artifact_bytes": release["bytes"]}
+    _write_new(policy.receipt.path, _signed("admission", body, "admission", updates.ADMISSION_DOMAIN))
+    updates._admitted(raw, release, updates._receipt_documents(policy), policy, CURRENT, clock())
+    verify(root, clock=clock)  # Original review-only bundle remains unchanged.
+    return {"status": "synthetic_receiver_inputs_created", "deployable": False,
+            "application_consumer_enabled": False, "private_keys_written": False}
+
+
 class QuietParser(argparse.ArgumentParser):
     def error(self, message):
         raise Blocked("invalid_arguments")
@@ -347,11 +379,12 @@ class QuietParser(argparse.ArgumentParser):
 def main(argv=None):
     try:
         parser = QuietParser(description=__doc__)
-        parser.add_argument("command", choices=("demo", "prepare", "verify", "resume"))
+        parser.add_argument("command", choices=("demo", "prepare", "verify", "resume", "receiver-demo"))
         parser.add_argument("--workspace", required=True, type=Path)
         parser.add_argument("--ring", choices=("test",), default="test")
         args = parser.parse_args(argv)
-        action = {"demo": init_demo, "prepare": prepare, "verify": verify, "resume": resume}[args.command]
+        action = {"demo": init_demo, "prepare": prepare, "verify": verify, "resume": resume,
+                  "receiver-demo": init_receiver_demo}[args.command]
         result = action(args.workspace)
         print(json.dumps(result, sort_keys=True))
         return 0
