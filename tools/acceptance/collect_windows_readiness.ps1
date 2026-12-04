@@ -88,6 +88,8 @@ try {
         $result.executable = @{ file_version = $version; sha256 = $hash; bytes = $exe.Length; last_write_at = $exe.LastWriteTimeUtc.ToString('o') }
     } catch {
         $result.issues += 'executable_metadata_unavailable'
+        $result.issues += ('executable_capture_line_' + [int]$_.InvocationInfo.ScriptLineNumber)
+        $result.issues += ('executable_failure_type_' + $_.Exception.GetType().Name)
         if ($_.Exception.Message -in @('local_file_required','bounded_file_required','fixed_drive_required','plain_file_required','version_missing','changed')) {
             $result.issues += ('executable_' + $_.Exception.Message)
         }
@@ -100,6 +102,8 @@ try {
         $result.log = @{ sha256 = $hash; bytes = $log.Length; last_write_at = $log.LastWriteTimeUtc.ToString('o'); content_exported = $false }
     } catch {
         $result.issues += 'stable_bounded_log_unavailable'
+        $result.issues += ('log_capture_line_' + [int]$_.InvocationInfo.ScriptLineNumber)
+        $result.issues += ('log_failure_type_' + $_.Exception.GetType().Name)
         if ($_.Exception.Message -in @('local_file_required','bounded_file_required','fixed_drive_required','plain_file_required','changed')) {
             $result.issues += ('log_' + $_.Exception.Message)
         }
