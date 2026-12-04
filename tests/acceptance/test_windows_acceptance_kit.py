@@ -338,8 +338,8 @@ exit $LASTEXITCODE
             result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-File", str(wrapper),
                 "-Probe", str(PROBE), "-Exe", str(exe), "-Log", str(log), "-Output", str(output)],
                 capture_output=True, text=True, timeout=40)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             evidence = json.loads(output.read_text(encoding="utf-8-sig"))
+            self.assertEqual(result.returncode, 0, json.dumps({"issues": evidence.get("issues")}))
             self.assertEqual(evidence["capture_status"], "complete")
             self.assertIsNotNone(kit.stamp(evidence["captured_at"]).tzinfo)
             self.assertFalse(evidence["accepted"])

@@ -86,14 +86,24 @@ try {
         $after = Get-Item -LiteralPath $ExecutablePath -ErrorAction Stop
         if ($exe.Length -ne $after.Length -or $exe.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) { throw 'changed' }
         $result.executable = @{ file_version = $version; sha256 = $hash; bytes = $exe.Length; last_write_at = $exe.LastWriteTimeUtc.ToString('o') }
-    } catch { $result.issues += 'executable_metadata_unavailable' }
+    } catch {
+        $result.issues += 'executable_metadata_unavailable'
+        if ($_.Exception.Message -in @('local_file_required','bounded_file_required','fixed_drive_required','plain_file_required','version_missing','changed')) {
+            $result.issues += ('executable_' + $_.Exception.Message)
+        }
+    }
     try {
         $log = Get-LocalPlainFile $LogPath 10485760
         $hash = (Get-FileHash -LiteralPath $LogPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
         $after = Get-Item -LiteralPath $LogPath -ErrorAction Stop
         if ($log.Length -ne $after.Length -or $log.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) { throw 'changed' }
         $result.log = @{ sha256 = $hash; bytes = $log.Length; last_write_at = $log.LastWriteTimeUtc.ToString('o'); content_exported = $false }
-    } catch { $result.issues += 'stable_bounded_log_unavailable' }
+    } catch {
+        $result.issues += 'stable_bounded_log_unavailable'
+        if ($_.Exception.Message -in @('local_file_required','bounded_file_required','fixed_drive_required','plain_file_required','changed')) {
+            $result.issues += ('log_' + $_.Exception.Message)
+        }
+    }
     if ($result.issues.Count -eq 0) { $result.capture_status = 'complete' }
 } catch { $result.issues += 'probe_unavailable' }
 try {
