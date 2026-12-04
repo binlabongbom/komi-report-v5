@@ -344,6 +344,8 @@ exit $LASTEXITCODE
             self.assertIsNotNone(kit.stamp(evidence["captured_at"]).tzinfo)
             self.assertFalse(evidence["accepted"])
             self.assertTrue(evidence["task"]["expected_entrypoint_flags"])
+            self.assertEqual(evidence["executable"]["sha256"], hashlib.sha256(before[exe.name]).hexdigest())
+            self.assertEqual(evidence["log"]["sha256"], hashlib.sha256(before[log.name]).hexdigest())
             self.assertFalse(evidence["log"]["content_exported"])
             self.assertNotIn("PRIVATE_CUSTOMER_SENTINEL", output.read_text() + result.stdout + result.stderr)
             self.assertNotIn(str(exe), output.read_text())

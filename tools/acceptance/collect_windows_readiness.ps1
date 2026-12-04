@@ -24,6 +24,19 @@ function Get-LocalPlainFile([string]$Value, [long]$Limit) {
     }
     return $item
 }
+function Get-ReadonlySha256([string]$Value) {
+    # Windows PowerShell launched by another host may not discover Get-FileHash.
+    # Use the existing framework directly; no module/policy configuration change.
+    $stream = [IO.File]::Open($Value, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $algorithm = $null
+    try {
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        if ($null -ne $algorithm) { $algorithm.Dispose() }
+        $stream.Dispose()
+    }
+}
 $result = [ordered]@{
     format = 1
     captured_at = [DateTimeOffset]::UtcNow.ToString('o')
@@ -82,7 +95,7 @@ try {
         $exe = Get-LocalPlainFile $ExecutablePath 1073741824
         $version = $exe.VersionInfo.FileVersion
         if ($version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') { throw 'version_missing' }
-        $hash = (Get-FileHash -LiteralPath $ExecutablePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $hash = Get-ReadonlySha256 $ExecutablePath
         $after = Get-Item -LiteralPath $ExecutablePath -ErrorAction Stop
         if ($exe.Length -ne $after.Length -or $exe.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) { throw 'changed' }
         $result.executable = @{ file_version = $version; sha256 = $hash; bytes = $exe.Length; last_write_at = $exe.LastWriteTimeUtc.ToString('o') }
@@ -96,7 +109,7 @@ try {
     }
     try {
         $log = Get-LocalPlainFile $LogPath 10485760
-        $hash = (Get-FileHash -LiteralPath $LogPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $hash = Get-ReadonlySha256 $LogPath
         $after = Get-Item -LiteralPath $LogPath -ErrorAction Stop
         if ($log.Length -ne $after.Length -or $log.LastWriteTimeUtc -ne $after.LastWriteTimeUtc) { throw 'changed' }
         $result.log = @{ sha256 = $hash; bytes = $log.Length; last_write_at = $log.LastWriteTimeUtc.ToString('o'); content_exported = $false }
