@@ -2624,6 +2624,11 @@ class SetupWizardV5(QDialog):
                 dialog.open()
             self._show_registration_failure("contract_invalid")
             return
+        if (self.registration_runtime is not None
+                and getattr(self.registration_runtime, 'emergency_active', lambda: False)()):
+            self.registration_status_label.setText(tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'))
+            self.accept()
+            return
         if is_offline_edition():
             # Edition is fixed by the signed/staged installer.  There is no
             # online call and no request/license exchange in this package.
@@ -2668,11 +2673,11 @@ class SetupWizardV5(QDialog):
         self.registration_cancel_button = btn(tr("ยกเลิก", "Cancel"), "outline")
         self.registration_retry_button = btn(tr("ลองอีกครั้ง", "Retry"), "outline")
         self.registration_offline_button = btn(
-            tr("ลงทะเบียน Offline", "Offline Registration"), "primary"
+            tr("โหมดฉุกเฉิน", "Emergency mode"), "primary"
         )
         self.registration_cancel_button.clicked.connect(dialog.reject)
         self.registration_retry_button.clicked.connect(self._retry_online_registration)
-        self.registration_offline_button.clicked.connect(self._open_offline_registration)
+        self.registration_offline_button.clicked.connect(self._open_emergency_mode)
         actions.addWidget(self.registration_cancel_button)
         actions.addWidget(self.registration_retry_button)
         actions.addWidget(self.registration_offline_button)
@@ -2739,6 +2744,7 @@ class SetupWizardV5(QDialog):
         if snapshot.get("request_in_progress"):
             if self._registration_deadline and datetime.now().astimezone() >= self._registration_deadline:
                 self.registration_result_copy.setText(tr(*error_message("registration_pending")))
+                self.registration_offline_button.setVisible(True)
             return
         status = str(snapshot.get("status") or "")
         if status == "registered":
@@ -2751,6 +2757,7 @@ class SetupWizardV5(QDialog):
             # The UI deadline is not a network diagnosis. Keep observing so a
             # late success updates this same dialog; Cancel remains available.
             self.registration_result_copy.setText(tr(*error_message("registration_pending")))
+            self.registration_offline_button.setVisible(True)
 
     def _registration_succeeded(self) -> None:
         if self._registration_poll_timer is not None:
@@ -2787,7 +2794,7 @@ class SetupWizardV5(QDialog):
             + "\n" + tr("การตั้งค่าถูกเก็บไว้แล้ว กดยกเลิกเพื่อกลับไปตรวจสอบ", "Your setup is saved. Cancel to review it.")
         )
         self.registration_retry_button.setVisible(True)
-        self.registration_offline_button.setVisible(OFFLINE_ACTIVATION_ENABLED)
+        self.registration_offline_button.setVisible(True)
         self.registration_status_label.setText(tr("ต้องลงทะเบียน", "Registration required"))
 
     def _retry_online_registration(self) -> None:
@@ -2807,6 +2814,25 @@ class SetupWizardV5(QDialog):
 
             self.registration_runtime = V52RuntimeCoordinator(parent=self)
         return self.registration_runtime
+
+    def _open_emergency_mode(self) -> None:
+        from ui.emergency_dialog import EmergencyDialog
+        if self._registration_poll_timer is not None:
+            self._registration_poll_timer.stop()
+        self._registration_in_progress = False
+        runtime = self._registration_service()
+        dialog = EmergencyDialog(runtime, self)
+        self._emergency_dialog = dialog
+        def completed(result):
+            if result != QDialog.DialogCode.Accepted:
+                return
+            set_cfg('v52_registration_mode', 'offline')
+            self.registration_status_label.setText(tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'))
+            if self._registration_dialog is not None:
+                self._registration_dialog.accept()
+            self.accept()
+        dialog.finished.connect(completed)
+        self._open_wizard_child(dialog)
 
     def _open_offline_registration(self) -> None:
         if not OFFLINE_ACTIVATION_ENABLED:

@@ -2,17 +2,10 @@ name: Windows installer candidate (artifact only)
 
 "on":
   workflow_call:
-    inputs:
-      edition:
-        type: string
-        default: normal
+    secrets:
+      KOMI_EMERGENCY_POLICY_B64:
+        required: false
   workflow_dispatch:
-    inputs:
-      edition:
-        description: Candidate edition
-        type: choice
-        options: [normal, offline]
-        default: normal
 
 permissions:
   contents: read
@@ -56,13 +49,21 @@ jobs:
           $iscc = Get-ChildItem $root -Filter ISCC.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw 'Compiler missing' }
           "KOMI_CANDIDATE_ISCC=$iscc" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Build unsigned HOLD candidate from selected workflow ref
+      - name: Prepare private Emergency verification input
         env:
-          CANDIDATE_EDITION: ${{ inputs.edition }}
+          PRIVATE_POLICY_B64: ${{ secrets.KOMI_EMERGENCY_POLICY_B64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PRIVATE_POLICY_B64)) { throw 'Private Emergency verification input is missing; unified build blocked' }
+          $policy = Join-Path $env:RUNNER_TEMP 'komi-private-build/emergency-policy.json'
+          New-Item -ItemType Directory -Path (Split-Path $policy) -Force | Out-Null
+          try { [IO.File]::WriteAllBytes($policy, [Convert]::FromBase64String($env:PRIVATE_POLICY_B64)) }
+          catch { throw 'Private Emergency verification input is invalid' }
+          "KOMI_BUILD_EMERGENCY_POLICY=$policy" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build one unsigned unified HOLD candidate from selected workflow ref
         run: |
           $env:PYTHONPATH = Join-Path $env:GITHUB_WORKSPACE 'source'
           $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
-          python -m tools.build_windows_rc --customer-release --virtualized --edition $env:CANDIDATE_EDITION --iscc $env:KOMI_CANDIDATE_ISCC --output $out
+          python -m tools.build_windows_rc --customer-release --virtualized --unified --emergency-policy $env:KOMI_BUILD_EMERGENCY_POLICY --iscc $env:KOMI_CANDIDATE_ISCC --output $out
           if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
           $manifest = Get-Content (Join-Path $out 'WINDOWS_MANIFEST.json') -Raw | ConvertFrom-Json
           if ($manifest.source_commit -ne $env:GITHUB_SHA) { throw 'Source identity mismatch' }
@@ -93,9 +94,13 @@ jobs:
             installed_application = $false
             production_go = $false
           } | ConvertTo-Json | Set-Content (Join-Path $out 'BUILD_SMOKE.json') -Encoding utf8
+      - name: Remove private build input
+        if: always()
+        run: |
+          if ($env:KOMI_BUILD_EMERGENCY_POLICY -and (Test-Path -LiteralPath $env:KOMI_BUILD_EMERGENCY_POLICY)) { Remove-Item -LiteralPath $env:KOMI_BUILD_EMERGENCY_POLICY -Force }
       - uses: actions/upload-artifact@v7.0.1
         with:
-          name: windows-candidate-${{ inputs.edition }}-${{ github.sha }}
+          name: windows-candidate-unified-${{ github.sha }}
           retention-days: 14
           if-no-files-found: error
           compression-level: 0

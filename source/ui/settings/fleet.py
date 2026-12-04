@@ -136,6 +136,7 @@ class PageFleetSettings(QWidget):
             on_privacy=self._show_registration_privacy, on_notice=self._accept_registration_notice,
             on_mode=self._set_registration_mode, on_export_request=self._export_offline_request,
             on_import_license=self._import_offline_license,
+            on_emergency=self._open_emergency_mode,
         )
         self.registration_privacy_button = self.registration_section.registration_privacy_button
         self.registration_notice_accept = self.registration_section.registration_notice_accept
@@ -590,6 +591,7 @@ class PageFleetSettings(QWidget):
         snapshot = runtime.snapshot()
         mode = str(snapshot.get("mode") or "online")
         effective_status = str(snapshot.get("status") or "not_configured")
+        self.registration_section.emergency_button.setEnabled(not snapshot.get('emergency_active', False))
         if is_offline_edition():
             self.registration_summary.setText(
                 tr(
@@ -614,6 +616,7 @@ class PageFleetSettings(QWidget):
             )
             return
         labels = {
+            'emergency_offline': tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'),
             "not_configured": tr("ยังไม่ได้ตั้งค่า", "Not configured"),
             "waiting_for_internet": tr("รออินเทอร์เน็ต", "Waiting for internet"),
             "pending": tr("รอส่งแบบ Background", "Pending background delivery"),
@@ -640,6 +643,7 @@ class PageFleetSettings(QWidget):
             ),
         }
         detail = labels.get(effective_status, tr("ต้องตรวจสอบ", "Needs attention"))
+        self.registration_privacy_button.setVisible(mode == 'online')
         last_sent_at = str(snapshot.get("last_sent_at") or "")
         if last_sent_at and mode == "online":
             detail += tr(
@@ -672,7 +676,7 @@ class PageFleetSettings(QWidget):
         )
         self.registration_retry_button.setEnabled(mode == "online")
         self.registration_retry_button.setText(tr("ลองส่งอีกครั้ง", "Retry"))
-        offline_ui_visible = OFFLINE_ACTIVATION_ENABLED and mode == "offline"
+        offline_ui_visible = OFFLINE_ACTIVATION_ENABLED and mode == "offline" and not snapshot.get('emergency_active', False)
         self.offline_request_button.setVisible(offline_ui_visible)
         self.offline_import_button.setVisible(offline_ui_visible)
         self.offline_license_summary.setVisible(offline_ui_visible)
@@ -802,6 +806,16 @@ class PageFleetSettings(QWidget):
                 "The request file was saved. It contains no password or token.",
             ),
         )
+
+    def _open_emergency_mode(self) -> None:
+        from ui.emergency_dialog import EmergencyDialog
+        runtime = self._registration_service()
+        if runtime.snapshot().get('emergency_active'):
+            self._refresh_registration_status()
+            return
+        self._emergency_dialog = EmergencyDialog(runtime, self)
+        self._emergency_dialog.finished.connect(lambda _result: self._refresh_registration_status())
+        self._emergency_dialog.open()
 
     def _import_offline_license(self) -> None:
         if not OFFLINE_ACTIVATION_ENABLED:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from services.build_edition import is_offline_edition
+from services.emergency_activation import EmergencyActivation, EmergencyActivationError
 from services.registration_errors import SUPPORT_CODES
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -153,6 +154,8 @@ class V52RuntimeProcessor:
         now = self.clock()
         if state["mode"] != "online":
             return self.outbox.cancel_unsent(now=now)
+        if EmergencyActivation(self.vault).active(str(state['installation_id'])):
+            return self.outbox.cancel_unsent(now=now)
         deactivated = state["status"] in {"deactivated", "revoked"}
         if deactivated:
             # Keep one status probe eligible: a Host-side activation can then
@@ -244,11 +247,18 @@ class V52RuntimeProcessor:
         force_status_probe: bool = False,
     ) -> bool:
         try:
+            state = self.state.internal()
+            if (state is not None and state['mode'] == 'online'
+                    and EmergencyActivation(self.vault).active(str(state['installation_id']))):
+                with registration_state_lock:
+                    self.state.set_mode('offline', now=self.clock())
+                    self.outbox.cancel_unsent(now=self.clock())
+                return False
             queued = self.prepare_due(
                 force_recovery=force_recovery,
                 force_status_probe=force_status_probe,
             )
-        except CredentialStoreError:
+        except (CredentialStoreError, EmergencyActivationError):
             self.state.mark_status(
                 "needs_review", error_code="vault_unavailable", now=self.clock()
             )
@@ -302,7 +312,7 @@ class V52RuntimeProcessor:
                 return
         existing_token = self._token(state)
         request_token = None if operation.event_type == "register" else existing_token
-        if is_offline_edition():
+        if is_offline_edition() or EmergencyActivation(self.vault).active(str(state['installation_id'])):
             self.outbox.cancel_unsent(now=self.clock())
             return
         result = self.client.send(operation, installation_token=request_token)
@@ -524,6 +534,10 @@ class V52RuntimeCoordinator(QObject):
         if self._stopped:
             raise RuntimeError("registration runtime cannot restart after shutdown")
         state = self.state_repository.internal()
+        if state is not None and self.emergency_active():
+            self.state_repository.set_mode('offline', now=self.clock())
+            self.outbox.cancel_unsent(now=self.clock())
+            state = self.state_repository.internal()
         if is_offline_edition() and state is not None and state["mode"] != "offline":
             self.set_mode("offline")
         self.processor.recover_after_restart()
@@ -604,6 +618,8 @@ class V52RuntimeCoordinator(QObject):
     def set_mode(self, mode: V52Mode) -> None:
         if is_offline_edition() and mode != "offline":
             raise ValueError("Offline edition requires Offline License activation")
+        if mode == 'online' and self.emergency_active():
+            raise ValueError('Emergency mode is active')
         with registration_state_lock:
             self.state_repository.set_mode(mode, now=self.clock())
             if mode == "offline":
@@ -624,8 +640,31 @@ class V52RuntimeCoordinator(QObject):
 
     def snapshot(self) -> dict[str, object]:
         snapshot = self.state_repository.snapshot(now=self.clock())
+        if self.emergency_active():
+            snapshot.update(mode='offline', status='emergency_offline', emergency_active=True,
+                            support_code='none', next_attempt_at='', offline_license=None)
         snapshot["request_in_progress"] = bool(self._future is not None and not self._future.done())
         return snapshot
+
+    def emergency_active(self) -> bool:
+        state = self.state_repository.internal()
+        if state is None:
+            return False
+        try:
+            return EmergencyActivation(self.vault).active(str(state['installation_id']))
+        except (CredentialStoreError, EmergencyActivationError):
+            return False
+
+    def activate_emergency(self, code: str, *, policy_loader=None) -> None:
+        """May run on a worker. No Qt timer is touched outside its owner thread."""
+        state = self._configured_state()
+        options = {} if policy_loader is None else {'policy_loader': policy_loader}
+        # Existing sends hold this same lock; activation waits for their drain.
+        with registration_state_lock:
+            EmergencyActivation(self.vault, **options).activate(str(state['installation_id']), code)
+            self.state_repository.set_mode('offline', now=self.clock())
+            self.outbox.cancel_unsent(now=self.clock())
+        self.status_changed.emit('emergency_offline')
 
     def usage_eligibility(self) -> tuple[bool, str]:
         """Return whether local printer collection may run.
@@ -636,6 +675,8 @@ class V52RuntimeCoordinator(QObject):
         cannot start a collector.
         """
 
+        if self.emergency_active():
+            return True, 'emergency_offline'
         if is_offline_edition():
             state = self.state_repository.internal()
             if state is None or state["mode"] != "offline":

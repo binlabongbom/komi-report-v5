@@ -17,6 +17,7 @@ id_rsa*
 credentials.json
 credential*.json
 *.boot-task.xml
+emergency-policy.json
 config.json
 settings.local.json
 .npmrc

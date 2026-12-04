@@ -1,9 +1,9 @@
-"""Immutable build-time product edition.
+"""Build-time runtime profile, retaining legacy offline compatibility.
 
 Only the packaging pipeline replaces ``BUILD_EDITION`` in the staged payload.
-The normal edition registers with the KOMI Host.  The offline edition is an
-air-gapped installation: it never contacts the Host and local collection is
-enabled as soon as first-run setup has been completed.
+The normal profile is used by the unified installer: Online registration is the
+default, with explicit verified Emergency activation handled by the runtime.
+The legacy offline profile is retained for installed-package compatibility.
 
 No environment variable or customer setting can switch editions at runtime.
 """

@@ -21,6 +21,7 @@ import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
+from services.emergency_activation import validate_policy
 
 from services.offline_license_keys import (
     PUBLIC_KEYS_FILENAME,
@@ -88,6 +89,22 @@ RUNTIME_TOOL_FILES = (
     "run_web_servers.py",
     "web_service_worker.py",
 )
+
+UNIFIED_CUSTOMER_README = """KOMI Report V{version} Unified UAT Installer
+
+One installer supports Online registration and permanent offline Emergency mode.
+Complete local setup and register Online. If registration cannot complete, use
+Emergency mode, enter the authorized code, and activate. A successful activation
+is retained in this Windows account's OS vault across restarts and app updates.
+Emergency mode is also available in Settings. No activation code is displayed.
+
+Use the same Windows account for desktop setup and the optional boot collector.
+Keep local data and OS-vault entries when updating. This UAT package remains HOLD;
+it is not a signed production update or an approved customer release.
+
+Bundled Node runtime: {node_version}
+Build evidence: {build_evidence}
+"""
 
 START_CMD = r"""@echo off
 setlocal
@@ -408,12 +425,31 @@ def build_web_runtime_seed(*, payload_root: Path, node_root: Path) -> None:
     (seed / BUILD_STAMP).write_text(source_hash(web_source) + "\n", encoding="utf-8")
 
 
+def copy_emergency_policy(source: Path, payload_root: Path) -> Path:
+    """Stage only a validated private verifier, never an entered code."""
+    source = source.resolve()
+    if source.is_relative_to(PROJECT_ROOT.resolve()):
+        raise ReleaseContractError('Emergency verification input must stay outside the source checkout')
+    try:
+        raw = source.read_bytes()
+        if not 0 < len(raw) <= 4096:
+            raise ValueError
+        policy = validate_policy(json.loads(raw))
+    except (OSError, ValueError, TypeError):
+        raise ReleaseContractError('Private Emergency verification input is unavailable or invalid') from None
+    target = payload_root / 'runtime-config' / 'emergency-policy.json'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(policy, sort_keys=True, separators=(',', ':')), encoding='utf-8')
+    return target
+
+
 def build_payload(
     output_root: Path,
     *,
     customer_release: bool = False,
     build_evidence: str = "not-yet-classified",
     edition: str = "normal",
+    emergency_policy_file: Path | None = None,
 ) -> tuple[Path, dict[str, str]]:
     if edition not in {"normal", "offline"}:
         raise ReleaseContractError("Invalid payload edition")
@@ -422,6 +458,8 @@ def build_payload(
         shutil.rmtree(payload_root)
     source_destination = payload_root / "source"
     source_destination.mkdir(parents=True)
+    if emergency_policy_file is not None:
+        copy_emergency_policy(emergency_policy_file, payload_root)
 
     offline_public_keys = os.environ.get(
         "KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE", ""
@@ -494,9 +532,10 @@ def build_payload(
     write_hidden_launcher(payload_root / "START_KOMI_REPORT.vbs")
     (payload_root / "START_DEBUG.cmd").write_text(START_DEBUG_CMD, encoding="utf-8", newline="\r\n")
     readme = (
-        OFFLINE_CUSTOMER_README
-        if customer_release and edition == "offline"
-        else (CUSTOMER_README if customer_release else README)
+        UNIFIED_CUSTOMER_README.replace('{version}', VERSION)
+        if emergency_policy_file is not None
+        else (OFFLINE_CUSTOMER_README if customer_release and edition == 'offline'
+              else (CUSTOMER_README if customer_release else README))
     )
     (payload_root / "README-WINDOWS.txt").write_text(
         readme.format(node_version=NODE_VERSION, build_evidence=build_evidence),
@@ -551,10 +590,15 @@ def compile_installer(
     iscc: Path,
     customer_release: bool = False,
     edition: str = "normal",
+    unified: bool = False,
 ) -> Path:
     if edition not in {"normal", "offline"}:
         raise ReleaseContractError("Invalid installer edition")
     installer_name = CUSTOMER_INSTALLER_NAME if customer_release else INSTALLER_NAME
+    if unified:
+        if edition != 'normal':
+            raise ReleaseContractError('Unified installer uses the normal runtime')
+        installer_name = installer_name.replace('_Online_', '_Unified_') if customer_release else installer_name.replace('_RC.exe', '_Unified_RC.exe')
     if edition == "offline":
         installer_name = (
             installer_name.replace("_Online_", "_Offline_")
@@ -568,6 +612,8 @@ def compile_installer(
         if customer_release
         else f"KOMI Report V{VERSION} Release Candidate"
     )
+    if unified:
+        description = f'KOMI Report V{VERSION} Unified Installer'
     subprocess.run(
         [
             str(iscc),
@@ -576,7 +622,7 @@ def compile_installer(
             f"/DSourceCommit={source_commit}",
             f"/DOutputBaseFilename={output_base}",
             f"/DVersionInfoDescription={description}",
-            f"/DEditionLabel={'Offline Installation' if edition == 'offline' else 'Online Registration'}",
+            f"/DEditionLabel={'Online + Emergency mode' if unified else ('Offline Installation' if edition == 'offline' else 'Online Registration')}",
             str(INNO_SCRIPT),
         ],
         cwd=PROJECT_ROOT,
@@ -636,6 +682,8 @@ def source_state_is_clean(source_state: str) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"Build KOMI Report V{VERSION} Windows x64 RC")
     parser.add_argument("--edition", choices=("normal", "offline"), default="normal")
+    parser.add_argument('--unified', action='store_true')
+    parser.add_argument('--emergency-policy', type=Path)
     parser.add_argument("--output", type=Path, default=RELEASE_ROOT)
     parser.add_argument("--iscc", type=Path)
     parser.add_argument("--virtualized", action="store_true")
@@ -653,6 +701,8 @@ def main() -> int:
         help="Sanitized Joint Desktop-Staging E2E JSON; missing evidence produces a HOLD candidate",
     )
     args = parser.parse_args()
+    if args.unified and (args.edition != 'normal' or args.emergency_policy is None):
+        raise ReleaseContractError('Unified build requires private Emergency verification input')
 
     machine = platform.machine()
     if args.allow_arm64_vm_preflight:
@@ -681,6 +731,7 @@ def main() -> int:
         customer_release=args.customer_release,
         build_evidence=environment,
         edition=args.edition,
+        **({'emergency_policy_file': args.emergency_policy} if args.unified else {}),
     )
     edition_path = payload_root / "source" / "services" / "build_edition.py"
     edition_text = edition_path.read_text(encoding="utf-8")
@@ -694,6 +745,7 @@ def main() -> int:
         iscc=find_iscc(args.iscc),
         customer_release=args.customer_release,
         edition=args.edition,
+        **({'unified': True} if args.unified else {}),
     )
     signing = authenticode_status(installer)
     manifest_name = "WINDOWS_MANIFEST.json" if args.customer_release else "RC_MANIFEST.json"
@@ -718,6 +770,7 @@ def main() -> int:
         registration_runtime="schema3-ed25519-public-client-no-shared-bootstrap",
     )
     manifest["edition"] = args.edition
+    manifest['unified_installer'] = bool(args.unified)
     manifest["external_host_traffic"] = "disabled" if args.edition == "offline" else "registration-status-meter"
     manifest["offline_activation"] = (
         "not-required-air-gapped-edition"
@@ -725,6 +778,8 @@ def main() -> int:
         else "not-applicable-online-edition"
     )
     manifest["release_profile"] = "customer-production-behavior" if args.customer_release else "rc"
+    if args.unified:
+        manifest['offline_activation'] = 'verified-emergency-permanent'
     manifest.update(runtime_evidence)
     manifest["joint_staging_e2e"] = joint_e2e
     blockers = ["Production GO requires explicit external approval; packaging never self-promotes"]

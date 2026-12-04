@@ -35,7 +35,7 @@ administrators can create a BootTrigger:
 
 1. Complete desktop setup under the intended Windows account. Save the correct
    local DB path in its `runtime.toml`; retain the existing application directory,
-   vault references, online registration or immutable Offline edition. Confirm
+   vault references, Online registration or verified Emergency activation. Confirm
    printer HTTPS trust using the normal system trust or configured valid pin.
    Never disable certificate verification to get a pass.
 2. From that same account, export a definition using the **installed** runtime.
@@ -174,15 +174,33 @@ deltas, and separate sender/collector fields. All observed results/verdicts star
 blank. It does not issue print jobs. TLS trust, driver/account binding, baseline
 and isolated per-job counter validation remain physical lab gates.
 
-## Release boundary
+## Unified installer and release boundary
+
+Current delivery is **one Unified installer**. It starts with Online registration.
+If registration cannot complete, Emergency mode presents masked code entry.
+Successful verification grants permanent local offline use, retained in the
+account's OS vault across restart/update; it requires no repeated code entry or
+Host license exchange. The same Emergency button is present in Settings on every
+installation. Offline state is shared by the desktop and boot collector. Existing
+SQLite mode fields are reused: no table, column, migration or Schema Version is
+added. A settings flag or selecting Offline alone cannot activate the app.
+
+Verification input is generated privately outside the public source checkout and
+supplied to packaging through a private build channel. No entered code, its
+origin, or real verification data is committed, logged, or shown in the UI.
+Only a validated verifier is bundled; the entered code is never bundled. The
+activation receipt is installation-bound and stays in the OS vault. A successful
+activation stops future registration/status/meter Host traffic; it waits for an
+in-flight send to drain before committing. The default path still fails closed.
 
 The foundation branch's Desktop regression runs Windows, web and release checks
-before invoking both Online (`normal`) and Offline installer candidate builds.
-Candidates are artifact-only **HOLD**, unsigned, with source SHA and SHA-256 in
-manifest/checksum files. They are not an approved signed update, production feed
-or customer delivery. Main is neither modified nor merged. Five-day physical UAT,
-WAL/name/Slot/Public billing acceptance, emergency mode, signed/approved auto-update
-and backup behavior retain their separate acceptance gates.
+before invoking one Unified installer build. The candidate remains artifact-only
+**HOLD**, unsigned, with source SHA and SHA-256 in manifest/checksum files. It is
+not an approved signed update, production feed or customer delivery. Main is
+neither modified nor merged. Five-day physical UAT, WAL/name/Slot/Public billing,
+emergency persistence, signed/approved auto-update and backup behavior retain
+their acceptance gates. Older separate-edition artifacts are superseded and are
+not current delivery candidates.
 
 Round 2 is a separate **User Authentication** pilot after the Account Track
 round finishes. Its Windows-driver users, names/IDs and Public User must be
@@ -206,3 +224,7 @@ reboot. It then deletes the synthetic vault credential, task, account and privat
 lab directory. Only static result booleans/codes and the source SHA are uploaded.
 This isolates native task XML and cross-logon vault behavior from physical boot
 and meter collection, whose acceptance evidence is still required separately.
+
+The disposable Windows batch-logon lab also verifies that a synthetic Emergency
+activation remains valid after a fresh batch logon and uses the normal Unified
+runtime profile. It removes the synthetic activation receipt during cleanup.

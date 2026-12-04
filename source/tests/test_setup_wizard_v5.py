@@ -1713,7 +1713,8 @@ def test_setup_keeps_local_configuration_but_does_not_open_when_registration_enq
         assert wizard.result() == int(QDialog.DialogCode.Rejected)
         assert DeviceConfigRepository().setup_complete() is True
         assert database.get_cfg("registration_status") == "action_required"
-        assert not wizard.registration_offline_button.isVisible()
+        assert wizard.registration_offline_button.isVisible()
+        assert wizard.registration_offline_button.text() == 'โหมดฉุกเฉิน'
         wizard.close()
         app.processEvents()
     finally:
@@ -1766,7 +1767,8 @@ def test_setup_hidden_legacy_mode_cannot_bypass_online_registration(tmp_path):
         assert state["mode"] == "online"
         assert state["notice_version"] == REGISTRATION_NOTICE_VERSION
         assert state["notice_accepted_at"]
-        assert not wizard.registration_offline_button.isVisible()
+        assert wizard.registration_offline_button.isVisible()
+        assert wizard.registration_offline_button.text() == 'โหมดฉุกเฉิน'
         wizard.close()
         app.processEvents()
     finally:

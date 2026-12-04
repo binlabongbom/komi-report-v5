@@ -162,6 +162,7 @@ def _wizard(snapshot):
         registration_runtime=SimpleNamespace(snapshot=lambda: snapshot),
         _registration_deadline=datetime.now().astimezone() - timedelta(seconds=30),
         registration_result_copy=SimpleNamespace(setText=Mock()),
+        registration_offline_button=SimpleNamespace(setVisible=Mock()),
         _registration_succeeded=Mock(), _show_registration_failure=Mock(),
     )
 

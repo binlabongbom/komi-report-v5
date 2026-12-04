@@ -583,7 +583,7 @@ class PageManual(QWidget):
                     self._step(3, "Discover or add printers manually, then select and verify up to three devices."),
                     self._step(4, "Set A4/A3 Color and B&W prices, billing-cycle end day and waste-paper discount."),
                     self._step(5, "Review and save. Online Registration completes before the main window opens."),
-                    self._tip("If Online Registration cannot connect, the Wizard offers the Offline License flow."),
+                    self._tip("If Online Registration cannot complete, choose Emergency mode and enter the code to enable permanent offline use."),
                 ]),
                 ("Additional computer setup", [
                     self._txt("An additional desktop can review the company configuration offered by an authorized computer on the same LAN.", bold=True),
@@ -632,7 +632,7 @@ class PageManual(QWidget):
                     self._step(1, "Online Registration is the normal first-run mode."),
                     self._step(2, "Status and aggregate Total Meter are scheduled approximately every six hours."),
                     self._step(3, "The Host marks a missing Desktop connection only after three days; this is not a printer-failure claim."),
-                    self._step(4, "Offline License stops Registration, Status and Meter telemetry without deleting local reports."),
+                    self._step(4, "Emergency mode stops Registration, Status and Meter telemetry without deleting local reports."),
                 ]),
                 ("Computers and recovery", [
                     self._txt("Primary and Secondary desktops can run together and continue serving the same read-only Web Report on the LAN."),
@@ -665,7 +665,7 @@ class PageManual(QWidget):
             self._step(2, "เมื่อลงทะเบียนแล้ว โปรแกรมส่งสถานะโดยประมาณทุก 6 ชั่วโมง พร้อม Total Meter รวมของเครื่องที่เลือก"),
             self._step(3, "Host จะแจ้งการขาดการเชื่อมต่อเมื่อไม่ได้รับข้อมูลเกิน 3 วัน โดยไม่สรุปว่าเครื่องพิมพ์เสีย"),
             self._step(4, "กรณีไม่มี Internet ให้ส่งออก .komirequest และนำเข้า .komilicense ที่ได้รับจากผู้ดูแล"),
-            self._tip("Offline License ปิดการส่ง Registration, Status และ Meter แต่ไม่ลบฐานข้อมูลหรือรายงานในเครื่อง"),
+            self._tip("โหมดฉุกเฉินเปิดใช้งานออฟไลน์ถาวรและหยุดส่ง Registration, Status และ Meter โดยเก็บข้อมูลในเครื่อง"),
         ]))
         self._manual_diagram_cards = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self._manual_diagram_cards.setSpacing(14)
@@ -806,8 +806,8 @@ class PageManual(QWidget):
         lay.addWidget(self._card("ลงทะเบียนก่อนเปิดโปรแกรม", [
             self._step(1, "หลังคลิก [บันทึกและเปิดโปรแกรม] ระบบจะลงทะเบียน Online และแสดงสถานะรอผล"),
             self._step(2, "เมื่อลงทะเบียนสำเร็จจะแสดงเครื่องหมายถูก แล้วเปิดหน้าหลักอัตโนมัติ"),
-            self._step(3, "ถ้าเชื่อมต่อ Host ไม่ได้ ให้เลือก [ลงทะเบียน Offline] เพื่อส่งออก Request และนำเข้า License ที่ได้รับ"),
-            self._tip("Offline License จะหยุดการส่ง Registration, Status และ Meter แต่ข้อมูลรายงานในเครื่องยังทำงานตามปกติ"),
+            self._step(3, "ถ้าลงทะเบียนออนไลน์ไม่สำเร็จ ให้เลือก [โหมดฉุกเฉิน] และกรอกรหัสเพื่อเปิดใช้งานออฟไลน์ถาวร"),
+            self._tip("โหมดฉุกเฉินหยุดส่ง Registration, Status และ Meter ข้อมูลรายงานในเครื่องยังทำงานตามปกติ"),
         ]))
 
         lay.addWidget(self._card("ตรวจผลครั้งแรก", [
@@ -896,7 +896,7 @@ class PageManual(QWidget):
             self._step(1, "เครื่องพิมพ์และราคา — เพิ่มหรือเปลี่ยนเครื่อง 1–3 เครื่อง และแก้ราคาต่อหน้า"),
             self._step(2, "รอบบิล — วันสิ้นสุดรอบบิลและเปอร์เซ็นต์กระดาษเสีย"),
             self._step(3, "การอ่านข้อมูลอัตโนมัติ — เปิดพร้อมระบบและตารางเวลาที่แนะนำ"),
-            self._step(4, "การลงทะเบียน — ดูสถานะล่าสุด ลองส่งอีกครั้ง หรือใช้ Offline License"),
+            self._step(4, "การลงทะเบียน — ดูสถานะล่าสุด ลองส่งอีกครั้ง หรือเปิดโหมดฉุกเฉิน"),
             self._tip("หน้า Settings ไม่มีรหัสผ่าน แต่คำสั่งที่ลบหรือเขียนทับข้อมูลยังต้องยืนยัน"),
         ]))
 

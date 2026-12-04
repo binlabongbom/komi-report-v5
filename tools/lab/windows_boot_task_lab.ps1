@@ -35,6 +35,7 @@ $result = [ordered]@{
     password_batch_logon = $false
     generated_boot_xml_registered = $false
     native_cli_preflight_passed = $false
+    permanent_emergency_receipt_verified = $false
     interactive_signin_performed = $false
     machine_rebooted = $false
     printer_contacted = $false
@@ -159,16 +160,42 @@ from database import init_db
 from runtime_config import save_runtime_database_path
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services import windows_boot_collector as boot
+from services.emergency_activation import create_policy
+from services.registration_vault import platform_registration_secret_store
+from services.v5_2_runtime import V52RuntimeCoordinator
+from services.v5_2_runtime_state import V52RuntimeStateRepository
+from PyQt6.QtCore import QCoreApplication
+app = QCoreApplication([])
 
 if sys.argv[2] == 'prepare':
     init_db()
     save_runtime_database_path(root / 'synthetic.sqlite3')
     repository = DeviceConfigRepository()
     repository.replace_all([DeviceConfig(0, 'Synthetic Lab', '192.0.2.10', password=secrets.token_urlsafe(24))])
+    V52RuntimeStateRepository().configure('online', 'Synthetic Lab', 'synthetic-lab', '2026-12-04T00:00:00Z', '', '')
+    runtime = V52RuntimeCoordinator(None)
+    synthetic_code = secrets.token_urlsafe(24)
+    synthetic_policy = create_policy(synthetic_code)
+    runtime.activate_emergency(synthetic_code, policy_loader=lambda: synthetic_policy)
+    runtime.stop(wait=True)
+    synthetic_code = ''
     raise SystemExit(boot.main(['--export-task', str(root / 'collector.boot-task.xml'),
                                '--database', str(root / 'synthetic.sqlite3')]))
+if sys.argv[2] == 'verify':
+    runtime = V52RuntimeCoordinator(None, defer_configuration=True)
+    try:
+        runtime.start()
+        assert runtime.usage_eligibility() == (True, 'emergency_offline')
+        assert runtime.snapshot()['emergency_active'] is True
+        assert not runtime.timer.isActive()
+    finally:
+        runtime.stop(wait=True)
+    raise SystemExit(0)
 if sys.argv[2] == 'cleanup':
     DeviceConfigRepository().delete_credential('192.0.2.10')
+    vault = platform_registration_secret_store()
+    for suffix in (':key', ':receipt'):
+        vault.delete('komi-report-v5:emergency:synthetic-lab' + suffix)
     raise SystemExit(0)
 raise SystemExit(2)
 '@ | Set-Content -LiteralPath $fixture -Encoding utf8
@@ -205,6 +232,12 @@ raise SystemExit(2)
     $stage = 'native_cli_vault_check_in_new_batch_logon'
     Invoke-LabTask
     $result.native_cli_preflight_passed = $true
+
+    $stage = 'verify_permanent_emergency_receipt_after_new_logon'
+    $verify = New-ScheduledTaskAction -Execute $Python -Argument ('"' + $fixture + '" "' + $labRoot + '" verify') -WorkingDirectory $labRoot
+    Register-ScheduledTask -TaskName $taskName -Action $verify -Trigger $trigger -Settings $settings -User $account -Password $password -RunLevel Limited -Force | Out-Null
+    Invoke-LabTask
+    $result.permanent_emergency_receipt_verified = $true
 
     $stage = 'delete_synthetic_vault_credential'
     $cleanup = New-ScheduledTaskAction -Execute $Python -Argument ('"' + $fixture + '" "' + $labRoot + '" cleanup') -WorkingDirectory $labRoot
