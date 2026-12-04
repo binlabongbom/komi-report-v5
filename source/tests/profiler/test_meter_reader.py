@@ -20,7 +20,6 @@ from komi_snmp_profiler.connectors import (
     WebCounterCollection,
 )
 from komi_snmp_profiler.credential_store import (
-    PUBLIC_FACTORY_ADMIN_PASSWORDS,
     AdminCredential,
 )
 from komi_snmp_profiler.exporter import export_meter_csv, export_meter_json
@@ -520,6 +519,9 @@ class LegacyAdminConnector:
         return WebCounterCollection((value,), "web_connection_legacy_xml_admin", WebAuthState.ADMIN)
 
 
+LAB_CANDIDATES = tuple(secrets.token_urlsafe(24) for _ in range(2))
+
+
 class SecondFactoryPasswordLegacyAdminConnector(LegacyAdminConnector):
     def __init__(self) -> None:
         super().__init__()
@@ -533,7 +535,7 @@ class SecondFactoryPasswordLegacyAdminConnector(LegacyAdminConnector):
         scheme: str = "https",
     ) -> WebCounterCollection:
         self.passwords.append(credential.password)
-        if credential.password != PUBLIC_FACTORY_ADMIN_PASSWORDS[1]:
+        if credential.password != LAB_CANDIDATES[1]:
             raise WebConnectionAuthenticationError("rejected")
         return super().collect_with_credential(host, credential, scheme=scheme)
 
@@ -618,24 +620,25 @@ def test_meter_reader_routes_c458_to_bounded_admin_legacy_xml() -> None:
     assert admin.hosts == ["https://10.0.0.5"]
 
 
-def test_meter_reader_tries_two_public_factory_passwords_in_order_and_remembers_success() -> None:
+def test_meter_reader_uses_only_explicit_synthetic_candidates_and_remembers_success() -> None:
     store = MemoryStore(None)
     admin = SecondFactoryPasswordLegacyAdminConnector()
     reader = MeterReader(
         store,
         legacy_public_connector=LegacyPublicConnector(),
         legacy_admin_connector=admin,
+        public_factory_credentials=tuple(AdminCredential(password=value) for value in LAB_CANDIDATES),
     )
 
     reading = reader.read("10.0.0.5", model="KONICA MINOLTA bizhub C458")
 
-    assert admin.passwords == list(PUBLIC_FACTORY_ADMIN_PASSWORDS)
+    assert admin.passwords == list(LAB_CANDIDATES)
     assert reading.auth_state == WebAuthState.ADMIN
     assert store.credential is not None
-    assert store.credential.password == PUBLIC_FACTORY_ADMIN_PASSWORDS[1]
+    assert store.credential.password == LAB_CANDIDATES[1]
 
 
-def test_meter_reader_requests_customer_password_after_both_public_factory_passwords_fail() -> None:
+def test_meter_reader_requests_local_password_without_trying_embedded_candidates() -> None:
     admin = FailingAdminConnector()
     reader = MeterReader(
         MemoryStore(None),
@@ -644,11 +647,11 @@ def test_meter_reader_requests_customer_password_after_both_public_factory_passw
 
     with pytest.raises(
         WebConnectionAuthenticationError,
-        match="รหัสเริ่มต้นของเครื่องทั้ง 2 แบบไม่ผ่าน",
+        match="กรุณากรอกรหัส Administrator",
     ):
         reader.read("10.0.0.5", model="KONICA MINOLTA bizhub C458")
 
-    assert admin.attempts == 2
+    assert admin.attempts == 0
 
 
 def test_public_connector_still_parses_existing_total_schema() -> None:

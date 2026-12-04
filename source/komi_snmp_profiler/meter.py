@@ -234,9 +234,9 @@ class MeterReader:
         read: Callable[[AdminCredential], WebCounterCollection],
         warnings: list[str],
     ) -> WebCounterCollection:
-        """Try exactly two public defaults, remember only the successful one."""
+        """Use only explicitly supplied candidates; production embeds none."""
 
-        for position, candidate in enumerate(self.public_factory_credentials, start=1):
+        for candidate in self.public_factory_credentials:
             try:
                 result = read(candidate)
             except WebConnectionAuthenticationError:
@@ -245,14 +245,12 @@ class MeterReader:
                 self.credential_store.save(host, candidate)
             except CredentialStoreError:
                 warnings.append(
-                    "รหัสเริ่มต้นผ่าน แต่ OS Credential Vault ยังบันทึกไม่ได้; "
+                    "OS Credential Vault ยังบันทึกไม่ได้; "
                     "รอบถัดไปอาจต้องตรวจใหม่"
                 )
-            warnings.append(f"ใช้รหัสเริ่มต้นสาธารณะชุดที่ {position}")
             return result
         raise WebConnectionAuthenticationError(
-            "รหัสเริ่มต้นของเครื่องทั้ง 2 แบบไม่ผ่าน · "
-            "กรุณากรอกรหัส Administrator ที่ลูกค้าตั้งไว้", diagnostic_code='factory_credentials_rejected'
+            "กรุณากรอกรหัส Administrator ในตั้งค่าเครื่องพิมพ์", diagnostic_code='admin_required'
         ) from None
 
     def _enrich_subject_names(

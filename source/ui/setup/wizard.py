@@ -37,7 +37,6 @@ from PyQt6.QtWidgets import (
 from config import DEFAULT_ADMIN_USERNAME, DEFAULT_BILLING_DAY, DEFAULT_WASTE_PCT, PACKAGE_VERSION
 from database import copy_database_for_first_run, get_cfg, get_db_path, init_db, set_cfg, set_db_path
 from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, THAI, apply_language, get_language, set_language, tr, translate_text
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS
 from komi_snmp_profiler.device_profiles import resolve_device_meter_profile
 from runtime_config import RUNTIME_SETTINGS, save_runtime_database_path
 from services.build_edition import is_offline_edition
@@ -1988,15 +1987,6 @@ class SetupWizardV5(QDialog):
             )
         entry["tls_mode"] = payload.get("tls_mode") or entry.get("tls_mode", "system")
         entry["tls_fingerprint"] = payload.get("tls_fingerprint") or entry.get("tls_fingerprint", "")
-        default_index = payload.get("credential_default_index")
-        if (
-            not entry.get("password")
-            and isinstance(default_index, int)
-            and not isinstance(default_index, bool)
-            and 0 <= default_index < len(PUBLIC_FACTORY_ADMIN_PASSWORDS)
-        ):
-            entry["password"] = PUBLIC_FACTORY_ADMIN_PASSWORDS[default_index]
-            entry["credential_origin"] = "public_factory_default"
         current_slot = entry.get("slot")
         if current_slot is not None:
             self.results[int(current_slot)] = payload

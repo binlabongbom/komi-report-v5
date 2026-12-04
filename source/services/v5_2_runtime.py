@@ -487,12 +487,13 @@ class V52RuntimeCoordinator(QObject):
         clock: Callable[[], datetime] | None = None,
         random_unit: Callable[[], float] | None = None,
         adapter: DraftV1SigningAdapter | None = None,
+        defer_configuration: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.clock = clock or (lambda: datetime.now(UTC))
         self.state_repository = state_repository or V52RuntimeStateRepository()
-        if is_offline_edition():
+        if is_offline_edition() and not defer_configuration:
             with registration_state_lock:
                 previous = self.state_repository.internal()
                 if previous is not None and previous["mode"] != "offline":

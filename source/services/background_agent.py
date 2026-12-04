@@ -94,6 +94,9 @@ class BackgroundAgent(QObject):
                 )
             ),
             device_repository=self.repository,
+            # Handoff constructors run while the desktop still owns writes.
+            # start() applies edition configuration after that owner drains.
+            defer_configuration=True,
             parent=self,
         )
         self.polling = BackgroundPollingCoordinator(repository=self.repository, parent=self)
@@ -204,7 +207,7 @@ class BackgroundAgent(QObject):
         QCoreApplication.instance().quit()
 
 
-def main() -> int:
+def main(*, initialize_database: bool = True) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -220,7 +223,6 @@ def main() -> int:
     else:
         application = QCoreApplication(sys.argv)
     application.setApplicationName("KOMI Report V5 Background Agent")
-    init_db()
     handoff = None
     if "--handoff" in sys.argv:
         position = sys.argv.index("--handoff")
@@ -241,6 +243,16 @@ def main() -> int:
         if handoff is None:
             desktop_lock.unlock()
         return 0
+    # Duplicate launches must never initialize/migrate a database beside its
+    # owner. A boot task has already validated the existing schema read-only.
+    # A handoff initializes only after the desktop has drained its workers.
+    if initialize_database and handoff is None:
+        try:
+            init_db()
+        except BaseException:
+            lock.unlock()
+            desktop_lock.unlock()
+            raise
     # Publish ownership before letting the desktop request takeover.
     if handoff is None:
         desktop_lock.unlock()
@@ -281,6 +293,8 @@ def main() -> int:
                 # The parent releases this only after all old workers drain.
                 desktop_lock.unlock()
                 clean_rendezvous(handoff)
+                if initialize_database:
+                    init_db()
                 agent.start()
         wait_timer.setInterval(100)
         wait_timer.timeout.connect(receive_handoff)

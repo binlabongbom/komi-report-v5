@@ -36,7 +36,6 @@ from komi_snmp_profiler.connectors import (
     WebConnectionSessionBusyError,
     WebConnectionTlsError,
 )
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS
 from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
 from runtime_config import load_runtime_settings
 from services.device_config import DeviceConfig, DeviceConfigRepository
@@ -1491,7 +1490,7 @@ def test_setup_wizard_marks_session_busy_and_opens_printer_web_instead_of_passwo
         database.set_db_path(original_path)
 
 
-def test_setup_wizard_keeps_successful_public_factory_password_only_in_memory_until_save(tmp_path):
+def test_setup_wizard_ignores_legacy_password_index_without_reconstructing_password(tmp_path):
     original_path = _wizard_database(tmp_path)
     app = QApplication.instance() or QApplication([])
     try:
@@ -1516,11 +1515,8 @@ def test_setup_wizard_keeps_successful_public_factory_password_only_in_memory_un
             )
         )
 
-        assert wizard.discovered_devices[0]["password"] == PUBLIC_FACTORY_ADMIN_PASSWORDS[1]
-        with sqlite3.connect(database.get_db_path()) as connection:
-            dump = "\n".join(connection.iterdump())
-        assert PUBLIC_FACTORY_ADMIN_PASSWORDS[0] not in dump
-        assert PUBLIC_FACTORY_ADMIN_PASSWORDS[1] not in dump
+        assert wizard.discovered_devices[0]["password"] == ""
+        assert "credential_origin" not in wizard.discovered_devices[0]
         wizard.close()
         app.processEvents()
     finally:

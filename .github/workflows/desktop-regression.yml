@@ -4,7 +4,7 @@ name: Desktop regression
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, codex/komi-v5.3-foundation]
   workflow_dispatch:
     inputs:
       build_installer:
@@ -30,11 +30,15 @@ concurrency:
 
 jobs:
   installer-candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_installer
+    if: (github.event_name == 'workflow_dispatch' && inputs.build_installer) || (github.event_name == 'push' && github.ref == 'refs/heads/codex/komi-v5.3-foundation')
     needs: [windows-desktop, web-validation, release-validation]
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(github.event_name == 'push' && '["normal","offline"]' || format('["{0}"]', inputs.installer_edition)) }}
     uses: ./.github/workflows/windows-installer-candidate.yml
     with:
-      edition: ${{ inputs.installer_edition }}
+      edition: ${{ matrix.edition }}
   windows-desktop:
     runs-on: windows-latest
     timeout-minutes: 60

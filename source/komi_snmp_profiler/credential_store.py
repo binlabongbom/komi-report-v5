@@ -7,13 +7,9 @@ from typing import Protocol
 
 DEFAULT_ADMIN_USERNAME = "administrator"
 
-# Public factory defaults documented for the customer fleet.  They are not
-# customer secrets: the application tries them only in this exact order after
-# read-only Web capability detection, then asks for the customer-set password.
-PUBLIC_FACTORY_ADMIN_PASSWORDS = (
-    "1234567812345678",
-    "12345678",
-)
+# No embedded Administrator passwords. Credentials are entered locally and
+# stored in the account-scoped OS vault. Kept empty for import compatibility.
+PUBLIC_FACTORY_ADMIN_PASSWORDS: tuple[str, ...] = ()
 
 
 class CredentialStoreError(RuntimeError):

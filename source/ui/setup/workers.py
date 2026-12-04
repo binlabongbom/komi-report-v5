@@ -24,7 +24,7 @@ from komi_snmp_profiler.connectors import (
     WebConnectionSessionBusyError,
     server_certificate_fingerprint,
 )
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS, AdminCredential, SessionCredentialStore
+from komi_snmp_profiler.credential_store import AdminCredential, SessionCredentialStore
 from komi_snmp_profiler.device_profiles import resolve_device_meter_profile
 from komi_snmp_profiler.meter import MeterReader
 from services.device_config import DeviceConfig
@@ -82,7 +82,6 @@ class DeviceTestWorker(QObject):
         tls_fingerprint = device.tls_fingerprint
         credential_required = False
         session_busy = False
-        credential_default_index: int | None = None
         pipeline_log.append(
             stage="POLICY",
             action="Setup Test All",
@@ -270,15 +269,6 @@ class DeviceTestWorker(QObject):
                 value=exc,
                 status="error",
             )
-        if reading is not None and not device.password:
-            used_credential = store.load(web_host)
-            if used_credential is not None:
-                try:
-                    credential_default_index = PUBLIC_FACTORY_ADMIN_PASSWORDS.index(
-                        used_credential.password
-                    )
-                except ValueError:
-                    credential_default_index = None
         from komi_snmp_profiler.models import PUBLIC_USER_DISABLED_MARKER
         from services.support_diagnostics import safe_text
 
@@ -300,7 +290,6 @@ class DeviceTestWorker(QObject):
             "web_warnings": web_warnings,
             "credential_required": credential_required,
             "session_busy": session_busy,
-            "credential_default_index": credential_default_index,
         }
 
     @pyqtSlot()
