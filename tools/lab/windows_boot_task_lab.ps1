@@ -24,6 +24,7 @@ $taskName = 'KOMI-Boot-Lab-' + $nonce
 $labRoot = Join-Path $env:ProgramData ('KOMI-Boot-Lab-' + $nonce)
 $accountCreated = $false
 $taskCreated = $false
+$batchRightGranted = $false
 $stage = 'initialization'
 $result = [ordered]@{
     status = 'blocked'
@@ -42,14 +43,66 @@ $result = [ordered]@{
     lab_account_removed = $false
 }
 
+# Grant the freshly-created standard account exactly the batch-logon right.
+# Registration APIs do not reliably assign this policy right automatically.
+Add-Type @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class KomiLabBatchRight {
+    [StructLayout(LayoutKind.Sequential)] struct Attributes {
+        public uint Length; public IntPtr Root, Name; public uint Flags;
+        public IntPtr Descriptor, Quality;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct UnicodeText {
+        public ushort Length, MaximumLength; public IntPtr Buffer;
+    }
+    [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attrs, uint access, out IntPtr policy);
+    [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, IntPtr sid, UnicodeText[] rights, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaRemoveAccountRights(IntPtr policy, IntPtr sid, [MarshalAs(UnmanagedType.U1)] bool all, IntPtr rights, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaNtStatusToWinError(uint status);
+    [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+    public static void Set(string sidText, bool grant) {
+        var sid = new SecurityIdentifier(sidText);
+        var bytes = new byte[sid.BinaryLength]; sid.GetBinaryForm(bytes, 0);
+        var memory = Marshal.AllocHGlobal(bytes.Length);
+        var text = Marshal.StringToHGlobalUni("SeBatchLogonRight");
+        IntPtr policy = IntPtr.Zero;
+        try {
+            Marshal.Copy(bytes, 0, memory, bytes.Length);
+            var attrs = new Attributes(); attrs.Length = (uint)Marshal.SizeOf<Attributes>();
+            uint status = LsaOpenPolicy(IntPtr.Zero, ref attrs, 0x810, out policy);
+            if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+            if (grant) {
+                var right = new UnicodeText { Length = 34, MaximumLength = 36, Buffer = text };
+                status = LsaAddAccountRights(policy, memory, new [] { right }, 1);
+            } else {
+                status = LsaRemoveAccountRights(policy, memory, true, IntPtr.Zero, 0);
+            }
+            if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+        } finally {
+            if (policy != IntPtr.Zero) LsaClose(policy);
+            Marshal.FreeHGlobal(text); Marshal.FreeHGlobal(memory);
+        }
+    }
+}
+'@
+
 function Invoke-LabTask {
     $previous = (Get-ScheduledTaskInfo -TaskName $taskName).LastRunTime
+    # LastRunTime can have second resolution across rapid re-registration.
+    Start-Sleep -Milliseconds 1100
     Start-ScheduledTask -TaskName $taskName
     $deadline = [datetime]::UtcNow.AddSeconds(60)
     do {
         Start-Sleep -Milliseconds 250
         $task = Get-ScheduledTask -TaskName $taskName
         $info = Get-ScheduledTaskInfo -TaskName $taskName
+        if ($task.State -eq 'Ready' -and $info.LastTaskResult -notin @(0, 267009, 267011)) {
+            $script:result.last_task_result = [long]$info.LastTaskResult
+            throw 'Synthetic task launch or action failed.'
+        }
         if ($info.LastRunTime -gt $previous -and $task.State -eq 'Ready') {
             if ($info.LastTaskResult -ne 0) {
                 $script:result.last_task_result = [long]$info.LastTaskResult
@@ -58,6 +111,9 @@ function Invoke-LabTask {
             return
         }
     } while ([datetime]::UtcNow -lt $deadline)
+    $script:result.last_task_result = [long]$info.LastTaskResult
+    $script:result.last_task_state = [string]$task.State
+    $script:result.last_run_time_advanced = $info.LastRunTime -gt $previous
     throw 'Synthetic task action did not complete within its bound.'
 }
 
@@ -67,6 +123,9 @@ try {
     $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
     $user = New-LocalUser -Name $userName -Password $securePassword -AccountNeverExpires
     $accountCreated = $true
+    Add-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -Member $user
+    [KomiLabBatchRight]::Set([string]$user.SID, $true)
+    $batchRightGranted = $true
     $account = $env:COMPUTERNAME + '\' + $userName
     New-Item -ItemType Directory -Path $labRoot | Out-Null
     $acl = Get-Acl -LiteralPath $labRoot
@@ -166,6 +225,9 @@ raise SystemExit(2)
         } catch { $result.status = 'blocked' }
     }
     if ($accountCreated) {
+        if ($batchRightGranted) {
+            try { [KomiLabBatchRight]::Set([string]$user.SID, $false) } catch { $result.status = 'blocked' }
+        }
         try {
             Remove-LocalUser -SID $user.SID
             $result.lab_account_removed = $true
