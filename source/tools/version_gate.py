@@ -1,4 +1,4 @@
-"""Fail-closed version alignment gate for current V5.2 build metadata."""
+"""Fail-closed version alignment gate for current release build metadata."""
 
 from __future__ import annotations
 
@@ -13,18 +13,18 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from komi_version import APP_VERSION, require_v5_2  # noqa: E402
+from komi_version import APP_VERSION, require_current_release  # noqa: E402
 from services.v5_2_contract_metadata import CONTRACT_SHA256  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _embedded_v5_2_versions(text: str) -> set[str]:
-    return set(re.findall(r"\b5\.2\.\d+\b", text))
+def _embedded_product_versions(text: str) -> set[str]:
+    return set(re.findall(r"\b5\.\d+\.\d+\b", text))
 
 
-def assert_v5_2_version_alignment() -> None:
-    expected = require_v5_2(APP_VERSION)
+def assert_current_version_alignment() -> None:
+    expected = require_current_release(APP_VERSION)
     project = tomllib.loads((SOURCE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     web_package = json.loads((PROJECT_ROOT / "web" / "package.json").read_text(encoding="utf-8"))
     web_lock = json.loads((PROJECT_ROOT / "web" / "package-lock.json").read_text(encoding="utf-8"))
@@ -75,7 +75,7 @@ def assert_v5_2_version_alignment() -> None:
         "web lock root": web_lock.get("packages", {}).get("", {}).get("version") == expected,
         "bundle executable name": bool(
             f'name="KOMI Report V{expected}"' in spec
-            and _embedded_v5_2_versions(spec) == {expected}
+            and _embedded_product_versions(spec) == {expected}
         ),
         "bundle app name": f'name="KOMI Report V{expected}.app"' in spec,
         "bundle display name": f'CFBundleDisplayName": "KOMI Report V{expected}"' in spec,
@@ -98,7 +98,7 @@ def assert_v5_2_version_alignment() -> None:
             and f"VersionInfoProductVersion={expected}" in installer
             and f'KOMI_Report_V{expected.replace(".", "_")}_Windows_x64_RC' in installer
             and f"KOMI Report V{expected} Release Candidate" in installer
-            and _embedded_v5_2_versions(installer) == {expected}
+            and _embedded_product_versions(installer) == {expected}
         ),
         "windows builder version derived": bool(
             'VERSION_TAG = VERSION.replace(".", "_")' in windows_builder
@@ -106,24 +106,24 @@ def assert_v5_2_version_alignment() -> None:
             in windows_builder
             and 'CUSTOMER_INSTALLER_NAME = f"KOMI_Report_V{VERSION_TAG}_Windows_x64_Online_Installer.exe"'
             in windows_builder
-            and not _embedded_v5_2_versions(windows_builder)
+            and not _embedded_product_versions(windows_builder)
         ),
         "macos builder version derived": bool(
             'APP_NAME = f"KOMI Report V{VERSION}"' in macos_builder
             and 'version_tag = VERSION.replace(".", "_")' in macos_builder
-            and not _embedded_v5_2_versions(macos_builder)
+            and not _embedded_product_versions(macos_builder)
         ),
         "customer delivery version derived": bool(
             'VERSION_TAG = VERSION.replace(".", "_")' in customer_delivery_builder
             and 'f"KOMI_Report_V{VERSION_TAG}_Customer_Release_' in customer_delivery_builder
             and 'description=f"Assemble the V{VERSION} customer delivery"'
             in customer_delivery_builder
-            and not _embedded_v5_2_versions(customer_delivery_builder)
+            and not _embedded_product_versions(customer_delivery_builder)
         ),
         "support guide version": support_guide.startswith(
             f"# KOMI Report V{expected} — Support, Recovery and Rollback"
         )
-        and _embedded_v5_2_versions(support_guide) == {expected},
+        and _embedded_product_versions(support_guide) == {expected},
         "customer release notes version": release_notes.startswith(
             f"# KOMI Report V{expected} — Customer Release Notes"
         ),
@@ -140,7 +140,7 @@ def assert_v5_2_version_alignment() -> None:
         "customer guide builder version derived": bool(
             'OUTPUT = HERE / f"KOMI_Report_V{VERSION}_' in customer_guide_builder
             and 'header.add_run(f"KOMI Report V{VERSION}' in customer_guide_builder
-            and not _embedded_v5_2_versions(customer_guide_builder)
+            and not _embedded_product_versions(customer_guide_builder)
         ),
         "shared contract checksum": bool(
             contract.is_file() and hashlib.sha256(contract.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == CONTRACT_SHA256
@@ -150,9 +150,9 @@ def assert_v5_2_version_alignment() -> None:
         if not matches:
             mismatches.append(label)
     if mismatches:
-        raise RuntimeError("V5.2 version metadata mismatch: " + ", ".join(mismatches))
+        raise RuntimeError("Release version metadata mismatch: " + ", ".join(mismatches))
 
 
 if __name__ == "__main__":
-    assert_v5_2_version_alignment()
+    assert_current_version_alignment()
     print(f"KOMI Report version gate PASS: {APP_VERSION}")

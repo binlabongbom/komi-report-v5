@@ -97,6 +97,8 @@ def verify_windows(root: Path, expected_commit: str) -> tuple[dict[str, object],
         raise CustomerDeliveryError("Windows manifest source/version mismatch")
     if manifest.get("release_profile") != "customer-production-behavior":
         raise CustomerDeliveryError("Windows artifact is not the customer production-behavior profile")
+    if manifest.get("update_runtime") != "absent-phase-3-deferred":
+        raise CustomerDeliveryError("Windows customer release cannot promote closed or unapproved Update runtime")
     if (
         manifest.get("registration_runtime")
         != "schema3-ed25519-public-client-no-shared-bootstrap"

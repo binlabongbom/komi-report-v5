@@ -13,7 +13,7 @@ from pathlib import Path
 from services.v5_2_contract_metadata import CONTRACT_SHA256, CONTRACT_VERSION
 from tools.build_local_release import _included_files
 from tools.release_safety import assert_release_safe, assert_zip_safe, git_identity
-from tools.version_gate import assert_v5_2_version_alignment
+from tools.version_gate import assert_current_version_alignment
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VERSION = tomllib.loads(
@@ -27,7 +27,7 @@ MANIFEST = RELEASE_DIR / "MACOS_MANIFEST.json"
 
 
 def package_macos_app() -> tuple[Path, str]:
-    assert_v5_2_version_alignment()
+    assert_current_version_alignment()
     assert_release_safe(_included_files(), root=PROJECT_ROOT)
     executable = APP_BUNDLE / "Contents" / "MacOS" / f"KOMI Report V{VERSION}"
     info_plist = APP_BUNDLE / "Contents" / "Info.plist"

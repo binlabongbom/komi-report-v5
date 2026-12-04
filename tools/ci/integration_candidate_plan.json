@@ -305,6 +305,7 @@
         "test_peer_history_runtime.py",
         "test_peer_membership.py",
         "test_peer_setup_application.py",
+        "test_prebuild_pilot_contracts.py",
         "test_price_boundaries.py",
         "test_printers_report_layout.py",
         "test_reader_jobs.py",
@@ -324,7 +325,7 @@
         "test_v5_2_outbox.py",
         "test_web_catchup.py"
       ],
-      "expected_collected": 344
+      "expected_collected": 385
     }
   ]
 }

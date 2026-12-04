@@ -34,6 +34,7 @@ def _customer_candidates(tmp_path: Path, commit: str) -> tuple[Path, Path]:
                 "contract_sha256": CONTRACT_SHA256,
                 "source_commit": commit,
                 "release_profile": "customer-production-behavior",
+                "update_runtime": "absent-phase-3-deferred",
                 "artifact_identity": f"mac-{commit[:12]}",
                 "artifacts": [
                     {
@@ -62,6 +63,7 @@ def _customer_candidates(tmp_path: Path, commit: str) -> tuple[Path, Path]:
                 "contract_sha256": CONTRACT_SHA256,
                 "source_commit": commit,
                 "release_profile": "customer-production-behavior",
+                "update_runtime": "absent-phase-3-deferred",
                 "artifact_identity": f"windows-{commit[:12]}",
                 "artifact": installer.name,
                 "artifact_sha256": _digest(installer),

@@ -1,0 +1,86 @@
+name: V5.3 pre-build metadata and closed pilot gates
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-prebuild-gates]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metadata-contracts:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+      - name: Preserve runtime policy, native adapter, schema and reviewed wiring
+        run: |
+          git diff --exit-code e5ef1f886232f7137bdc97db8c60e2ea81a8b365 HEAD -- source/migrations.py source/services/update_service.py source/services/update_coordinator.py source/ui/update_panel.py source/app.py source/ui/settings/page.py source/services/build_edition.py source/services/v5_2_contract_metadata.py docs/V5_2_HOST_API_IMPLEMENTATION_REQUEST.md
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected change to reviewed safety boundary' }
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check tools/ci --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'CI tooling lint failed' }
+      - name: Exercise actual builder CLI without building or downloading a runtime
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-prebuild-evidence'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          git rev-parse HEAD | Out-File -Encoding utf8 (Join-Path $evidence 'source-sha.txt')
+          if ($env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE) { throw 'Negative preflight must have no issuer build input' }
+          Push-Location source
+          try {
+            python -m tools.version_gate
+            if ($LASTEXITCODE -ne 0) { throw 'Version metadata mismatch' }
+            $closed = python -m tools.build_windows_rc --closed-update-pilot --preflight-only --virtualized
+            if ($LASTEXITCODE -ne 0) { throw 'Source-only closed pilot preflight failed' }
+            $closed | Out-File -Encoding utf8 (Join-Path $evidence 'closed.json')
+            $report = $closed | ConvertFrom-Json
+            if (!$report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.native_installed_uat_proven -or !$report.virtualized_host_declared) { throw 'Preflight overclaimed readiness' }
+            $unified = python -m tools.build_windows_rc --closed-update-pilot --unified --preflight-only --virtualized
+            if ($LASTEXITCODE -ne 2) { throw 'Missing issuer input did not hold Unified build readiness' }
+            $unified | Out-File -Encoding utf8 (Join-Path $evidence 'unified-hold.json')
+            $report = $unified | ConvertFrom-Json
+            if ($report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.blockers -notcontains 'authorized_public_issuer_bundle_required') { throw 'Unified preflight did not fail closed' }
+            python -m tools.build_windows_rc --preflight-only *> (Join-Path $evidence 'default-rejected.log')
+            if ($LASTEXITCODE -eq 0) { throw 'Default profile admitted Update runtime' }
+            python -m tools.build_windows_rc --closed-update-pilot --customer-release --preflight-only *> (Join-Path $evidence 'customer-rejected.log')
+            if ($LASTEXITCODE -eq 0) { throw 'Closed pilot promoted to customer profile' }
+          } finally { Pop-Location }
+          $global:LASTEXITCODE = 0
+      - name: Run only reviewed legacy packaging metadata contracts
+        run: |
+          python tools/ci/run_prebuild_contracts.py --output "$env:RUNNER_TEMP/komi-prebuild-evidence/metadata"
+          if ($LASTEXITCODE -ne 0) { throw 'Metadata contract regression failed' }
+      - name: Run scoped source, identity and report UI regressions
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-prebuild-evidence/desktop" --files test_prebuild_pilot_contracts.py test_v5_2_version_authority.py test_application_identity.py test_packaged_manual_assets.py test_report_models.py test_report_locale.py test_report_language_switch.py test_integration_candidate.py
+          if ($LASTEXITCODE -ne 0) { throw 'Pre-build behavior regression failed' }
+          $executables = Get-ChildItem "$env:RUNNER_TEMP/komi-prebuild-evidence" -Recurse -File -Filter '*.exe'
+          if ($executables) { throw 'Test evidence contains an executable' }
+      - name: Preserve metadata and test evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-prebuild-contracts-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/komi-prebuild-evidence/

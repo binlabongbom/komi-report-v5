@@ -6,10 +6,12 @@ import hashlib
 import json
 import platform
 import re
+import stat
 import sys
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 
 from services.v5_2_contract_metadata import CONTRACT_SHA256, CONTRACT_VERSION
 from tools.release_safety import ReleaseSafetyError, scan_files
@@ -21,6 +23,11 @@ UPDATE_RUNTIME_PATH_TOKENS = frozenset(
         "update_client",
         "update_manifest",
         "update_service",
+        "update_coordinator",
+        "update_panel",
+        "native_update_broker",
+        "update_native_broker",
+        "update_delivery",
         "updater",
     }
 )
@@ -33,6 +40,17 @@ UPDATE_RUNTIME_CODE_MARKERS = (
     '"update_check"',
     '"update_event"',
 )
+# Reviewed closed surface from integrated candidate e5ef1f88. These are build
+# authority, never supplied by a payload manifest, environment or preference.
+# Canonical LF permits ordinary Windows checkout line endings, not code changes.
+CLOSED_PILOT_RUNTIME_SHA256 = MappingProxyType({
+    "source/app.py": "cc258d5397ec55f1e77355d73e690a8d1574984bf09e5a534f13933aafe638b4",
+    "source/ui/settings/page.py": "9904bdeb1610f062cb37848d3c679237fe4e400742f109734fb26620b354cba3",
+    "source/services/update_service.py": "aafe68a8a932fb41f9c22dde307bf5c942101dcad7ccf76b153d41a4a887fc46",
+    "source/services/update_coordinator.py": "a8f66a3a9e874ce4a02b542f2a45b65d6bc5071d3557d25fabc0412661cd5df6",
+    "source/ui/update_panel.py": "214bf0c196650a1aa2789887b97fd73365d045069d8c891a691b00e660e5bc77",
+})
+PILOT_UPDATE_STATE = "closed-pilot-no-policy-no-native-apply"
 REQUIREMENT_RE = re.compile(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)")
 NATIVE_DEPENDENCY_ROOTS = (
     "node-runtime/node_modules/",
@@ -172,34 +190,84 @@ def _runtime_text_files(root: Path) -> Iterable[Path]:
     return (path for path in root.rglob("*") if path.is_file() and path.suffix.casefold() in allowed)
 
 
-def assert_no_update_runtime_paths(root: Path) -> None:
-    """Reject Phase 3 code/config in the installed runtime payload.
-
-    Ordinary business uses of words such as ``updated_at`` remain valid.  The
-    gate targets only explicit update-service modules, commands, endpoints and
-    environment controls.
-    """
-
+def _update_runtime_findings(root: Path, *, ignored=frozenset(), closed_pilot=False):
     findings: list[str] = []
     for path in root.rglob("*"):
-        relative = path.relative_to(root).as_posix()
+        relative_path = path.relative_to(root)
+        relative = relative_path.as_posix()
+        if relative in ignored:
+            continue
         normalized_parts = {
             re.sub(r"[^a-z0-9_]+", "_", part.casefold()).strip("_")
-            for part in path.parts
+            for part in (*relative_path.parts, path.stem)
         }
         if normalized_parts.intersection(UPDATE_RUNTIME_PATH_TOKENS):
             findings.append(relative)
+        if closed_pilot and path.name.casefold() == "approved-updates.json":
+            findings.append(relative)
     for path in _runtime_text_files(root):
+        relative = path.relative_to(root).as_posix()
+        if relative in ignored:
+            continue
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        if any(marker in text for marker in UPDATE_RUNTIME_CODE_MARKERS):
-            findings.append(path.relative_to(root).as_posix())
+        markers = UPDATE_RUNTIME_CODE_MARKERS
+        if closed_pilot:
+            markers += ("TRUSTED_POLICY_SHA256", "services.update_service", "services.update_coordinator")
+        if any(marker in text for marker in markers):
+            findings.append(relative)
+        if (closed_pilot and relative.startswith("source/")
+                and re.search(r"\b(?:update_service|update_coordinator|update_panel|UpdatePanel|ReleaseChecks|start_automatic_checks|UpdateManager|UpdatePolicy|ReceiptPolicy|ApplyCoordinator)\b", text)):
+            findings.append(relative)
+    return findings
+
+
+def assert_no_update_runtime_paths(root: Path) -> None:
+    """Default/production boundary: no Update runtime, including bare modules."""
+    findings = _update_runtime_findings(root)
     if findings:
         raise ReleaseContractError(
             "Phase 3 Update runtime path found: " + ", ".join(sorted(set(findings))[:20])
         )
+
+
+def validate_update_runtime_profile(profile: str, *, customer_release: bool = False) -> None:
+    if profile not in {"absent", "closed-pilot"}:
+        raise ReleaseContractError("Unknown update runtime build profile")
+    if customer_release and profile != "absent":
+        raise ReleaseContractError("Closed Update pilot cannot be a customer/production release")
+
+
+def assert_update_runtime_profile(root: Path, *, profile: str = "absent", customer_release: bool = False) -> str:
+    """Allow only the exact reviewed, unprovisioned pilot surface explicitly.
+
+    This build exception authorizes no runtime policy, publisher, delivery,
+    broker or installation. New/changed wiring requires another source review.
+    Default and customer profiles keep the strict absence gate.
+    """
+    validate_update_runtime_profile(profile, customer_release=customer_release)
+    if profile == "absent":
+        assert_no_update_runtime_paths(root)
+        return "absent-phase-3-deferred"
+    for relative, expected in CLOSED_PILOT_RUNTIME_SHA256.items():
+        path = root / relative
+        if any(p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in (path, *path.parents)):
+            raise ReleaseContractError("Closed pilot runtime must use ordinary local source files")
+        try:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 128 * 1024:
+                raise ReleaseContractError("Closed pilot runtime must use ordinary bounded source files")
+            digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        except OSError as error:
+            raise ReleaseContractError("Closed pilot reviewed runtime is missing") from error
+        if digest != expected:
+            raise ReleaseContractError("Closed pilot runtime differs from reviewed fail-closed source: " + relative)
+    findings = _update_runtime_findings(root, ignored=frozenset(CLOSED_PILOT_RUNTIME_SHA256), closed_pilot=True)
+    if findings:
+        raise ReleaseContractError("Closed pilot contains unapproved Update activation: " + ", ".join(sorted(set(findings))[:20]))
+    return PILOT_UPDATE_STATE
 
 
 def assert_registration_fail_closed_payload(root: Path) -> None:
@@ -343,9 +411,12 @@ def write_release_evidence(
     artifact_identity_prefix: str = "komi-report-v5-windows-x64-rc",
     manifest_name: str = "RC_MANIFEST.json",
     registration_runtime: str = "fail-closed-no-policy-artefact",
+    update_runtime_profile: str = "absent",
+    customer_release: bool = False,
 ) -> dict[str, object]:
     assert_native_payload_safe(payload_root)
-    assert_no_update_runtime_paths(payload_root)
+    update_state = assert_update_runtime_profile(payload_root, profile=update_runtime_profile,
+                                               customer_release=customer_release)
     assert_registration_fail_closed_payload(payload_root)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -384,10 +455,14 @@ def write_release_evidence(
         "file_inventory": inventory_path.name,
         "sbom": sbom_path.name,
         "registration_runtime": registration_runtime,
-        "update_runtime": "absent-phase-3-deferred",
+        "update_runtime": update_state,
+        "update_runtime_profile": update_runtime_profile,
         "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "production_go": False,
     }
+    if update_runtime_profile == "closed-pilot":
+        manifest.update(release_profile="closed-update-pilot", release_decision="HOLD",
+                        installed_acceptance_proven=False)
     (output_dir / manifest_name).write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

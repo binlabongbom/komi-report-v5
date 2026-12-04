@@ -1,7 +1,7 @@
-# KOMI Report V5.2.18 — Unsigned Pilot Checklist
+# KOMI Report V5.3.0 — Unsigned Pilot Checklist
 
-**WAIT BUILD:** checklist นี้ยังไม่ใช่ผลทดสอบแพ็กเกจรุ่นนี้ ตรวจสถานะ source ล่าสุดจาก
-`V5_2_14_WORK_PLAN.md` และทดสอบเครื่องนี้ + Proxmox VM 105 หลังได้รับอนุมัติ build เท่านั้น
+**WAIT BUILD:** checklist นี้ยังไม่ใช่ผลทดสอบแพ็กเกจรุ่นนี้ ตรวจเงื่อนไข V5.3 ที่
+[PREBUILD_GATES.md](v5.3/PREBUILD_GATES.md) และชุดตรวจรับ Windows ก่อนขออนุมัติ build แยกต่างหาก
 
 เอกสารนี้ใช้กับ Pilot แบบจำกัดวงเท่านั้น ไม่ใช่ Production GO. Windows code signing และ Windows 10/11 native x64 UAT
 ยังเป็น **Deferred / ยังไม่ผ่าน** และห้ามใช้ผลจาก Windows ARM VM แทนหลักฐาน native x64.
@@ -11,7 +11,7 @@
 - ระบุผู้รับผิดชอบ, เครื่องทดสอบ, เครื่องพิมพ์ที่ได้รับอนุญาต, ช่วงเวลา และ rollback owner ก่อนติดตั้ง.
 - ใช้เฉพาะสำเนาฐานข้อมูล synthetic หรือข้อมูลที่เจ้าของอนุญาตชัดเจน; ห้ามส่งหรือลบ DB/CSV/log/credential/customer evidence.
 - Registration/Heartbeat ต้อง fail-closed เมื่อไม่มี verified staging policy; ห้ามใช้ Production API แทน staging.
-- ไม่มี Update manifest/download, forced/silent update, remote command หรือ Update telemetry ใน package นี้.
+- โปรไฟล์ `closed-pilot` มีเฉพาะ Update source และจุดเชื่อมที่ pin ไบต์แล้ว ไม่มี trusted policy, native broker, delivery, forced/silent update, remote command หรือ Update telemetry ที่เปิดใช้; ห้ามเรียก source ที่ยังปิดว่า Update พร้อมใช้งาน.
 
 ## คำเตือน Publisher ที่ต้องแจ้งผู้ทดสอบ
 
@@ -21,12 +21,12 @@ Candidate ไม่ใช่ installer ที่ยืนยัน Publisher/Aut
 
 ## ก่อนติดตั้ง
 
-- [ ] `PILOT_MANIFEST.json`, `RC_MANIFEST.json`, `CHECKSUMS.sha256`, `FILE_INVENTORY.json` และ `SBOM.cdx.json` อยู่ครบ
+- [ ] `RC_MANIFEST.json`, `CHECKSUMS.sha256`, `FILE_INVENTORY.json` และ `SBOM.cdx.json` อยู่ครบหลังมีการอนุมัติ build; ไม่ใช้ `build_pilot_bundle.py` รุ่นเก่าเพื่อ relabel เป็น V5.3
 - [ ] source commit ใน manifest ตรง integration commit ที่อนุมัติ
 - [ ] SHA256 ของ installer และ Pilot ZIP ตรง sidecar
 - [ ] `signing` ระบุ unsigned/unverified ตามจริง และ `production_go=false`
 - [ ] Phase 0 release-safety scan ไม่มี DB/CSV/XLSX/log/env/key/credential/customer evidence
-- [ ] Registration runtime เป็น fail-closed/no policy artefact และ Update runtime absent
+- [ ] Registration runtime เป็น fail-closed/no policy artefact; Update ระบุ `closed-pilot-no-policy-no-native-apply`, `release_profile=closed-update-pilot`, `release_decision=HOLD`, `production_go=false` และตรวจ byte pins ผ่านทั้งหมด
 - [ ] Backup ด้วย SQLite online backup สำเร็จ, `integrity=ok`, และบันทึก critical counts ก่อนติดตั้ง
 
 ## Acceptance ระหว่าง Pilot

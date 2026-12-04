@@ -1,4 +1,10 @@
-# KOMI Report V5.2.18 — Customer Release Notes
+# KOMI Report V5.3.0 — Customer Release Notes
+
+## รุ่น 5.3.0 — เตรียมตรวจรับก่อนสร้าง Pilot
+
+- รวม meter/report/Excel, recovery, Collector และ emergency activation จาก candidate ที่ตรวจแล้ว
+- Update runtime ใน pilot ต้องเป็นชุดที่ตรวจ hash แล้วและยังปิด policy/native apply; การติดตั้งรุ่นใหม่ยังเป็นขั้นตอนที่ผู้ดูแลอนุมัติ
+- ยังไม่ได้สร้าง installer หรืออนุมัติ pilot/customer release; signing, installed UAT และ delivery เป็น gate แยก
 
 ## รุ่น 5.2.18 — ตัวทดสอบ UAT: ภาษาไทยใน Settings และประวัติรอบบิล
 

@@ -1,6 +1,7 @@
-"""Build the self-contained Windows x64 V5.2 Release Candidate.
+"""Build the self-contained Windows x64 Release Candidate.
 
-The command never publishes, signs or adds an Update runtime. Windows ARM VM
+The command never publishes or signs. Its default profile excludes Update;
+an explicit closed pilot permits only reviewed unprovisioned source. Windows ARM VM
 execution is explicitly a preflight and can never be labelled native x64
 evidence.
 """
@@ -45,13 +46,15 @@ from tools.package_windows_test_kit import (
 from tools.release_evidence import (
     ReleaseContractError,
     assert_native_payload_safe,
-    assert_no_update_runtime_paths,
+    assert_update_runtime_profile,
     assert_registration_fail_closed_payload,
     build_environment_label,
     load_joint_e2e_evidence,
     require_windows_x64,
     write_release_evidence,
+    validate_update_runtime_profile,
 )
+from tools.version_gate import assert_current_version_alignment
 from tools.release_safety import FORBIDDEN_SUFFIXES, git_identity
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -189,7 +192,7 @@ Target: Windows 10/11 x64
 Runtime: bundled CPython 3.14.10 x64 and Node.js {{node_version}} LTS x64
 
 This RC includes Desktop, local SQLite, OS-vault integration and LAN Web HTTPS.
-It does not include an Update client, updater, remote update command or Update telemetry.
+It has no active Update policy, native updater, remote update command or Update telemetry.
 Registration uses schema 3 with a per-installation Ed25519 identity generated
 locally. No shared/master bootstrap key is packaged in this artifact.
 
@@ -464,7 +467,9 @@ def build_payload(
     build_evidence: str = "not-yet-classified",
     edition: str = "normal",
     unified: bool = False,
+    update_runtime_profile: str = "absent",
 ) -> tuple[Path, dict[str, str]]:
+    validate_update_runtime_profile(update_runtime_profile, customer_release=customer_release)
     if edition not in {"normal", "offline"}:
         raise ReleaseContractError("Invalid payload edition")
     payload_root = output_root / "payload" / PAYLOAD_NAME
@@ -472,6 +477,8 @@ def build_payload(
         shutil.rmtree(payload_root)
     source_destination = payload_root / "source"
     copy_runtime_sources(source_destination)
+    # Reject changed/enabled update code before any runtime/dependency download.
+    assert_update_runtime_profile(payload_root, profile=update_runtime_profile, customer_release=customer_release)
     public_keys_source = os.environ.get("KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE", "").strip()
     if unified and not public_keys_source:
         raise ReleaseContractError("Unified build requires an authorized issuer public-key bundle")
@@ -527,6 +534,8 @@ def build_payload(
         else (OFFLINE_CUSTOMER_README if customer_release and edition == 'offline'
               else (CUSTOMER_README if customer_release else README))
     )
+    if update_runtime_profile == "closed-pilot":
+        readme += "\nClosed Update pilot: reviewed source is present, but no trusted Update policy, native broker or delivery is provisioned. Update apply is unavailable. HOLD; this package cannot be promoted to a customer release.\n"
     (payload_root / "README-WINDOWS.txt").write_text(
         readme.format(node_version=NODE_VERSION, build_evidence=build_evidence),
         encoding="utf-8-sig",
@@ -538,9 +547,12 @@ def build_payload(
     for bytecode in payload_root.rglob("*.py[co]"):
         bytecode.unlink()
     assert_native_payload_safe(payload_root)
-    assert_no_update_runtime_paths(payload_root)
+    update_state = assert_update_runtime_profile(payload_root, profile=update_runtime_profile,
+                                               customer_release=customer_release)
     assert_registration_fail_closed_payload(payload_root)
     return payload_root, {
+        "update_runtime": update_state,
+        "update_runtime_profile": update_runtime_profile,
         "python_runtime_sha256": python_runtime_sha256,
         "node_runtime_sha256": node_runtime_sha256,
         "removed_forbidden_dependency_assets": str(removed_forbidden_assets),
@@ -669,10 +681,51 @@ def source_state_is_clean(source_state: str) -> bool:
     return source_state in {"clean", "archive-clean"}
 
 
+def preflight_build_contract(*, update_runtime_profile="absent", customer_release=False,
+                             unified=False, explicit_commit="", virtualized=False):
+    """Metadata/source check only: no dependencies, compiler, binary or launch."""
+    validate_update_runtime_profile(update_runtime_profile, customer_release=customer_release)
+    assert_current_version_alignment()
+    commit, state = source_identity(explicit_commit)
+    blockers = []
+    if not source_state_is_clean(state):
+        blockers.append("clean_committed_source_required")
+    try:
+        require_windows_x64()
+        native = True
+    except ReleaseContractError:
+        native = False
+        blockers.append("windows_x64_build_host_required")
+    issuer = os.environ.get("KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE", "").strip()
+    if unified and not issuer:
+        blockers.append("authorized_public_issuer_bundle_required")
+    with tempfile.TemporaryDirectory(prefix="komi-source-preflight-") as temporary:
+        root = Path(temporary)
+        copy_runtime_sources(root / "source")
+        if unified and issuer:
+            stage_issuer_keys(Path(issuer), root, pin_emergency=True)
+        assert_native_payload_safe(root)
+        update_state = assert_update_runtime_profile(root, profile=update_runtime_profile,
+                                                    customer_release=customer_release)
+        assert_registration_fail_closed_payload(root)
+    return {"version": VERSION, "source_commit": commit, "source_state": state,
+            "metadata_contract_ready": True, "windows_x64_host": native,
+            "virtualized_host_declared": bool(virtualized), "native_installed_uat_proven": False,
+            "update_runtime": update_state, "update_runtime_profile": update_runtime_profile,
+            "unified_requested": bool(unified), "blockers": blockers,
+            "pilot_build_ready": not blockers, "installer_built": False,
+            "production_go": False, "release_decision": "HOLD",
+            "pilot_acceptance_proven": False, "customer_release_approved": False}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"Build KOMI Report V{VERSION} Windows x64 RC")
     parser.add_argument("--edition", choices=("normal", "offline"), default="normal")
     parser.add_argument('--unified', action='store_true')
+    parser.add_argument('--closed-update-pilot', action='store_true',
+                        help='Reviewed unprovisioned Update source only; HOLD pilot, never customer release')
+    parser.add_argument('--preflight-only', action='store_true',
+                        help='Check source/metadata only; never download, compile or create an executable')
     parser.add_argument("--output", type=Path, default=RELEASE_ROOT)
     parser.add_argument("--iscc", type=Path)
     parser.add_argument("--virtualized", action="store_true")
@@ -690,8 +743,16 @@ def main() -> int:
         help="Sanitized Joint Desktop-Staging E2E JSON; missing evidence produces a HOLD candidate",
     )
     args = parser.parse_args()
+    update_profile = "closed-pilot" if args.closed_update_pilot else "absent"
+    validate_update_runtime_profile(update_profile, customer_release=args.customer_release)
+    assert_current_version_alignment()
     if args.unified and args.edition != 'normal':
         raise ReleaseContractError('Unified builds require the Online registration profile')
+    if args.preflight_only:
+        report = preflight_build_contract(update_runtime_profile=update_profile, customer_release=args.customer_release,
+                                          unified=args.unified, explicit_commit=args.source_commit, virtualized=args.virtualized)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report["pilot_build_ready"] else 2
 
     machine = platform.machine()
     if args.allow_arm64_vm_preflight:
@@ -721,6 +782,7 @@ def main() -> int:
         build_evidence=environment,
         edition=args.edition,
         **({'unified': True} if args.unified else {}),
+        update_runtime_profile=update_profile,
     )
     edition_path = payload_root / "source" / "services" / "build_edition.py"
     edition_text = edition_path.read_text(encoding="utf-8")
@@ -757,6 +819,8 @@ def main() -> int:
         ),
         manifest_name=manifest_name,
         registration_runtime="schema3-ed25519-public-client-no-shared-bootstrap",
+        update_runtime_profile=update_profile,
+        customer_release=args.customer_release,
     )
     manifest["edition"] = args.edition
     manifest['unified_installer'] = bool(args.unified)
@@ -766,12 +830,15 @@ def main() -> int:
         if args.edition == "offline"
         else "not-applicable-online-edition"
     )
-    manifest["release_profile"] = "customer-production-behavior" if args.customer_release else "rc"
+    manifest["release_profile"] = ("closed-update-pilot" if args.closed_update_pilot else
+                                   "customer-production-behavior" if args.customer_release else "rc")
     if args.unified:
         manifest['offline_activation'] = 'issuer-signed-device-grant'
     manifest.update(runtime_evidence)
     manifest["joint_staging_e2e"] = joint_e2e
     blockers = ["Production GO requires explicit external approval; packaging never self-promotes"]
+    if args.closed_update_pilot:
+        blockers.append("Closed pilot has no Update policy, native broker or delivery; automatic apply is unavailable")
     if signing != "verified":
         blockers.append("Windows Authenticode is not verified")
     if environment != "windows-x64-native":

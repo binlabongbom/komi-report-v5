@@ -299,7 +299,7 @@ def _configure_source_builder(monkeypatch, repository, release_dir):
     )
     monkeypatch.setattr("tools.build_local_release.RELEASE_DIR", release_dir)
     monkeypatch.setattr(
-        "tools.build_local_release.assert_v5_2_version_alignment",
+        "tools.build_local_release.assert_current_version_alignment",
         lambda: None,
     )
 

@@ -2,6 +2,11 @@ KOMI Report V5 — Local Development Release Notes
 - Runtime/security maintenance: Python 3.14.10, Node 24.22.2, npm 12.2.2, patched CA/pyasn1 and Web dependencies.
 - Preserve exact report results while avoiding repeated identical-name classification. Full installer CI remains gated on Desktop, Web and release validation.
 
+Version 5.3.0 — pre-build candidate (no installer produced)
+
+Version metadata and reviewed closed-pilot Update packaging contract are aligned.
+Native apply remains disabled; installed acceptance and customer release remain HOLD.
+
 Version 5.2.18 — 2026-11-20 (UAT candidate)
 
 - Windows Settings prefers an installed UI font with Thai support for text with vowels and tone marks.

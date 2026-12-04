@@ -14,7 +14,7 @@ from typing import Any
 
 from services.v5_2_contract_metadata import CONTRACT_SHA256, CONTRACT_VERSION
 from tools.release_safety import assert_release_safe, assert_zip_safe, git_identity
-from tools.version_gate import assert_v5_2_version_alignment
+from tools.version_gate import assert_current_version_alignment
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_VERSION = tomllib.loads(
@@ -401,7 +401,7 @@ def _included_files() -> list[Path]:
 
 
 def build_source_archive() -> tuple[Path, str, int]:
-    assert_v5_2_version_alignment()
+    assert_current_version_alignment()
     commit, source_state = git_identity(PROJECT_ROOT)
     if source_state != "clean":
         raise SourceArchiveIdentityError(

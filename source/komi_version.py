@@ -1,11 +1,12 @@
 """Canonical runtime version authority for new KOMI Report builds."""
+import re
 
-APP_VERSION = "5.2.18"
+APP_VERSION = "5.3.0"
+RELEASE_LINE = "5.3"
 
 
-def require_v5_2(version: str = APP_VERSION) -> str:
-    """Fail closed when a new-build caller is not using the V5.2 line."""
-
-    if not version.startswith("5.2."):
-        raise RuntimeError("new KOMI Report builds require version 5.2.x")
+def require_current_release(version: str = APP_VERSION) -> str:
+    """New builds must use the current semantic major/minor release line."""
+    if not isinstance(version, str) or not re.fullmatch(re.escape(RELEASE_LINE) + r"\.(?:0|[1-9][0-9]{0,3})", version):
+        raise RuntimeError(f"new KOMI Report builds require version {RELEASE_LINE}.x")
     return version

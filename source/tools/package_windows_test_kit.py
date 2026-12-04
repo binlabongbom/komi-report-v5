@@ -22,7 +22,7 @@ from pathlib import Path
 
 from services.v5_2_contract_metadata import CONTRACT_SHA256, CONTRACT_VERSION
 from tools.release_safety import assert_release_safe, assert_tree_safe, assert_zip_safe, git_identity
-from tools.version_gate import assert_v5_2_version_alignment
+from tools.version_gate import assert_current_version_alignment
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = SOURCE_ROOT.parent
@@ -293,7 +293,7 @@ def install_windows_dependencies(wheelhouse: Path, destination: Path) -> None:
 
 
 def build_kit(output_root: Path) -> tuple[Path, Path, dict[str, object]]:
-    assert_v5_2_version_alignment()
+    assert_current_version_alignment()
     output_root.mkdir(parents=True, exist_ok=True)
     kit_root = output_root / KIT_NAME
     if kit_root.exists():

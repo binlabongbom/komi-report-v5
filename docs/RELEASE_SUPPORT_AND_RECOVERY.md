@@ -1,4 +1,4 @@
-# KOMI Report V5.2.18 — Support, Recovery and Rollback
+# KOMI Report V5.3.0 — Support, Recovery and Rollback
 
 เอกสารนี้ใช้กับ V5.2 release candidate. ต้องบันทึกผลจริงแยกเป็น Automated, VM,
 Native x64, Real-device และ Signed; ห้ามใช้ VM/ภาพ offscreen แทน native acceptance.
@@ -34,8 +34,8 @@ material หรือ OS-vault entry ต้องเป็น support action แ
 
 ```bat
 runtime\python.exe source\tools\db_recovery.py inspect --database "%USERPROFILE%\KOMI Report V5\KOMI_Report_V5.db"
-runtime\python.exe source\tools\db_recovery.py backup --database "%USERPROFILE%\KOMI Report V5\KOMI_Report_V5.db" --output "D:\KOMI-Backup\KOMI_Report_V5-before-5.2.18.db"
-runtime\python.exe source\tools\db_recovery.py inspect --database "D:\KOMI-Backup\KOMI_Report_V5-before-5.2.18.db"
+runtime\python.exe source\tools\db_recovery.py backup --database "%USERPROFILE%\KOMI Report V5\KOMI_Report_V5.db" --output "D:\KOMI-Backup\KOMI_Report_V5-before-5.3.0.db"
+runtime\python.exe source\tools\db_recovery.py inspect --database "D:\KOMI-Backup\KOMI_Report_V5-before-5.3.0.db"
 ```
 
 เก็บ SHA256, `user_version`, `integrity=ok` และ `critical_counts` ของ `devices`, price tables, history,
@@ -69,7 +69,7 @@ runtime\python.exe source\tools\db_recovery.py inspect --database "D:\KOMI-Backu
 replace และตรวจ integrity หลัง restore:
 
 ```bat
-runtime\python.exe source\tools\db_recovery.py restore --backup "D:\KOMI-Backup\KOMI_Report_V5-before-5.2.18.db" --database "%USERPROFILE%\KOMI Report V5\KOMI_Report_V5.db" --confirm-offline-restore
+runtime\python.exe source\tools\db_recovery.py restore --backup "D:\KOMI-Backup\KOMI_Report_V5-before-5.3.0.db" --database "%USERPROFILE%\KOMI Report V5\KOMI_Report_V5.db" --confirm-offline-restore
 ```
 
 ผ่านเมื่อ `critical_counts_match_backup=true`, `integrity=ok`, app เปิดได้ และ Devices/Prices/History/Billing Ledger
@@ -106,4 +106,4 @@ runtime\python.exe source\tools\db_recovery.py restore --backup "D:\KOMI-Backup\
 - Native x64 ผ่านแต่ signing ขาด: `RC blocked — unsigned`
 - Signing ผ่านแต่ controlled billing proof ขาด: package gate ผ่านได้ แต่ `Production GO` ยัง blocked
 - Registration/OpenAPI/Privacy/DPO/Legal ขาด: Registration/Heartbeat ต้อง disabled/fail-closed; Phase 2 ยังไม่ Production Pass
-- Phase 3 Update: deferred และต้องไม่มี runtime path ใน Release นี้
+- Update: โปรไฟล์ default/customer ยังบังคับ absent runtime; closed pilot อนุญาตเฉพาะไบต์ source ที่รีวิวและ pin แล้ว โดยไม่มี policy/broker/delivery และต้อง HOLD ตาม [PREBUILD_GATES.md](v5.3/PREBUILD_GATES.md). ห้ามเปิดหรือ promote เป็น customer release ผ่านข้อยกเว้นนี้
