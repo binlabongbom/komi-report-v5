@@ -2,7 +2,7 @@ name: V5.3 recovery and Legacy regression
 
 "on":
   push:
-    branches: [codex/komi-v5.3-recovery-legacy-fixes]
+    branches: [codex/komi-v5.3-recovery-legacy-fixes, codex/komi-v5.3-meter-audit]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows-regression:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -45,7 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
       - name: Exercise recovery, Collector ownership, Legacy tab and selected Excel exports
         run: |
-          python tools/ci/run_desktop_tests.py --output-dir v53-ci --batch-size 1 --files test_approved_updates.py test_update_upgrade_compatibility.py test_maintenance_admission.py test_background_agent_lifecycle.py test_background_agent_startup_gate.py test_windows_boot_collector.py test_agent_handoff.py test_tray_lifecycle.py test_startup_sync.py test_legacy_user_identity.py test_report_models.py test_report_excel_export.py test_report_subject_names.py test_report_wal_account_evidence.py test_report_export_job.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_snapshot.py test_reader_jobs.py test_reader_election.py test_shared_web_read.py test_peer_network_runtime.py test_peer_network.py test_roaming_fencing_lab.py test_roaming_durable_lab.py test_roaming_restore_witness.py test_roaming_mtls_lab.py
+          python tools/ci/run_desktop_tests.py --output-dir v53-ci --batch-size 1 --files test_approved_updates.py test_update_upgrade_compatibility.py test_maintenance_admission.py test_background_agent_lifecycle.py test_background_agent_startup_gate.py test_windows_boot_collector.py test_agent_handoff.py test_tray_lifecycle.py test_startup_sync.py test_legacy_user_identity.py test_report_models.py test_report_excel_export.py test_report_subject_names.py test_report_wal_account_evidence.py test_report_export_job.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_snapshot.py test_reader_jobs.py test_reader_election.py test_shared_web_read.py test_peer_network_runtime.py test_peer_network.py test_roaming_fencing_lab.py test_roaming_durable_lab.py test_roaming_restore_witness.py test_roaming_mtls_lab.py test_daily_cache_partial_observations.py test_meter_pipeline_audit.py test_report_lookup_regression.py test_report_ui_states.py test_daily_cache.py test_raw_counter_history.py test_raw_counter_review.py test_subject_history.py test_background_polling.py test_web_observations.py test_shared_report_history.py test_usage.py test_usage_printer_matrix.py test_reconciliation.py test_pricing.py test_monthly_history.py test_monthly_history_bounds.py test_billing_ledger.py test_report_public_users.py test_report_locale.py test_report_loading_layout.py test_i18n.py
           if ($LASTEXITCODE -ne 0) { throw 'V5.3 regression failed; see results.json and batch logs' }
       - name: Upload regression evidence
         if: always()

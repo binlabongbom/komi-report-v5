@@ -581,9 +581,10 @@ def _write_legacy_user_sheet(
     name_index = build_subject_name_index((), subject_records, checkpoint=lambda _index: _checkpoint())
     indexed = defaultdict(list)
     subjects = {}
+    presentations = {}
     for record in subject_records:
-        group = name_index.group_key(record)
-        subjects[group] = (name_index.name(record), record.subject_type)
+        group, name = name_index.presentation(record, cache=presentations)
+        subjects[group] = (name, record.subject_type)
         indexed[(group, _raw_device_key(record), _raw_type(record))].append(record)
     names = {item.key: item.label for item in _raw_device_columns(records, devices)}
     dynamic = _raw_dynamic_columns(subject_records)

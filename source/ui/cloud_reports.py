@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from i18n import ENGLISH, apply_language, get_language, tr, translate_text
+from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, apply_language, get_language, tr, translate_text
 from services.legacy_history_import import build_legacy_usage_intervals
 from services.report_display import format_report_timestamp
 from services.report_chart_models import (
@@ -1069,7 +1069,7 @@ class CloudReportsWidget(QWidget):
         self.usage_monthly_table = UsageTable()
         self.usage_monthly_table.setColumnCount(1 + len(USAGE_METRICS))
         self.usage_monthly_table.setHorizontalHeaderLabels(
-            ("เดือน", *(label for _field, label, _availability in USAGE_METRICS))
+            (tr("เดือน", "Month"), *(label for _field, label, _availability in USAGE_METRICS))
         )
         self.usage_monthly_table._cloud_text_columns = frozenset((0,))
         for table in (
@@ -1086,8 +1086,8 @@ class CloudReportsWidget(QWidget):
                 column, 190 if availability == "cost" else 128
             )
         self.usage_monthly_table.setGroupedHeader(
-            "เดือน",
-            USAGE_GROUPS,
+            tr("เดือน", "Month"),
+            self._usage_group_headers(),
             self._compact_usage_labels(),
         )
         self.usage_monthly_table.setGroupSeparators(
@@ -1114,6 +1114,11 @@ class CloudReportsWidget(QWidget):
         panel_layout.addWidget(self.usage_tabs)
         layout.addWidget(panel, 1)
         return page
+
+    @staticmethod
+    def _usage_group_headers():
+        # Only these authored operation groups are translated, never device data.
+        return tuple((translate_text(label), span, color) for label, span, color in USAGE_GROUPS)
 
     @staticmethod
     def _compact_usage_labels():
@@ -1628,6 +1633,7 @@ class CloudReportsWidget(QWidget):
         empty: str,
         text_columns: tuple[int, ...] = (0,),
     ) -> None:
+        table.clearSpans()
         table.clear()
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
@@ -1640,10 +1646,14 @@ class CloudReportsWidget(QWidget):
                 table.setColumnWidth(column, 170)
         if not rows:
             if headers:
-                table.setSpan(0, 0, 1, len(headers))
+                if len(headers) > 1:
+                    table.setSpan(0, 0, 1, len(headers))
                 item = QTableWidgetItem(empty)
+                item.setData(ITEM_TRANSLATABLE_ROLE, True)
+                item.setToolTip(translate_text(empty))
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(0, 0, item)
+                apply_language(table)
             return
         for row_no, row in enumerate(rows):
             for column, value in enumerate(row):
@@ -1723,8 +1733,10 @@ class CloudReportsWidget(QWidget):
         if not rows:
             self.legacy_history_table.setSpan(0, 0, 1, 8)
             empty = QTableWidgetItem("ยังไม่มีประวัติ V4.6 · นำเข้าได้จาก Setup Wizard")
+            empty.setData(ITEM_TRANSLATABLE_ROLE, True)
             empty.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.legacy_history_table.setItem(0, 0, empty)
+            apply_language(self.legacy_history_table)
             return
         for row_index, record in enumerate(rows):
             values = (
@@ -2204,7 +2216,7 @@ class CloudReportsWidget(QWidget):
         if self._staged and not self._can_render_tab(3):
             return
         granularity = self.usage_granularity
-        period_label = {"D": "วัน", "M": "เดือน", "Y": "ปี"}[granularity]
+        period_label = {"D": tr("วัน", "Day"), "M": tr("เดือน", "Month"), "Y": tr("ปี", "Year")}[granularity]
         period_description = {"D": "รายวัน", "M": "รายเดือน", "Y": "รายปี"}[granularity]
         source_records = self._usage_records(granularity)
         devices_by_slot = {int(device.slot): device for device in self._devices}
@@ -2338,7 +2350,7 @@ class CloudReportsWidget(QWidget):
             by_period_and_printer, all_baselines_by_slot,
         )
         self._render_usage_comparison()
-        self.usage_monthly_table.setGroupedHeader(period_label, USAGE_GROUPS, self._compact_usage_labels())
+        self.usage_monthly_table.setGroupedHeader(period_label, self._usage_group_headers(), self._compact_usage_labels())
         self.usage_monthly_table.fit_rows()
         apply_language(self)
 
@@ -2522,12 +2534,19 @@ class CloudReportsWidget(QWidget):
         if hasattr(table, "clearSpans"):
             table.clearSpans()
         if not materialized and empty:
+            # FrozenLeftTable has no spanning empty row: its numeric half must
+            # discard the previous successful period rather than show stale data.
+            table.setRowCount(0)
             table.setRowCount(1)
             item = QTableWidgetItem(empty)
+            item.setData(ITEM_TRANSLATABLE_ROLE, True)
+            item.setToolTip(translate_text(empty))
             item.setForeground(QColor(MUTED))
             table.setItem(0, 0, item)
             if not isinstance(table, FrozenLeftTable):
-                table.setSpan(0, 0, 1, table.columnCount())
+                if table.columnCount() > 1:
+                    table.setSpan(0, 0, 1, table.columnCount())
+            apply_language(table)
             return
         table.setRowCount(len(materialized))
         for row_index, row in enumerate(materialized):

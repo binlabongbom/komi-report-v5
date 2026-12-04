@@ -311,11 +311,11 @@ class DailyCacheStore:
         day = stamp.date()
         with _open(commit=False) as conn:
             rows = conn.execute(
-                """SELECT record_date,closing_json,source_json,sample_count FROM daily_meter_records
+                """SELECT record_date,closing_json,source_json,sample_count,last_success FROM daily_meter_records
                    WHERE device_slot=? AND record_date<? ORDER BY record_date DESC""",
                 (slot, day.isoformat()),
             )
-            for record_date, closing, raw_source, samples in rows:
+            for record_date, closing, raw_source, samples, observed_at in rows:
                 try:
                     source = json.loads(raw_source)
                 except (TypeError, json.JSONDecodeError):
@@ -341,6 +341,9 @@ class DailyCacheStore:
                     return
                 state["opening"] = state["latest"] = values
                 state["opening_schema"] = source.get("schema_version", "")
+                state["counter_anchor_seed_at"] = observed_at
+                if isinstance(source.get("counter_anchors"), dict):
+                    state["counter_anchors"] = source["counter_anchors"]
                 if (day - date.fromisoformat(record_date)).days > 1:
                     # Keep the absolute difference visible, but its distribution
                     # across the unobserved dates is unknown. Hold billing.
@@ -397,7 +400,11 @@ class DailyCacheStore:
             "counter_review": _counter_reviews_before(slot, day, identity),
         }
         from services.slot_cache_bridge import bridge_device_state
+        previous_epoch = state.get("slot_epoch")
         bridge_device_state(slot, state, reading, stamp)
+        if state.get("slot_epoch") != previous_epoch:
+            # A reviewed epoch supplies its own baseline, including same-serial resets.
+            state.pop("counter_anchors", None)
         captured_identity = state.get("device_identity")
         if isinstance(captured_identity, dict) and _identity_conflicts(captured_identity, identity):
             from services.slot_replacement import capture_candidate
@@ -474,6 +481,22 @@ class DailyCacheStore:
             state["delta"] = {key: 0 for key in current}
             state["resets"] = []
             previous = current
+            previous_stamp = None
+            state.pop("counter_anchors", None)
+            state.pop("counter_anchor_seed_at", None)
+        # Keep only one actual last observation per field. The latest payload
+        # remains exact: omitting a field must not look like a measured zero or
+        # a new observation of its stale value.
+        anchor_scope = {"serial": str(identity.get("serial") or ""),
+                        "host": "" if identity.get("serial") else str(identity.get("host") or ""),
+                        "schema_version": reading.schema_version}
+        retained = state.get("counter_anchors", {})
+        anchors = (dict(retained["values"]) if isinstance(retained, dict)
+                   and retained.get("scope") == anchor_scope
+                   and isinstance(retained.get("values"), dict) else {})
+        seed_at = state.pop("counter_anchor_seed_at", None) or previous_stamp or incoming_stamp
+        for key, value in previous.items():
+            anchors[key] = {"value": value, "observed_at": seed_at}
         delta = state.setdefault("delta", {})
         if "counter_review" not in state:
             state["counter_review"] = _counter_reviews_before(slot, day, identity)
@@ -486,12 +509,30 @@ class DailyCacheStore:
                 continue
             pending.setdefault(reset["key"], dict(reset))
         for key, value in current.items():
-            old = previous.get(key)
+            anchor = anchors.get(key)
+            old = anchor["value"] if anchor is not None else None
+            if old is not None and key not in previous:
+                state["opening"].setdefault(key, old)
+                # The amount is observed, but cannot be assigned confidently
+                # to this day if that field was missing at a prior day's close.
+                observed_day = datetime.fromisoformat(anchor["observed_at"]).date()
+                if observed_day < day:
+                    state["opening_before_gap"] = observed_day.isoformat()
+                    state["unsafe_reconciliation_seen"] = True
             if key in pending:
                 pending[key]["latest_observed"] = value
                 pending[key]["last_observed_at"] = incoming_stamp
                 delta.setdefault(key, 0)
             elif old is None:
+                if key in state["opening"] or key in delta:
+                    # Older partial caches may already have lost this anchor.
+                    # Preserve their recorded usage; do not reconstruct a last
+                    # value or charge the unproven interval from an opening.
+                    lost = state.setdefault("counter_anchor_unavailable", [])
+                    if key not in lost:
+                        lost.append(key)
+                    state["unsafe_reconciliation_seen"] = True
+                state["opening"].setdefault(key, value)
                 delta.setdefault(key, 0)
             elif value >= old:
                 delta[key] = delta.get(key, 0) + (value - old)
@@ -507,6 +548,8 @@ class DailyCacheStore:
                     detail="ไม่นำมิเตอร์เดิมมาบวกเป็นยอดใช้งาน และยังไม่ตั้ง baseline ใหม่อัตโนมัติ",
                     status="warning", at=stamp,
                 )
+            anchors[key] = {"value": value, "observed_at": incoming_stamp}
+        state["counter_anchors"] = {"scope": anchor_scope, "values": anchors}
         state["latest"] = current
         state["schema_version"] = "komi.daily.cache.v2"
         state["last_success"] = incoming_stamp
@@ -734,6 +777,10 @@ class DailyCacheStore:
             "last_checked": state.get("last_checked"),
             "last_status": state.get("last_status", "pending"),
         }
+        if state.get("counter_anchors"):
+            source_payload["counter_anchors"] = state["counter_anchors"]
+        if state.get("counter_anchor_unavailable"):
+            source_payload["counter_anchor_unavailable"] = state["counter_anchor_unavailable"]
         if state.get("opening_before_gap"):
             source_payload["opening_before_gap"] = state["opening_before_gap"]
         if not has_web_success:

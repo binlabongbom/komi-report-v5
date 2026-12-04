@@ -65,16 +65,40 @@ class SubjectNameIndex:
             identity = self.slot_identities.get(slot, identity)
         return slot, identity, str(record.subject_type), str(record.subject_id)
 
+    def _name(self, record, key):
+        try:
+            return self.names[key]
+        except KeyError:
+            return prefer_subject_name(record.subject_id, "", getattr(record, "subject_name", ""))
+
     def name(self, record):
-        return self.names.get(self.key(record), prefer_subject_name(
-            record.subject_id, "", getattr(record, "subject_name", "")))
+        return self._name(record, self.key(record))
 
     def group_key(self, record):
-        slot, identity, kind, subject_id = self.key(record)
-        name = self.name(record)
+        return self.presentation(record)[0]
+
+    def presentation(self, record, *, cache=None):
+        """Resolve one display row, optionally reusing a report-local lookup.
+
+        A resolved subject name is fixed for the selected snapshot, regardless
+        of how many daily counters reference it. Only indexed names are cached:
+        an unknown record may have a different fallback name on each call.
+        """
+        key = self.key(record)
+        if cache is not None:
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+        slot, identity, kind, subject_id = key
+        name = self._name(record, key)
         if not subject_name_is_placeholder(subject_id, name):
-            return f"{kind}:name:{name.casefold()}"
-        return f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
+            group = f"{kind}:name:{name.casefold()}"
+        else:
+            group = f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
+        result = group, name
+        if cache is not None and key in self.names:
+            cache[key] = result
+        return result
 
 
 def build_subject_name_index(subjects, raw_records, *, checkpoint=None):

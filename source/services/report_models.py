@@ -91,10 +91,11 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
     # Match Excel's name resolution and grouping while retaining a physical
     # device in every cell key. Slot reuse cannot duplicate a subject's total.
     name_index = build_subject_name_index((), subject_records, checkpoint=lambda index: cooperate(cancelled, index))
+    presentations = {}
     for index, item in enumerate(subject_records):
         cooperate(cancelled, index)
-        group = name_index.group_key(item)
-        subjects[group] = (name_index.name(item), str(item.subject_type))
+        group, name = name_index.presentation(item, cache=presentations)
+        subjects[group] = (name, str(item.subject_type))
         add(users, (group, raw_device_key(item), raw_type_key(item)), item)
     def cell(bucket, key):
         value = bucket.get(key)
