@@ -279,11 +279,12 @@
         "test_slot_replacement.py",
         "test_summary_service.py",
         "test_ui_module_boundaries.py",
+        "test_upgrade_524_baseline.py",
         "test_v5_2_contract.py",
         "test_web_observation_archive.py",
         "test_web_observations.py"
       ],
-      "expected_collected": 344
+      "expected_collected": 348
     },
     {
       "index": 7,

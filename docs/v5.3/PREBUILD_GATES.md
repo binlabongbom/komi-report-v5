@@ -76,6 +76,7 @@ workflow and legacy `build_pilot_bundle.py` are not this closed-pilot path.
 | Enable Auto Update | Separately approved trusted policy, delivery/provenance, signing, installed trusted native broker and complete recovery evidence; current native apply stays disabled. |
 
 Source fixtures for 5.2.12/5.2.17 prove source-format compatibility only, not an
-installed upgrade. 5.2.4 is a separate pending provenance investigation and must
-not inherit either baseline by schema assumption. Follow the Windows acceptance
+installed upgrade. The separate [5.2.4 source investigation](UPGRADE_5_2_4_BASELINE.md)
+pins its own schema 19 and imported-file fixture; installed-build matching remains
+open and must not inherit either baseline by schema assumption. Follow the Windows acceptance
 kit for missing real evidence; no automated check here grants Production GO.

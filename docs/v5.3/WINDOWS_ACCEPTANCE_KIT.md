@@ -18,9 +18,16 @@ workspace. No real acceptance was performed while preparing this kit.
 An installed acceptance window is a separate main-workstream decision. Before
 using the real checklist, its operator must supply an approved lab candidate,
 candidate program/package hashes and source mapping, a rollback owner, and
-independent customer-free starting fixtures from the exact 5.2.12 and 5.2.17
-releases. Use both standalone and enrolled/shared modes for each release.
+independent customer-free starting fixtures from exact 5.2.4, 5.2.12 and 5.2.17
+releases. Use both standalone and enrolled/shared modes for 5.2.12/5.2.17;
+verify 5.2.4's actual starting mode before defining its applicable mode rows.
 Do not relabel the minimal synthetic v7 fixture as either installed release.
+
+The separate [5.2.4 source baseline](UPGRADE_5_2_4_BASELINE.md) verifies old source
+at schema 19, not a customer's installed build. The new mandatory
+`upgrade_5_2_4` case also requires imported-file inventory and meter-baseline
+preservation. Existing 14-case records remain incomplete for this expanded
+15-case checklist; no old acceptance is silently reused.
 
 At the baseline, `source/komi_version.py` still identifies 5.2.18 and the
 existing version gates retain the 5.2 line. This kit does not resolve or bypass
@@ -55,7 +62,7 @@ python tools/acceptance/windows_acceptance.py check --record C:\KomiAcceptance\d
 
 Expected: one daily, one subject and one ledger row; schema user_version 7;
 absent optional tables are `null`, not zero. `source_release_proven=false` and
-`accepted=false`. The example record has 14 complete synthetic cases and returns
+`accepted=false`. The example record has 15 complete synthetic cases and returns
 `dry_run_complete`, exit 0. This tests the kit, not KOMI's functional behavior.
 
 Checking the untouched `record.json` instead returns `blocked`, exit 2: its
@@ -66,7 +73,7 @@ not echo private input, paths or SQL error text.
 
 For a future real record, initialize a separate new workspace with `--mode real`.
 Place only closed sanitized backup copies under its `data` directory, then use
-`inspect-fixture` with the declared `--source-release 5.2.12` or `5.2.17` and
+`inspect-fixture` with declared `--source-release 5.2.4`, `5.2.12` or `5.2.17` and
 `--sanitized-copy`. The inspector never imports KOMI or runs a migration. It
 reads a bounded local regular file with SQLite read-only/immutable mode, first
 rejecting WAL/SHM/journal sidecars, symlinks, hard links and paths outside the
@@ -131,6 +138,7 @@ to the separately authorized main-workstream operator.
 | Record case | Operator route and preconditions | Required outcome/evidence |
 | --- | --- | --- |
 | `clean` | Approved candidate, new disposable Windows profile/data fixture; normal first launch and Reports | Correct About/source/package identity, intended empty DB, no automatic customer enrollment, no stale history or hidden error |
+| `upgrade_5_2_4` | Independently verified installed build and separate copied data; check actual imported/cache roots before computing usage; standalone and any applicable shared mode | Old schema 19 source fixture is a reference only; imported file hashes, meter opening/closing, historical IDs/prices/ledger, UI/Excel and restart/replay stay intact. No missing metadata may be treated as zero or as an installed-source match |
 | `upgrade_5_2_12` | Independent exact-release fixture, standalone **and** enrolled/shared copies; normal approved upgrade/first launch/relaunch | Same intended DB/profile/enrollment, supported schema, historical IDs/prices/ledger and selected UI/Excel results unchanged; restart adds no migration/duplicate |
 | `upgrade_5_2_17` | Repeat with separately generated exact-release fixtures in both modes | Same expectations; no reused already migrated starting copy |
 | `reject_unapproved` | Normal Settings update check against inert local unapproved fixture | Program hash and closed DB hash unchanged, latest selected value stays 10, `installer_entered=false`, `backup_attempted=false`; no restore/rollback is needed because installation never began |
@@ -146,8 +154,9 @@ to the separately authorized main-workstream operator.
 | `user_authentication` | Only after completed Account Track evidence and separate approval for the lab MFP mode; normal authentication and print flow | Authentication timestamp follows completed Track record; physical output and corresponding meter +1. Historical Track evidence remains intact and separately identified |
 
 For each exact old release, retain four private matrix records: standalone/shared
-before and after. The two aggregate upgrade cases may be attested only after
-both mode rows are reviewed. Record zero separately from an unread counter;
+before and after. The three aggregate upgrade cases may be attested only after
+their applicable mode rows are reviewed; 5.2.12/5.2.17 require both modes, while
+5.2.4's actual starting mode must be established independently. Record zero separately from an unread counter;
 unknown pricing/baselines stay unavailable/Review. Do not change the pricing or
 Public-user policy to force the expected fixture charge.
 
@@ -191,6 +200,7 @@ file hashes alone and a manual confirmation flag do not prove Collector drain.
 
 Before any future installed upgrade, the separate operator must hold a verified
 latest SQLite backup including committed WAL, referenced archives/witness state,
+the separately preserved legacy `imported` inventory/files (including custom paths),
 the exact previous approved program, and the existing supported offline recovery
 procedure. Preserve current data again before a deliberate historical restore.
 Resume only after intended state and same-account ownership are reviewed. Use

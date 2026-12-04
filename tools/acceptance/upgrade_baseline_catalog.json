@@ -83,6 +83,47 @@
       "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
       "selected_runtime_sources_equal_between_editions": true,
       "selected_runtime_source_map_sha256": "b2fee0e40c06d989ad91036b8954ccf61fcc4407878732fc2d4cc956fd4a253e"
+    },
+    "5.2.4": {
+      "source_ref": "6c8c3c35a14c0f95ba34572cc11925640ccfd91f",
+      "source_commit_tree": "422104230005ece5a43a351616efb96c26ba91eb",
+      "expected_schema": 19,
+      "fixture_kind": "exact-source-generated; not installed",
+      "provenance": {
+        "kind": "owner-repository build record and exact Git source; no named release/tag verified",
+        "record_commit": "24c1a501240618db0b836157f6dbc4f95f58985e",
+        "record_path": "work/01a03696-8cdf-7023-b5ce-58c090fd09f1/PROJECT.md",
+        "source_version_blob": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+        "prepared_commit": "aa8bda3a7d4e4d43ed61611d158d64ac8d43fed8",
+        "prepared_tree": "edad350638907fcd600160d1fe59ffb5e5f84352",
+        "critical_data_runtime_matches_prepared_source": true,
+        "critical_runtime_blobs": {
+          "source/komi_version.py": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+          "source/migrations.py": "40f26327a3d888e3aebc25470035098781cf8b29",
+          "source/database.py": "410de408ef7b5fb0180708225f8931025c89c755",
+          "source/config.py": "e803f324de3ed66898efac570ae264501d9ab3d4",
+          "source/services/daily_cache.py": "35f097f4ff42a5bd58680abbbf54a61df40f9251",
+          "source/services/subject_history.py": "704630a97861ae27bc575369d6efc9ec7714160b",
+          "source/services/raw_counter_history.py": "cefa1ea7eeff1668c862316d628dff1a124a829c",
+          "source/services/monthly_history.py": "aee944e652fa4a04c0c2ceec57d30203c1b66938",
+          "source/services/import_service.py": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e",
+          "source/services/pricing.py": "68ed2502c4b3f645372fdcbf3c1ae33e4a013948"
+        }
+      },
+      "documented_unsigned_artifact": {
+        "name": "KOMI_Report_V5_2_4_Windows_x64_Installer.exe",
+        "bytes": 112805058,
+        "sha256": "21267193c13c9bb88448b50000416a75a0d5c166bbf15f0df9be4ed260c9ed5d",
+        "authority": "historical build record only; artifact bytes not verified",
+        "build_environment_recorded": "windows-arm64-vm-preflight",
+        "production_go_recorded": false
+      },
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "installed_customer_build_matched": false,
+      "metadata_gap": "No 5.2.4 GitHub Release in inspected list; no actual installer, installed About/build, archive or bundled SQLite examined. Source identity is verified independently; installed equivalence is not established.",
+      "target_candidate": "af39a5c8e54e922fcfb3baf0e68bf1240331904a"
     }
   },
   "text_asset_fetch": {

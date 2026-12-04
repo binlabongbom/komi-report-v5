@@ -53,7 +53,7 @@ class OfflineEntryPoints(unittest.TestCase):
         output = self.root / "checked.json"
         self.run_cli("check", "--record", self.work / "record.json", "--output", output, expected=2)
         result = json.loads(output.read_text())
-        self.assertEqual((result["status"], result["complete_cases"], result["required_cases"]), ("blocked", 0, 14))
+        self.assertEqual((result["status"], result["complete_cases"], result["required_cases"]), ("blocked", 0, 15))
         self.assertFalse(result["accepted"])
 
     def test_complete_cli_dry_run_is_explicitly_synthetic_not_uat(self):
@@ -90,6 +90,17 @@ class OfflineEntryPoints(unittest.TestCase):
         self.assertEqual(result["capture_status"], "incomplete")
         self.assertIsNone(result["counts"]["billing_ledger"])
         self.assertEqual(result["missing_required_tables"], ["billing_ledger"])
+
+    def test_declaring_524_on_a_synthetic_database_does_not_prove_its_origin(self):
+        database = self.fixture()
+        output = self.root / "counts-524.json"
+        self.run_cli("inspect-fixture", "--workspace", self.work, "--database", database,
+                     "--source-release", "5.2.4", "--sanitized-copy", "--output", output)
+        result = json.loads(output.read_text())
+        self.assertEqual(result["source_release_declared"], "5.2.4")
+        self.assertEqual(result["schema_user_version"], 7)
+        self.assertFalse(result["source_release_proven"])
+        self.assertFalse(result["accepted"])
 
     def test_wal_is_refused_without_reading_a_stale_main_database(self):
         database = self.fixture()
@@ -219,6 +230,13 @@ class EvidenceConsistency(unittest.TestCase):
             changed["cases"][name]["measurements"]["pages_after"] = 3
             self.assert_blocked(changed)
         self.data["cases"]["reject_corrupt"]["measurements"]["database_after"] = "2" * 64
+        self.assert_blocked()
+
+    def test_524_recovery_version_does_not_waive_latest_data_preservation(self):
+        values = self.data["cases"]["failed_upgrade_rollback"]["measurements"]
+        values.update(version_before="5.2.4", version_after="5.2.4")
+        self.assertEqual(kit.evaluate(self.data)["status"], "dry_run_complete")
+        values["pages_after"] = 3
         self.assert_blocked()
 
     def test_rejected_package_must_not_enter_installer_or_take_backup(self):

@@ -1,5 +1,10 @@
 # 5.2.12 / 5.2.17 upgrade data baselines
 
+The separate [5.2.4 baseline](UPGRADE_5_2_4_BASELINE.md) pins its own verified
+source/schema 19 and imported-file layout. It does not inherit either baseline
+below or establish an installed upgrade. The generator supports all three;
+the 5.2.4 report/Collector/offline recovery cases run separately.
+
 Target application code:
 [`8bf8d776`](https://github.com/binlabongbom/komi-report-v5/commit/8bf8d776713e514112c1fca09371433435677d8a).
 Real Windows acceptance remains governed by the separate

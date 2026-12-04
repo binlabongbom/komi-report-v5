@@ -120,6 +120,13 @@ def runtime_identity():
             "matches_shipped_sqlite_build": None, "bundled_runtime_executed": False}
 
 
+def imported_snapshot(data_root):
+    """Inventory historical imported files separately from the SQLite backup."""
+    return {path.relative_to(data_root).as_posix(): {
+        "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    } for path in sorted((data_root / "imported").rglob("*")) if path.is_file()}
+
+
 def child_environment(root):
     env = {key: value for key, value in os.environ.items() if not key.startswith("KOMI_")}
     env.update(KOMI_PROJECT_ROOT=str(root / "_source"), KOMI_SOURCE_ROOT=str(root / "_source/source"),
@@ -217,7 +224,17 @@ def seed(root, version):
                 "date": day.strftime("%Y/%m/%d" if slot == 0 else "%d/%m/%Y"),
                 "mode": "Account Track", "total_counter": device_total, "parser_name": "synthetic-source-baseline",
                 "users": [{"id": "007", "name": NAMES[slot], "total": subject_total}]}
-            database.save_reading(slot, parsed, "synthetic-fixture.csv")
+            if version == "5.2.4":
+                # Same post-parse persistence entry point used by ImportWorker.
+                # This is synthetic input, not a claimed printer/parser export.
+                from services.import_service import save_import
+                incoming = root / "synthetic-fixture.csv"
+                incoming.write_text(f"fixture,slot,date,id,total\n5.2.4,{slot},{parsed['date']},007,{subject_total}\n", encoding="utf8")
+                saved = save_import(slot, parsed, str(incoming))
+                if not saved.archived_path or saved.archived_path.read_bytes() != incoming.read_bytes():
+                    raise BaselineBlocked("historical_import_archive_failed")
+            else:
+                database.save_reading(slot, parsed, "synthetic-fixture.csv")
             cache.finalize(slot, day)
             subjects.finalize(slot, day)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
@@ -227,6 +244,9 @@ def seed(root, version):
             "SELECT device_slot,record_date,delta_json FROM daily_meter_records ORDER BY device_slot,record_date")]
     if deltas != [(0, "2026-08-31", 5), (0, "2026-09-01", 3), (1, "2026-08-31", 7), (1, "2026-09-01", 4)]:
         raise BaselineBlocked("fixture_counter_expectation_failed")
+    imported = imported_snapshot(root / "data")
+    if version == "5.2.4" and len(imported) != 4:
+        raise BaselineBlocked("historical_import_archive_expectation_failed")
     historical_report = load_usage_history([0, 1], granularity="daily", today=date(2026, 9, 2), cache=cache)
     if sum(row.total for row in historical_report) != 19 or sum(row.net_cost for row in historical_report) != 19:
         raise BaselineBlocked("historical_report_expectation_failed")
@@ -243,6 +263,7 @@ def seed(root, version):
     result = {"kind": "synthetic_exact_source_fixture", "version": APP_VERSION, "source_ref": selected["source_ref"],
         "schema": schema, "runtime": runtime_identity(), "loaded_module_blobs": loaded,
         "snapshot": table_snapshot(path), "read_date_iso": dates, "historical_device_daily": deltas,
+        "imported_files": imported,
         "expected": {"rows": {"devices": 2, "readings": 4, "price_snapshot": 4, "price_history": 2,
             "daily_meter_records": 4, "daily_subject_records": 4, "daily_raw_counter_records": 136, "billing_ledger": 4},
             "days": ["2026-08-31", "2026-09-01"], "device_pages": [8, 11], "daily_pages": [12, 7],
@@ -280,7 +301,7 @@ def generate(root, version):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("generate", "_seed"))
-    parser.add_argument("--version", choices=("5.2.12", "5.2.17"), required=True)
+    parser.add_argument("--version", choices=("5.2.4", "5.2.12", "5.2.17"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:

@@ -65,7 +65,7 @@ def preserved(fixture):
 def test_exact_old_source_upgrades_and_opens_reports_and_excel(historical, tmp_path, language):
     fixture = historical
     assert fixture.meta["version"] == fixture.version
-    assert fixture.meta["schema"] == (34 if fixture.version == "5.2.12" else 35)
+    assert fixture.meta["schema"] == baseline.selection(fixture.version)["expected_schema"]
     assert fixture.meta["runtime"]["matches_shipped_sqlite_build"] is None
     assert fixture.meta["runtime"]["sqlite_source_id"]
     database.init_db()  # Same DB-initialization entry point used by app startup.
