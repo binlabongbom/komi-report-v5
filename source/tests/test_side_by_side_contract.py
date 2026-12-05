@@ -277,7 +277,7 @@ def test_runtime_vault_and_discovery_names_never_borrow_legacy_identity(monkeypa
     assert KeyringRegistrationSecretStore.SERVICE_NAME == 'KOMI Report V5.3 Registration Credentials'
     assert KeyringCredentialStore.SERVICE_NAME == 'KOMI Report V5.3 Printer Credentials'
     assert (lan_discovery.DISCOVERY_PORT, peer_network_runtime.DEFAULT_PEER_PORT) == (37863, 37864)
-    legacy = {'contract':'komi-discovery/1','nonce':'a'*32,'kind':'reply','https_port':3000}
+    legacy = {'contract':'komi-discovery/v1','nonce':'a'*32,'kind':'reply','https_port':3000}
     assert lan_discovery._decode(json.dumps(legacy).encode()) is None
     db = tmp_path/'current.sqlite3'
     assert agent_server_name(db).startswith('komi-report-v53-agent-')
@@ -341,3 +341,110 @@ def test_aliased_new_update_journal_cannot_mutate_another_installation(tmp_path)
         f.manager.prepare()
     assert [p.name for p in old.iterdir()] == ['proof']
     assert (old/'proof').read_bytes() == b'synthetic old transaction'
+
+
+@pytest.mark.parametrize('operation', ['move', 'backup', 'restore'])
+def test_settings_refuses_raw_parent_alias_before_normalization(tmp_path, monkeypatch, operation):
+    import database
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+    from ui.settings.legacy import PageSettings
+    old = tmp_path/'synthetic-old-custom-data'
+    old.mkdir()
+    (old/'keep.txt').write_bytes(b'unchanged synthetic source')
+    alias = tmp_path/'redirect'
+    alias.symlink_to(old, target_is_directory=True)
+    config = tmp_path/'next.toml'
+    monkeypatch.setenv('KOMI_V53_RUNTIME_CONFIG', str(config))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(alias/'new.db'), ''))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a, **k: (str(database.get_db_path()), ''))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a: warnings.append(a))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a: pytest.fail('Aliased target reported as success'))
+    page = PageSettings()
+    try:
+        {'move':page._change_db, 'backup':page._btn_backup_db.click, 'restore':page._btn_restore_db.click}[operation]()
+        assert warnings
+        assert sorted(p.name for p in old.iterdir()) == ['keep.txt']
+        assert (old/'keep.txt').read_bytes() == b'unchanged synthetic source'
+        assert not config.exists()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize('phase', ['selection', 'before_commit'])
+def test_setup_refuses_aliased_destination_and_rechecks_before_copy(tmp_path, monkeypatch, phase):
+    import database
+    from services.side_by_side import NamespaceBlocked
+    from ui.setup.wizard import SetupWizardV5
+    old = tmp_path/'synthetic-old-custom-data'
+    old.mkdir()
+    (old/'keep.txt').write_bytes(b'unchanged synthetic source')
+    parent = tmp_path/'selected'
+    target = parent/'new.db'
+    config = tmp_path/'setup.toml'
+    wizard = SetupWizardV5(runtime_config_path=str(config), legacy_source_paths=[])
+    before = Path(database.get_db_path())
+    warnings = []
+    monkeypatch.setattr(wizard, '_show_wizard_message', lambda *a: warnings.append(a))
+    try:
+        if phase == 'selection':
+            parent.symlink_to(old, target_is_directory=True)
+            assert wizard._set_database_destination(str(target)) is False
+            assert warnings
+        else:
+            parent.mkdir()
+            assert wizard._set_database_destination(str(target)) is True
+            parent.rmdir()
+            parent.symlink_to(old, target_is_directory=True)
+            with pytest.raises(NamespaceBlocked):
+                wizard._activate_selected_database_path()
+        assert Path(database.get_db_path()) == before
+        assert sorted(p.name for p in old.iterdir()) == ['keep.txt']
+        assert not config.exists()
+    finally:
+        wizard.close()
+
+
+@pytest.mark.parametrize('operation', ['backup', 'restore'])
+def test_settings_never_reports_current_database_as_a_new_backup(tmp_path, monkeypatch, operation):
+    import database
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+    from ui.settings.legacy import PageSettings
+    previous = Path(database.get_db_path())
+    active = database.copy_database_for_first_run(tmp_path/'active.db')
+    database.set_db_path(active)
+    config = tmp_path/'next.toml'
+    monkeypatch.setenv('KOMI_V53_RUNTIME_CONFIG', str(config))
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(active), ''))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *a, **k: (str(active), ''))
+    warnings, successes = [], []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *a: warnings.append(a))
+    monkeypatch.setattr(QMessageBox, 'information', lambda *a: successes.append(a))
+    page = PageSettings()
+    try:
+        before = active.read_bytes()
+        {'backup':page._btn_backup_db.click, 'restore':page._btn_restore_db.click}[operation]()
+        assert warnings and not successes
+        assert active.read_bytes() == before and not config.exists()
+    finally:
+        page.close()
+        database.set_db_path(previous)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 8.3 path normalization requires NTFS')
+def test_native_windows_short_and_long_paths_share_one_namespace(tmp_path):
+    import ctypes
+    from services.side_by_side import require_owned_database, owner_path
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(tmp_path), buffer, len(buffer))
+    assert 0 < length < len(buffer), 'Windows short-path query failed'
+    short = Path(buffer.value)/'canonical.db'
+    long = (tmp_path/'canonical.db').resolve()
+    assert require_owned_database(short, create=True) == long
+    marker = owner_path(long).read_bytes()
+    assert require_owned_database(long) == long
+    assert owner_path(long).read_bytes() == marker
+    assert short.samefile(long)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(long), buffer, len(buffer))
+    assert 0 < length < len(buffer)
+    assert require_owned_database(Path(buffer.value)) == long

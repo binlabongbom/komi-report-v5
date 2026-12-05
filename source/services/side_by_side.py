@@ -21,6 +21,15 @@ def plain_path(path):
     if ".." in Path(path).parts:
         raise NamespaceBlocked("ambiguous_namespace_path_forbidden")
     path = Path(os.path.abspath(os.fspath(path)))
+    _check_plain_path(path)
+    # Windows short (8.3) and long names must share one namespace record.
+    # Check raw components first: resolving first would conceal a reparse point.
+    canonical = path.resolve(strict=False)
+    _check_plain_path(canonical)
+    return canonical
+
+
+def _check_plain_path(path):
     if str(path).startswith(("\\\\", "//")):
         raise NamespaceBlocked("network_namespace_path_forbidden")
     if os.name == "nt":
@@ -39,7 +48,6 @@ def plain_path(path):
             raise NamespaceBlocked("aliased_namespace_path_forbidden")
         if item == path and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
             raise NamespaceBlocked("linked_namespace_file_forbidden")
-    return path
 
 
 def owner_path(database):

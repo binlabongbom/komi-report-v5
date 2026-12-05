@@ -930,7 +930,16 @@ class SetupWizardV5(QDialog):
         candidate = Path(selected).expanduser()
         if not candidate.suffix:
             candidate = candidate.with_suffix(".db")
-        candidate = candidate.resolve(strict=False)
+        from services.side_by_side import NamespaceBlocked, plain_path
+        try:
+            candidate = plain_path(candidate)
+        except NamespaceBlocked:
+            self._show_wizard_message(
+                tr("Path นี้ไม่พร้อมใช้งาน", "This path cannot be used"),
+                tr("กรุณาเลือกโฟลเดอร์ภายในเครื่องที่แยกจาก V5 เดิมและไม่ใช่ลิงก์",
+                   "Choose a separate local folder outside legacy V5 without links."),
+            )
+            return False
         active = Path(get_db_path()).expanduser().resolve(strict=False)
         if candidate.exists() and candidate != active:
             self._show_wizard_message(
@@ -969,7 +978,8 @@ class SetupWizardV5(QDialog):
         if self.lab_mode:
             return
         active = Path(get_db_path()).expanduser().resolve(strict=False)
-        target = self.selected_database_path.expanduser().resolve(strict=False)
+        from services.side_by_side import plain_path
+        target = plain_path(self.selected_database_path.expanduser())
         if target == active:
             return
         created = copy_database_for_first_run(target)

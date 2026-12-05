@@ -75,7 +75,11 @@ Never manufacture it to admit an old or staged database.
 Settings -> move DB and Settings -> backup/restore use the existing SQLite
 online backup/integrity/archive path on an owned 5.3 source and publish a new
 nonexisting owned destination. The active DB stays unchanged; next-start path
-changes remain explicit. Keep the namespace record with such a backup. An old
+changes remain explicit. Keep the namespace record with such a backup at its recorded path. Moving a
+path-bound record does not admit a relocated/portable backup; that remains HOLD
+for explicit verified import/registration. The Settings UI checks raw paths before
+normalization so a parent alias cannot hide a redirected destination. Windows
+8.3/long names then canonicalize to one owner record after raw reparse checks. An old
 5.2.x or unclaimed DB-only backup must use verified copy preview/staging; the
 Settings shortcut cannot activate it. CLI DB-only recovery remains an explicit
 offline operator tool; it does not grant application ownership or provenance.

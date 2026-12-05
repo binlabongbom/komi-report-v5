@@ -831,7 +831,11 @@ class PageSettings(QWidget):
         destination = Path(path).expanduser()
         if destination.suffix.casefold() != ".db":
             destination = destination.with_suffix(".db")
-        return destination.resolve(strict=False)
+        from services.side_by_side import plain_path
+        destination = plain_path(destination)
+        if destination.exists():
+            raise FileExistsError(tr("กรุณาเลือกชื่อ Database ใหม่", "Choose a new database filename"))
+        return destination
 
     def _persist_next_database(self, destination: Path) -> None:
         save_runtime_database_path(destination, config_path=self._runtime_config_path())
@@ -847,8 +851,8 @@ class PageSettings(QWidget):
         )
         if not p:
             return
-        destination = self._database_filename(p)
         try:
+            destination = self._database_filename(p)
             copy_database_for_first_run(destination)
             self._persist_next_database(destination)
         except (OSError, ValueError) as error:
@@ -893,8 +897,8 @@ class PageSettings(QWidget):
         )
         if not p:
             return
-        destination = self._database_filename(p)
         try:
+            destination = self._database_filename(p)
             copy_database_for_first_run(destination)
             result = inspect_database(destination)
         except (OSError, ValueError) as error:
@@ -928,8 +932,8 @@ class PageSettings(QWidget):
         )
         if not target:
             return
-        destination = self._database_filename(target)
         try:
+            destination = self._database_filename(target)
             inspect_database(Path(source))
             copy_database_for_first_run(destination, snapshot_source=Path(source))
             self._persist_next_database(destination)

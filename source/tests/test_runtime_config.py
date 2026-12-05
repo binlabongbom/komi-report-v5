@@ -27,7 +27,7 @@ def test_runtime_settings_prefer_environment_over_local_toml(tmp_path):
         config_path=config_path,
     )
 
-    assert settings.app_home == Path("/from-environment")
+    assert settings.app_home == Path("/from-environment").absolute()
     assert settings.api_port == 9200
 
 
