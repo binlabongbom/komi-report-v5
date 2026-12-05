@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed inventory: preserved ingress contract plus dormant protected peer/epoch boundary and validation.
+# Reviewed inventory: protected peer boundary plus read-only attribution presentation and validation.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '56f34ed43ed240da2d8c428094e47eb31a89d0cdd4767295f9cab4133638478c'
+PROTECTED_INVENTORY_SHA256 = '354a527a8e83eddec46aee50fa4320e8dfebfe6fe6a61daa47ee21b0dfa65184'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

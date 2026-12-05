@@ -17,6 +17,7 @@
         "test_manual_diagrams.py",
         "test_monthly_history_bounds.py",
         "test_network_activity.py",
+        "test_attribution_status.py",
         "test_peer_evidence_origins.py",
         "test_peer_settings_history.py",
         "test_printer_report_roster.py",
@@ -41,7 +42,7 @@
         "test_web_user_names.py",
         "test_side_by_side_contract.py"
       ],
-      "expected_collected": 349
+      "expected_collected": 362
     },
     {
       "index": 1,

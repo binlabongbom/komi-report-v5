@@ -1,0 +1,61 @@
+name: V5.3 attribution status presentation validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-attribution-status]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-status:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify presentation-only scope and closed providers
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','3537cba70a80d632392052d3a72d22258fc6d45c','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert set(p)=={'source/services/attribution_status.py','source/services/network_activity.py','source/ui/network_activity.py'},p"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change' }
+          python -c "import sys; sys.path.insert(0,'source'); from services.collector_activation import collection_permitted; from services.roaming_admission import protected_scopes,verified_receipt; from services.attribution_status import verified_interval_witnesses; assert collection_permitted() is False and protected_scopes()==() and verified_receipt(None,None,None) is None and verified_interval_witnesses(None)==(); print('Schema, registration and meter writers unchanged; all production providers remain closed')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check source/services/attribution_status.py source/services/network_activity.py source/ui/network_activity.py source/tests/test_attribution_status.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Status lint failed' }
+      - name: Exercise native Qt locales, synthetic restart/rejoin and legacy readers
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir attribution-ci --files test_attribution_status.py test_network_activity.py test_computer_names.py test_peer_history_runtime.py test_report_language_switch.py test_report_ui_states.py test_roaming_collector_adapter_lab.py test_protected_peer_ingress.py test_import_worker.py test_legacy_user_identity.py
+          if ($LASTEXITCODE -ne 0) { throw 'Attribution status regressions failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('attribution-ci/results.json').read_text()); assert d['collected']==86 and d['counts']['passed']==86 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'readonly_presentation_proven':True,'real_persistent_witness_installed':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete status evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> attribution-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content attribution-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content attribution-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-attribution-status-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            attribution-ci/*.json
+            attribution-ci/*.xml
+            attribution-ci/*.log

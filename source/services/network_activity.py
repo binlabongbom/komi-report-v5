@@ -42,5 +42,7 @@ def load_network_activity(path, members):
                     AND d.amendment_id=a.amendment_id AND d.acknowledged_at IS NOT NULL)''', (member,)).fetchone()[0]
             queues[member] = {"web_pending": outgoing - acknowledged, "settings_pending": bool(pending_settings),
                               "amendments_pending": pending_amendments}
+        from services.attribution_status import load_attribution_status
+        attribution = load_attribution_status(conn)
     return {"queues": queues, "settings_reviews": len(reviews - ancestors), "slot_reviews": slot_reviews,
-            "computers": computers['members']}
+            "computers": computers['members'], "attribution": attribution}

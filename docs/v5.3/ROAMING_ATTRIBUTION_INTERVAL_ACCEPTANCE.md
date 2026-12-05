@@ -80,3 +80,9 @@ they do not prove this missing operator-visible feature.
 
 No code, schema, VM, printer, customer data, notification recipient, service,
 build, publication or runtime default was changed for this note.
+
+Successor presentation work is described in
+[ATTRIBUTION_STATUS_PRESENTATION.md](ATTRIBUTION_STATUS_PRESENTATION.md): a
+read-only TH/EN status block displays Unknown until a protected persistent
+witness can establish the bounds. Synthetic restart/rejoin presentation tests
+do not close the real persisted-interval/installed acceptance requirement above.

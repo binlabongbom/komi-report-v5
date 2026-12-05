@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWid
 from i18n import tr, apply_language
 from database import get_db_path
 from services.network_activity import load_network_activity
+from services.attribution_status import render_attribution_status, unavailable
 from widgets import btn
 
 
@@ -67,6 +68,12 @@ class NetworkActivityPanel(QWidget):
         self.shared_read.setTextFormat(Qt.TextFormat.PlainText)
         self.shared_read.setWordWrap(True)
         layout.addWidget(self.shared_read)
+        self._attribution_rows = [unavailable()]
+        self.attribution_status = QLabel(render_attribution_status(self._attribution_rows))
+        self.attribution_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.attribution_status.setProperty('i18n_data', True)
+        self.attribution_status.setWordWrap(True)
+        layout.addWidget(self.attribution_status)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["คอมพิวเตอร์", "รับ/ส่งข้อมูล", "เสร็จครบล่าสุด", "Web รอยืนยันรับ", "การตั้งค่า", "ฉบับแก้ไขรอรับ"])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -95,6 +102,11 @@ class NetworkActivityPanel(QWidget):
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet(text_styles.label('#64748B'))
         layout.addWidget(self.notice)
+
+    def _apply_i18n_visibility(self, _language):
+        # Existing application translation hook: rerender validated display data
+        # without probing, reading a file or treating translated text as evidence.
+        self.attribution_status.setText(render_attribution_status(self._attribution_rows))
 
     def bind_runtime(self, polling):
         if self.polling is polling:
@@ -177,12 +189,18 @@ class NetworkActivityPanel(QWidget):
         path, rows, total = self._request
         if path != str(get_db_path()):
             self._again = True
+            self._attribution_rows = [unavailable()]
+            self._apply_i18n_visibility(None)
         else:
             try:
                 data = future.result()
             except Exception:
                 self.summary.setText(tr("อ่านสถานะไม่สำเร็จ ข้อมูลเดิมยังแสดงอยู่ · กดตรวจสถานะอีกครั้ง", "Unable to load status. Previous data is still displayed. Check status again."))
+                self._attribution_rows = [unavailable()]
+                self._apply_i18n_visibility(None)
             else:
+                self._attribution_rows = data.get('attribution') or [unavailable()]
+                self._apply_i18n_visibility(None)
                 computers = data.get('computers', {})
                 active = self.polling.active_slots() if self.polling is not None else ()
                 self.local_read.setText(tr("การอ่านบนคอมนี้: {slots}", "Reading on this computer: {slots}").format(slots=", ".join(f"Slot {slot + 1}" for slot in active) if active else tr("ไม่มีงานอ่านอยู่", "No active reads")))
