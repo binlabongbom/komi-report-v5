@@ -343,9 +343,10 @@
         "test_v526_performance_contract.py",
         "test_v5_2_shared_contract_r2.py",
         "test_web_api.py",
-        "test_agent_readiness_retry.py"
+        "test_agent_readiness_retry.py",
+        "test_boot_task_contract.py"
       ],
-      "expected_collected": 373
+      "expected_collected": 396
     }
   ]
 }

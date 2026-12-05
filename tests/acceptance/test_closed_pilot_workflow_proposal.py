@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
 # Reviewed inventory: protected peer boundary plus read-only attribution presentation and validation.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '7c6e94140d7c8b449d96a2d66b458bf2b7270fad5020f7c5653f076c1c1dd1e2'
+PROTECTED_INVENTORY_SHA256 = 'aa19a5d0cb4b0776c0cbda8f15358928399991fa3aee6ca1f469a390bb52b30a'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
