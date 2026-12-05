@@ -934,6 +934,8 @@ def _write_user_sheet(
                     # A local account with usage but no price/counter evidence
                     # must keep the combined cost unavailable, not partial.
                     total_amounts.append(_subject_total_cost(breakdown, amounts))
+                elif complete and subject_raw:
+                    total_amounts.append(0.0)  # Verified zero, not absent evidence.
             for field, _label, category_field, operation in OPERATION_FIELDS:
                 available = any(getattr(breakdown, f"{operation}_available")
                                 for breakdown, _amounts in details)
