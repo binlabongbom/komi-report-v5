@@ -4,22 +4,8 @@ Existing peer registration remains necessary. A trusted authority provider is
 also necessary for every event, including replay. A peer-supplied receipt or an
 event hash alone is not proof. No production code imports this module.
 """
-from dataclasses import dataclass
-import hashlib
-
-from services.web_observations import _json, validate_event
-
-
-@dataclass(frozen=True)
-class LabAppendReceipt:
-    authority: str
-    scope: str
-    event_id: str
-    origin: str
-    observed_at: str
-    key: str
-    term: int
-    sequence: int
+from services.roaming_admission import AppendReceipt as LabAppendReceipt, receipt_matches
+from services.web_observations import validate_event
 
 
 class LabReceiptAdmission:
@@ -47,18 +33,7 @@ class LabReceiptAdmission:
             receipt = self.lookup(scope, event["id"])
         except (ConnectionError, TimeoutError, PermissionError):
             return False
-        if not isinstance(receipt, LabAppendReceipt):
-            return False
-        if (not self.authority or receipt.authority != self.authority
-                or receipt.scope != scope.document() or receipt.event_id != event["id"]
-                or (p.get("meter_epoch_id"), p["serial"]) != (scope.epoch_id, scope.serial)
-                or (receipt.origin, receipt.observed_at) != (p["origin"], p["observed_at"])
-                or p["observed_at"] != p["reading"]["collected_at"]
-                or type(receipt.key) is not str or not 1 <= len(receipt.key) <= 256
-                or any(type(n) is not int or n < 1 for n in (receipt.term, receipt.sequence))):
-            return False
-        expected_read_id = hashlib.sha256(_json([scope.document(), receipt.key]).encode()).hexdigest()
-        if p["read_id"] != expected_read_id:
+        if not receipt_matches(scope, event, receipt, self.authority):
             return False
         # The normal receive APIs call authorization inside their DB transaction
         # and again before commit. Recheck registration and scope after lookup.

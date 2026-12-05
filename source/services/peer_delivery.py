@@ -29,9 +29,11 @@ class PeerWebDelivery:
         with self.history.store._connection(write=True) as conn:
             for event, document in zip(events, documents):
                 self.history._allowed(member, event)
+                self.history._admit(conn, member, event)
                 WebObservationStore._insert(conn, event, document)
             for event in events:
                 self.history._allowed(member, event)
+                self.history._admit(conn, member, event)
         return {'event_ids': [event['id'] for event in events], 'committed': True}
 
 

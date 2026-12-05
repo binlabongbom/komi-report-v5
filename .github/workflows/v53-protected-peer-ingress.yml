@@ -1,0 +1,61 @@
+name: V5.3 protected peer ingress validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-protected-peer-ingress]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-validation:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install hash-locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify narrow production change and closed policy
+        run: |
+          python -c "import subprocess; paths=subprocess.check_output(['git','diff','--name-only','c6c30963d533703529661a352f9660c467a669ed','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert set(paths)=={'source/services/roaming_admission.py','source/services/peer_delivery.py','source/services/web_catchup.py','source/services/slot_epoch_exchange.py'}, paths"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change' }
+          python -c "import sys; sys.path.insert(0,'source'); from services.collector_activation import collection_permitted; from services.roaming_admission import protected_scopes,verified_receipt; assert collection_permitted() is False; assert protected_scopes()==(); assert verified_receipt(None,None,None) is None; print('schema/registration source unchanged; collection and authority provider remain closed')"
+          if ($LASTEXITCODE -ne 0) { throw 'Admission defaults changed' }
+          python -m ruff check source/services/roaming_admission.py source/services/peer_delivery.py source/services/web_catchup.py source/services/slot_epoch_exchange.py tools/lab/roaming_ingress_contract.py source/tests/test_protected_peer_ingress.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Lint failed' }
+      - name: Exercise real peer commits and legacy behavior with synthetic data
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir protected-ci --files test_protected_peer_ingress.py test_roaming_ingress_contract_lab.py test_roaming_collector_adapter_lab.py test_peer_delivery.py test_web_catchup.py test_peer_membership.py test_peer_network.py test_shared_billing.py test_live_meter_service.py test_copy_import_staging.py test_reader_jobs.py test_reader_election.py test_shared_web_read.py test_slot_epoch_exchange.py
+          if ($LASTEXITCODE -ne 0) { throw 'Protected peer regression failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('protected-ci/results.json').read_text()); assert d['collected']==184 and d['counts']['passed']==184 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'production_boundary_present':True,'production_policy_active':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> protected-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content protected-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content protected-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic test logs only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-protected-peer-ingress-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            protected-ci/*.json
+            protected-ci/*.xml
+            protected-ci/*.log

@@ -70,6 +70,12 @@ class SlotEpochExchange:
                     raise ValueError("Conflicting stored slot decision")
                 self._allowed(member, epoch)
                 return epoch["id"]
+            from services.roaming_admission import protected_scopes, require_epoch_policy
+            if protected_scopes():
+                current = self.store._head(conn, doc['baseline_event']['payload']['slot'])
+                require_epoch_policy(doc['baseline_event'],
+                    parent['document']['baseline_event'] if parent else None,
+                    self.store._epoch(conn, current)['document']['baseline_event'] if current else None)
             # Parent first: a v2 reset boundary declares the parent epoch.
             for event in bundle["parent_evidence"]:
                 WebObservationStore._insert(conn, event, validate_event(event))
@@ -123,6 +129,10 @@ class SlotEpochExchange:
             raise ValueError("Active slot decision changed; refresh before adoption")
         if head == epoch_id:
             return epoch_id
+        from services.roaming_admission import protected_scopes, require_epoch_policy
+        if protected_scopes():
+            require_epoch_policy(epoch['document']['baseline_event'],
+                self.store._epoch(conn, head)['document']['baseline_event'] if head else None)
         chain, cursor = [], epoch
         while cursor["id"] != head:
             chain.append(cursor)
