@@ -1,0 +1,75 @@
+name: V5.3 public release-input dry-run
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-release-input-readiness]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-input-readiness:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            source/requirements-windows-x64.lock.txt
+            source/requirements-dev.lock.txt
+      - name: Preserve runtime, schema, build and authority contracts
+        run: |
+          git diff --exit-code 359d30fe849b8a50e24e7acea78cb48c6972efb5 HEAD -- source packaging/windows web tools/issuer tools/lab tools/updates .github/workflows/windows-installer-candidate.yml .github/workflows/desktop-regression.yml .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime/schema/issuer/build/signing or installer workflow change' }
+      - name: Install locked validation dependencies only
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked validation dependencies failed' }
+          python -m ruff check tools/acceptance/release_input_readiness.py tests/acceptance --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Validation lint failed' }
+      - name: Test public-input refusal and existing read-only acceptance kit
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-readiness-ci'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          python -B -m unittest discover -s tests/acceptance -v *> "$evidence/tests.log"
+          $testExit = $LASTEXITCODE
+          Get-Content "$evidence/tests.log"
+          if ($testExit -ne 0) { throw 'Public/read-only fixture tests failed' }
+      - name: Run exact-head dry-run without reading repository variables or secrets
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-readiness-ci'
+          $report = Join-Path $env:RUNNER_TEMP 'komi-public-release-readiness.json'
+          python -B tools/acceptance/release_input_readiness.py --output $report
+          if ($LASTEXITCODE -ne 2) { throw 'Readiness did not return HOLD' }
+          Copy-Item -LiteralPath $report -Destination "$evidence/readiness.json"
+          $d = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($d.decision -ne 'HOLD' -or $d.accepted -or $d.build_authorized -or $d.installer_built -or $d.installed_proof -or $d.native_apply_enabled -ne $false -or $d.collector_enabled -ne $false) { throw 'Readiness overclaimed release permission' }
+          if ($d.builder_preflight.source_commit -ne $env:GITHUB_SHA -or $d.builder_preflight.source_state -ne 'clean' -or !$d.builder_preflight.windows_x64_host -or !$d.builder_preflight.metadata_contract_ready) { throw 'Source-only preflight did not verify this Windows revision' }
+          if ($d.builder_preflight.blockers.Count -ne 1 -or $d.builder_preflight.blockers[0] -ne 'authorized_public_issuer_bundle_required') { throw 'Unexpected missing-input preflight result' }
+          if ($d.emergency_issuer.format_valid -or $d.emergency_issuer.authorization -ne 'not_established' -or $d.workflow.safe_to_dispatch_as_dry_run -or !$d.workflow.installer_lab_present) { throw 'Public/workflow boundary mismatch' }
+          $global:LASTEXITCODE = 0
+          python tools/ci/verify_side_by_side_source.py --output "$evidence/source-contract.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Existing side-by-side source contract failed' }
+      - name: Keep public metadata and fixture evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-release-input-readiness-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/komi-readiness-ci/

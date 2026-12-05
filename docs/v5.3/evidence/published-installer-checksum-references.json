@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "checked_at": "2026-12-05 10:15:40 UTC",
+  "authority": "GitHub Release API metadata only; not downloaded bytes, code-signing approval or installed evidence",
+  "versions": {
+    "5.2.12": {
+      "release_id": 396430261,
+      "tag": "v5.2.12",
+      "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.12",
+      "immutable": true,
+      "prerelease": false,
+      "published_at": "2026-09-25T09:35:57Z",
+      "installer_assets": [
+        {
+          "id": 587885219,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe",
+          "bytes": 111577265,
+          "sha256": "c8ce15c8503ac2f4a95293ae56003980f16ea08ad32052a2ef530b83d1129543",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 587884787,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe",
+          "bytes": 111581886,
+          "sha256": "fb017e422432914043ac3ed9ca03edb529f285cec0757cf47e32757b0a9f7fc4",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "checksum_documents": [
+        {
+          "id": 588011517,
+          "name": "SHA256SUMS.txt",
+          "bytes": 1540,
+          "document_sha256": "2276483c92ffa15533991b16623cd442cf0106323a676bb83255c252da3a8776",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/SHA256SUMS.txt",
+          "contents_read_back": false
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "installed_build_matched": false
+    },
+    "5.2.17": {
+      "release_id": 449714451,
+      "tag": "v5.2.17",
+      "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.17",
+      "immutable": true,
+      "prerelease": true,
+      "published_at": "2026-11-18T08:46:57Z",
+      "installer_assets": [
+        {
+          "id": 762617622,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe",
+          "bytes": 111807926,
+          "sha256": "e1340af900eec8aecd39d956a27cf6bd39c13346e92ed3044f1256b31c5f280e",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 762629529,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe",
+          "bytes": 111797031,
+          "sha256": "3de78288613e458dadeec6c7cbb8e6ced2d6c0e791d3b3fc29ab580d7ccaa278",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "checksum_documents": [
+        {
+          "id": 762629537,
+          "name": "CHECKSUMS.sha256",
+          "bytes": 239,
+          "document_sha256": "17a47e9d4de33e09b354c54fdbc5240abfb32693990cfdb61d5364725395e9ed",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/CHECKSUMS.sha256",
+          "contents_read_back": false
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "installed_build_matched": false
+    }
+  }
+}

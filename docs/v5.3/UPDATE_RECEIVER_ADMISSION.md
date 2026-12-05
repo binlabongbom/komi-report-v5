@@ -6,6 +6,10 @@ There is no new download/import route, endpoint or installer runner. It prepares
 verified local bytes and a preview backup; the desktop still supplies no native
 apply adapter. Application version and database schema are unchanged.
 
+The current side-by-side 5.3 receiver accepts only the 5.3 product/release line;
+5.2.x uses separate-install/copy staging, not this native update channel. See
+[SIDE_BY_SIDE_CONTRACT.md](SIDE_BY_SIDE_CONTRACT.md).
+
 ## Authority and default state
 
 `TRUSTED_POLICY_SHA256` remains `None`. No policy, receipt key, publisher or source
@@ -58,7 +62,7 @@ The body has exactly the following fields:
 | Field | Binding/check |
 | --- | --- |
 | `schema` | `komi.update-admission.v1` |
-| `product`, `platform` | `KOMI Report V5`, `windows-x64` |
+| `product`, `platform` | `KOMI Report V5.3`, `windows-x64` |
 | `ring` | Exact trusted policy ring |
 | `decision` | `approved_for_preparation` |
 | `receipt_id` | 32 lower-case hex characters |
