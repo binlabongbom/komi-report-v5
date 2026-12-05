@@ -170,7 +170,7 @@
         "test_web_port.py",
         "test_windows_boot_collector.py"
       ],
-      "expected_collected": 467
+      "expected_collected": 468
     },
     {
       "index": 4,

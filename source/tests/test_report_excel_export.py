@@ -518,3 +518,28 @@ def test_excel_cell_writer_preserves_program_authored_formula():
 
     assert cell.value == "=SUM(1,2)"
     assert cell.data_type == "f"
+
+
+def test_raw_columns_allocate_only_for_distinct_raw_keys_and_keep_first_witness(monkeypatch):
+    from services import report_excel_export as excel
+    day = date(2026, 7, 1)
+    first = _raw(day, slot=0, serial='A', name='First', field='print', label='Print', delta=1)
+    changed_name = replace(first, device_name_snapshot='Later')
+    replacement = replace(first, device_serial_snapshot='B', device_name_snapshot='Replacement')
+    other_slot = replace(first, device_slot=1, device_name_snapshot='Other slot')
+    unknown_a = replace(first, device_slot=2, device_serial_snapshot='', device_name_snapshot='Unknown A')
+    unknown_b = replace(unknown_a, device_name_snapshot='Unknown B')
+    records = (first, changed_name, replacement, other_slot, unknown_a, unknown_b) * 20
+    devices = (DeviceConfig(0, 'Configured later', '192.0.2.1', serial='A'),
+               DeviceConfig(2, 'Configured only', '192.0.2.2', serial='C'))
+    actual_type, allocations = excel._DeviceColumn, []
+    def counted(**values):
+        allocations.append(values)
+        return actual_type(**values)
+    monkeypatch.setattr(excel, '_DeviceColumn', counted)
+    columns = excel._raw_device_columns(records, devices)
+    assert [c.key for c in columns] == [(0, 'serial:a'), (0, 'serial:b'), (1, 'serial:a'),
+        (2, 'serial:c'), (2, 'unknown:2:unknown a'), (2, 'unknown:2:unknown b')]
+    assert columns[0].label == 'Slot 1 · First · ••••A'
+    assert columns[1].label == 'Slot 1 · Replacement · ••••B'
+    assert len(allocations) == 5 + len(devices)

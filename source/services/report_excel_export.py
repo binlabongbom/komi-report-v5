@@ -462,6 +462,8 @@ def _raw_device_columns(
     columns: dict[tuple[int, str], _DeviceColumn] = {}
     for record in records:
         key = _raw_device_key(record)
+        if key in columns:
+            continue  # Keep the first raw witness without recreating its label.
         name = record.device_name_snapshot or f"MFP {record.device_slot + 1}"
         serial_suffix = _masked_serial(record.device_serial_snapshot)
         columns.setdefault(
