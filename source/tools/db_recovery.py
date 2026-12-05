@@ -244,7 +244,61 @@ def main() -> int:
     history_parser.add_argument("--kind", choices=("device", "user", "track", "account", "public"), default="device")
     history_parser.add_argument("--subject-id", default="")
     history_parser.add_argument("--epoch")
+    for command in ("preview-copy-stage", "stage-copy-import"):
+        stage_parser = subparsers.add_parser(command, help="Review or create a new inactive staging copy")
+        stage_parser.add_argument("--source-root", required=True, type=Path)
+        stage_parser.add_argument("--database", required=True)
+        stage_parser.add_argument("--provenance", required=True)
+        stage_parser.add_argument("--sanitized-copy", action="store_true")
+        if command == "stage-copy-import":
+            stage_parser.add_argument("--destination", required=True, type=Path)
+            stage_parser.add_argument("--expected-inventory-sha256", required=True)
+            stage_parser.add_argument("--expected-snapshot-sha256", required=True)
+            stage_parser.add_argument("--expected-source-state-sha256", required=True)
+            stage_parser.add_argument("--expected-schema-contract-sha256", required=True)
+            stage_parser.add_argument("--confirm-new-staging", action="store_true")
+    for command in ("inspect-copy-stage", "recover-copy-stage", "inspect-pending-copy", "discard-pending-copy"):
+        stage_parser = subparsers.add_parser(command)
+        stage_parser.add_argument("--root", required=True, type=Path)
+        if command == "recover-copy-stage":
+            stage_parser.add_argument("--destination", required=True, type=Path)
+            stage_parser.add_argument("--confirm-new-staging", action="store_true")
+        if command == "discard-pending-copy":
+            stage_parser.add_argument("--confirm-discard-owned", action="store_true")
     args = parser.parse_args()
+    if args.command in {"preview-copy-stage", "stage-copy-import", "inspect-copy-stage", "recover-copy-stage", "inspect-pending-copy", "discard-pending-copy"}:
+        if not __package__:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from services.copy_import import (preview_copy, plan_record, stage_copy, inspect_staging,
+                                          recover_source_copy, inspect_pending, discard_pending)
+        from services.history_preview_model import CopySelection
+        from services.import_preview import PreviewBlocked
+        try:
+            if args.command in {"preview-copy-stage", "stage-copy-import"}:
+                if args.command == "stage-copy-import" and not args.confirm_new_staging:
+                    raise PreviewBlocked("new_staging_confirmation_required")
+                plan = preview_copy(CopySelection(args.source_root, args.database, args.provenance), acknowledged=args.sanitized_copy)
+                result = plan_record(plan)
+                if args.command == "stage-copy-import":
+                    for key in ("inventory_sha256", "snapshot_sha256", "source_state_sha256", "schema_contract_sha256"):
+                        if result[key] != getattr(args, "expected_" + key):
+                            raise PreviewBlocked("reviewed_copy_or_contract_changed")
+                    result = stage_copy(plan, args.destination, confirmed=True)
+            elif args.command == "inspect-copy-stage":
+                result = inspect_staging(args.root)
+            elif args.command == "recover-copy-stage":
+                result = recover_source_copy(args.root, args.destination, confirmed=args.confirm_new_staging)
+            elif args.command == "inspect-pending-copy":
+                result = inspect_pending(args.root)
+            else:
+                result = discard_pending(args.root, confirmed=args.confirm_discard_owned)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError, RuntimeError, sqlite3.Error):
+            error = sys.exc_info()[1]
+            code = str(error) if isinstance(error, PreviewBlocked) else "copy_staging_operation_failed"
+            print(json.dumps({"status":"blocked", "issues":[code], "database_activated":False}))
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 2 if result["status"] == "interrupted_staging" else 0
     if args.command in {"preview-import", "history-preview"}:
         # Support the existing packaged `python source/tools/db_recovery.py`
         # entry point. Never add the selected old data/source directory.

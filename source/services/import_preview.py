@@ -206,7 +206,7 @@ def write_report(output, report):
     (output / "preview.html").write_text(body, encoding="utf8")
 
 
-def preview_import(source_root, database, provenance, output, *, sanitized_copy=False, _inspect_snapshot=None):
+def preview_import(source_root, database, provenance, output, *, sanitized_copy=False, _inspect_snapshot=None, _consume_snapshot=None):
     """Retain metadata only. The input must be a disposable sanitized copy.
 
     A fixture record is an internally checked claim, never installed provenance,
@@ -309,6 +309,11 @@ def preview_import(source_root, database, provenance, output, *, sanitized_copy=
             if _inspect_snapshot is not None:
                 with closing(readonly(snapshot)) as inspected:
                     report["inspection"] = _inspect_snapshot(inspected, snapshot)
+            if _consume_snapshot is not None:
+                # Built-in staging adapter only. No CLI-supplied code or path
+                # callback; caller may retain copies, never modify this snapshot.
+                _consume_snapshot(snapshot, raw, report)
+            if _inspect_snapshot is not None or _consume_snapshot is not None:
                 if read_file(snapshot)["sha256"] != result["sha256"]:
                     raise PreviewBlocked("inspection_changed_snapshot")
         report["status"] = "preview_complete"

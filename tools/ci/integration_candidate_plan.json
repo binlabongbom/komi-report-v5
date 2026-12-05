@@ -11,6 +11,8 @@
         "test_archive_recovery.py",
         "test_billing_repricing.py",
         "test_common_dialogs.py",
+        "test_copy_import_payload.py",
+        "test_copy_import_staging.py",
         "test_counter_evidence_consistency.py",
         "test_frozen_report_prices.py",
         "test_import_preview.py",
@@ -40,7 +42,7 @@
         "test_v5_2_runtime.py",
         "test_web_port.py"
       ],
-      "expected_collected": 386
+      "expected_collected": 437
     },
     {
       "index": 1,

@@ -85,6 +85,7 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 RUNTIME_TOOL_FILES = (
     "__init__.py",
     "check_parser.py",
+    "copy_import_worker.py",
     "db_recovery.py",
     "default_profiles.json",
     "edition_smoke.py",

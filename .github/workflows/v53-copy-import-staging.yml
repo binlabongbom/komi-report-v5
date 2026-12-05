@@ -1,0 +1,54 @@
+name: V5.3 inactive copy import staging
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-copy-import-staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Preserve schema, activation, UI and packaging definitions
+        run: |
+          git diff --exit-code 610a67fe892891910168983b9ca24532f04bea43 HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/activation/UI/packaging change' }
+      - name: Install locked test dependencies and check runtime code
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check source/tests/test_copy_import_staging.py source/tests/test_copy_import_payload.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Staging tests lint failed' }
+      - name: Test inactive copies and existing preview, report and recovery entry points
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-copy-stage-ci" --files test_copy_import_staging.py test_copy_import_payload.py test_import_preview.py test_history_preview.py test_history_preview_ui.py test_historical_upgrade_baselines.py test_upgrade_524_baseline.py test_archive_recovery.py test_report_excel_export.py test_report_wal_account_evidence.py test_integration_candidate.py test_prebuild_pilot_contracts.py
+          if ($LASTEXITCODE -ne 0) { throw 'Inactive copy import regression failed' }
+      - name: Retain synthetic test evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-copy-import-staging-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/komi-copy-stage-ci/
