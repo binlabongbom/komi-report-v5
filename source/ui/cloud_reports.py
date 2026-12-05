@@ -1545,6 +1545,7 @@ class CloudReportsWidget(QWidget):
         legacy_history: Iterable | None = None,
         raw_counter_records: Iterable | None = None,
         category_costs: Iterable = (),
+        category_costs_gross: Iterable = (),
         period: tuple[str, str] | None,
         last_sync_at: str | None,
         usage_meter_baselines: Iterable | None = None,
@@ -1581,6 +1582,7 @@ class CloudReportsWidget(QWidget):
         self._legacy_history = tuple(legacy_history or ())
         self._raw_counter_records = tuple(raw_counter_records or ())
         self._category_costs = tuple(category_costs)
+        self._category_costs_gross = tuple(category_costs_gross)
         self._usage_meter_baselines = tuple(usage_meter_baselines or ())
         self._legacy_usage_records = build_legacy_usage_intervals(self._legacy_history)
         self._period = period
@@ -1892,8 +1894,18 @@ class CloudReportsWidget(QWidget):
                 self.legacy_history_table.setItem(row_index, column, item)
 
     def _build_user_rows(self) -> None:
-        prepared = self._prepared_models.get("users")
-        self._user_rows = list(prepared if prepared is not None else build_user_rows(self._subjects, self._raw_counter_records, category_costs=getattr(self, "_category_costs", ())))
+        net = self.include_waste_adjustment()
+        prepared = self._prepared_models.get("users" if net else "users_gross")
+        if not net and prepared is None and "users" in self._prepared_models:
+            # Older prepared payloads have no gross proof. Retain observed
+            # identities/pages, but do not relabel their net money as gross.
+            prepared = tuple(dict(row, by_slot={slot: dict(values, cost=0.0,
+                cost_available=values['total'] == 0 and values['cost_available'])
+                for slot, values in row['by_slot'].items()})
+                for row in self._prepared_models["users"])
+        costs = getattr(self, "_category_costs" if net else "_category_costs_gross", ())
+        self._user_rows = list(prepared if prepared is not None else build_user_rows(
+            self._subjects, self._raw_counter_records, category_costs=costs))
         public_rows = self._prepared_models.get("public_users")
         if public_rows is None:
             # A prepared user model may arrive without its source subjects.
@@ -2643,6 +2655,7 @@ class CloudReportsWidget(QWidget):
         self._render_overview()
         self._render_printers()
         if self.users_page is not None:
+            self._build_user_rows()
             self._render_users()
         self._render_usage()
 

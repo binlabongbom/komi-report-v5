@@ -471,6 +471,8 @@ class PageHistoryV5(PageHistory):
         from services.report_excel_export import build_daily_category_costs
         self.report_center.set_data(
             category_costs=build_daily_category_costs(daily_records) if active_tab == 1 and subjects else (),
+            category_costs_gross=build_daily_category_costs(daily_records, include_waste_adjustment=False)
+                if active_tab == 1 and subjects else (),
             records=selected_records,
             daily_records=daily_records,
             usage_daily_records=usage_daily_records,

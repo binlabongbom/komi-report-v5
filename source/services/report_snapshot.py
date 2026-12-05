@@ -130,9 +130,12 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
     baselines = read("baselines", lambda: tuple(load_usage_meter_baselines(slots))) if index == 3 else ()
     devices = read("devices", lambda: tuple(repository.list(enabled_only=False)))
     category_costs = ()
+    category_costs_gross = ()
     if index == 1 and subjects:
         from services.report_excel_export import build_daily_category_costs
         category_costs = read("user_costs", lambda: build_daily_category_costs(daily), selected)
+        category_costs_gross = read("user_costs_gross", lambda: build_daily_category_costs(
+            daily, include_waste_adjustment=False), selected)
     models = {}
     if index in {0, 2}:
         models["printers"] = read("printer_model", lambda: build_printer_rows(selected_monthly or daily, devices), selected)
@@ -145,8 +148,11 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
             # thousands of temporary Counter rows in either snapshot cache.
             counters = (load_user_counter_history(slots, period_start=start, period_end=end, incremental=True)
                         if index == 1 and subjects else ())
-            return build_user_rows(subjects, counters, category_costs=category_costs, cancelled=cancelled)
-        models["users"] = read(("user_model", index), prepare_users, selected)
+            return {
+                "users": build_user_rows(subjects, counters, category_costs=category_costs, cancelled=cancelled),
+                "users_gross": build_user_rows(subjects, counters, category_costs=category_costs_gross, cancelled=cancelled),
+            }
+        models.update(read(("user_model", index), prepare_users, selected))
     if index == 1:
         def prepare_public_users():
             return build_public_user_rows(daily, devices, subjects=subjects, cancelled=cancelled)
@@ -159,6 +165,7 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
         records=selected_monthly or daily, daily_records=daily, usage_daily_records=usage_daily,
         chart_daily_records=chart_daily,
         monthly_records=monthly, subjects=subjects, devices=devices, legacy_history=legacy,
-        category_costs=category_costs, raw_counter_records=raw, usage_meter_baselines=baselines, period=selected, last_sync_at=last_sync,
+        category_costs=category_costs, category_costs_gross=category_costs_gross,
+        raw_counter_records=raw, usage_meter_baselines=baselines, period=selected, last_sync_at=last_sync,
         prepared_models=MappingProxyType(models),
     )))
