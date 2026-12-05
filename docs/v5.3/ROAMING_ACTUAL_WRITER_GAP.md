@@ -116,3 +116,7 @@ rollout change, not a bounded correction to this local test-only slice.
 
 No VM103/105 operations, hardware, customer snapshots or production network
 were used for this review. No installed or physical cutover acceptance claimed.
+
+For the subsequent bounded proof at the real collector boundary, see
+[fenced collector lab](ROAMING_FENCED_COLLECTOR_LAB.md). It reuses the durable
+authority without production wiring; the installed one-writer gate remains HOLD.

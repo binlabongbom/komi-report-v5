@@ -35,6 +35,16 @@ def initialize(directory, *, witness_directory=None):
 
 @contextmanager
 def open_authority(directory, authorized, *, web_targets=None, witness_directory=None):
+    # One active registered scope per company/device/epoch. Two settings/Slot
+    # aliases must not obtain independent leases for the same physical history.
+    identities = set()
+    for document in web_targets or {}:
+        from services.reader_jobs import ReadScope
+        scope = ReadScope(**json.loads(document))
+        identity = (scope.company_id, scope.serial, scope.epoch_id)
+        if scope.document() != document or identity in identities:
+            raise ValueError("Overlapping or noncanonical Web authority scopes")
+        identities.add(identity)
     witness = RestoreWitness(directory, witness_directory)
     with locked(directory), locked(witness.directory) as owner:
         witness.owner = owner
@@ -160,13 +170,13 @@ class _DurableAuthority:
         return event
 
 
-def serve(directory, control, members, scope):
+def serve(directory, control, members, scope, web_targets=None):
     """Serve inherited one-way OS pipes. Never listen on a network interface."""
     endpoints = {control[0]: (None, control[1])}
     for member, (incoming, outgoing) in members:
         endpoints[incoming] = member, outgoing
     try:
-        with open_authority(directory, [(member, scope) for member, _ in members]) as authority:
+        with open_authority(directory, [(member, scope) for member, _ in members], web_targets=web_targets) as authority:
             control[1].send_bytes(canonical({"ready": True}))
             while control[0] in endpoints:
                 for connection in wait(endpoints):

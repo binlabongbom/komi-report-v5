@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed inventory: 61f25d4d plus test-only multi-process Roaming characterization/CI.
+# Reviewed inventory: 9003b450 plus fixture-only fenced collector adapter/tests/CI.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '1987f634248c5b9199c7944a43aa27496a439e9402b30e5863df20520e74eee5'
+PROTECTED_INVENTORY_SHA256 = '938a2dcb9b6cebc99dd025b143c2809bf79650bd7733129898805e37c872f520'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

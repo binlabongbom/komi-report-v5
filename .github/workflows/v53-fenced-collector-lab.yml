@@ -1,0 +1,61 @@
+name: V5.3 fenced collector adapter lab
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-fenced-collector-lab]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-lab:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked synthetic test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+      - name: Check unchanged runtime and closed admission
+        run: |
+          git diff --exit-code 9003b45089a9d7dcca487871297f69ec469524a1 HEAD -- source ':!source/tests'
+          if ($LASTEXITCODE -ne 0) { throw 'Production source changed' }
+          python -c "import sys; sys.path.insert(0,'source'); from services.collector_activation import collection_permitted; assert collection_permitted() is False"
+          if ($LASTEXITCODE -ne 0) { throw 'Production collection gate changed' }
+          python -m ruff check tools/lab/roaming_collector_adapter.py tools/lab/roaming_authority.py source/tests/test_roaming_collector_adapter_lab.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Lab lint failed' }
+      - name: Run actual collector boundary and existing authority regressions
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir fenced-ci --files test_roaming_collector_adapter_lab.py test_shared_web_read.py test_reader_election.py test_reader_jobs.py test_roaming_fencing_lab.py test_roaming_durable_lab.py test_roaming_restore_witness.py test_roaming_mtls_lab.py test_background_polling.py
+          if ($LASTEXITCODE -ne 0) { throw 'Fenced collector lab failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('fenced-ci/results.json').read_text()); assert d['collected']==84 and d['counts']['passed']==84 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'fenced_lab_adapter_proven':True,'production_runtime_wired':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete lab evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> fenced-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content fenced-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content fenced-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic logs only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-fenced-collector-lab-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            fenced-ci/*.json
+            fenced-ci/*.xml
+            fenced-ci/*.log
