@@ -118,6 +118,15 @@ summary explicitly records installed_lab_proven=false and client_go=false.
 Final run URL, actual counts, skip reasons and artifact digests belong in the
 handoff. GitHub-reported artifact digests are not a separate ZIP readback.
 
+The first integrated run (`47494136116`, head `1c406ede`) exposed a CI-only
+orchestration error: acceptance evidence inside the checkout correctly triggered
+`clean_committed_source_required` at preflight. Root fixtures (32), metadata (16)
+and Windows Web (21 plus TypeScript) had passed; the whole run is still failed.
+The bounded follow-up moves evidence to RUNNER_TEMP, preserves the clean-source
+guard and records each skipped Windows node/reason. An actual metadata CLI
+reproduction on Cloud shows that untracked evidence alone adds that blocker;
+removing it restores the original clean state. This is not an app/schema fix.
+
 ## Go/no-go before a private pilot installer
 
 1. Review successful exact-head desktop union, Windows Web/TypeScript, root kit,

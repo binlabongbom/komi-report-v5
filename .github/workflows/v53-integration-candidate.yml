@@ -52,6 +52,8 @@ jobs:
         run: |
           python tools/ci/run_integration_candidate.py --shard ${{ matrix.shard }} --output candidate-ci
           if ($LASTEXITCODE -ne 0) { throw 'Desktop partition failed' }
+          python -c "import json, xml.etree.ElementTree as ET; from pathlib import Path; p=Path('candidate-ci/shard-${{ matrix.shard }}'); d=json.loads((p/'results.json').read_text()); s=[{'nodeids':r['planned_nodeids'], 'reasons':[n.attrib.get('message', '') for n in ET.parse(p/('batch-%03d.xml' % r['batch'])).findall('.//skipped')]} for r in d['results'] if r['outcomes']['counts'].get('skipped')]; result={'source_commit':d['source_commit'], 'skipped_cases':s}; (p/'skip-summary.json').write_text(json.dumps(result, indent=2)); print(json.dumps(result))"
+          if ($LASTEXITCODE -ne 0) { throw 'Skip evidence could not be retained' }
       - name: Preserve partition evidence
         if: always()
         uses: actions/upload-artifact@v7.0.1
@@ -142,25 +144,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected application, schema, test selection, safety, toolchain or packaging change' }
       - name: Exercise root-level acceptance CLI and read-only metadata fixtures
         run: |
-          New-Item -ItemType Directory -Path acceptance-kit-ci | Out-Null
-          python -m unittest discover -s tests/acceptance -v *> acceptance-kit-ci/tests.log
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          python -m unittest discover -s tests/acceptance -v *> "$evidence/tests.log"
           $testExit = $LASTEXITCODE
-          Get-Content acceptance-kit-ci/tests.log
+          Get-Content "$evidence/tests.log"
           if ($testExit -ne 0) { throw 'Acceptance kit fixtures failed' }
-          python tools/acceptance/windows_acceptance.py init --workspace acceptance-kit-ci/dry-run --mode dry_run
+          python tools/acceptance/windows_acceptance.py init --workspace "$evidence/dry-run" --mode dry_run
           if ($LASTEXITCODE -ne 0) { throw 'Workspace creation failed' }
-          python tools/acceptance/windows_acceptance.py make-fixture --workspace acceptance-kit-ci/dry-run
+          python tools/acceptance/windows_acceptance.py make-fixture --workspace "$evidence/dry-run"
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture creation failed' }
-          python tools/acceptance/windows_acceptance.py inspect-fixture --workspace acceptance-kit-ci/dry-run --database acceptance-kit-ci/dry-run/data/synthetic-v7.sqlite3 --source-release synthetic-v7 --sanitized-copy --output acceptance-kit-ci/counts.json
+          python tools/acceptance/windows_acceptance.py inspect-fixture --workspace "$evidence/dry-run" --database "$evidence/dry-run/data/synthetic-v7.sqlite3" --source-release synthetic-v7 --sanitized-copy --output "$evidence/counts.json"
           if ($LASTEXITCODE -ne 0) { throw 'Read-only snapshot failed' }
-          python tools/acceptance/windows_acceptance.py check --record acceptance-kit-ci/dry-run/simulated-record.json --output acceptance-kit-ci/dry-result.json
+          python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/simulated-record.json" --output "$evidence/dry-result.json"
           if ($LASTEXITCODE -ne 0) { throw 'Dry-run validation failed' }
-          python tools/acceptance/windows_acceptance.py check --record acceptance-kit-ci/dry-run/record.json --output acceptance-kit-ci/pending-result.json
+          python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/record.json" --output "$evidence/pending-result.json"
           if ($LASTEXITCODE -ne 2) { throw 'Pending evidence did not fail closed' }
-          git rev-parse HEAD | Out-File -Encoding utf8 acceptance-kit-ci/source-sha.txt
+          git rev-parse HEAD | Out-File -Encoding utf8 "$evidence/source-sha.txt"
       - name: Check metadata and closed Update build profile without building
         run: |
-          python tools/ci/run_prebuild_contracts.py --output acceptance-kit-ci/metadata
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
+          python tools/ci/run_prebuild_contracts.py --output "$evidence/metadata"
           if ($LASTEXITCODE -ne 0) { throw 'Metadata-only regression failed' }
           if ($env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE) { throw 'Negative preflight must have no real issuer build input' }
           Push-Location source
@@ -168,13 +172,17 @@ jobs:
             python -m tools.version_gate
             if ($LASTEXITCODE -ne 0) { throw 'Version metadata mismatch' }
             $closed = python -m tools.build_windows_rc --closed-update-pilot --preflight-only --virtualized
-            if ($LASTEXITCODE -ne 0) { throw 'Closed source-only preflight failed' }
-            $closed | Out-File -Encoding utf8 ../acceptance-kit-ci/closed.json
+            $closedExit = $LASTEXITCODE
+            $closed | Out-File -Encoding utf8 "$evidence/closed.json"
+            $closed | Write-Output
+            if ($closedExit -ne 0) { throw 'Closed source-only preflight failed' }
             $report = $closed | ConvertFrom-Json
             if (!$report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.native_installed_uat_proven) { throw 'Source preflight overclaimed acceptance' }
             $unified = python -m tools.build_windows_rc --closed-update-pilot --unified --preflight-only --virtualized
-            if ($LASTEXITCODE -ne 2) { throw 'Missing real issuer input did not hold Unified readiness' }
-            $unified | Out-File -Encoding utf8 ../acceptance-kit-ci/unified-hold.json
+            $unifiedExit = $LASTEXITCODE
+            $unified | Out-File -Encoding utf8 "$evidence/unified-hold.json"
+            $unified | Write-Output
+            if ($unifiedExit -ne 2) { throw 'Missing real issuer input did not hold Unified readiness' }
             $report = $unified | ConvertFrom-Json
             if ($report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.blockers -notcontains 'authorized_public_issuer_bundle_required') { throw 'Unified preflight did not fail closed' }
           } finally { Pop-Location }
@@ -187,14 +195,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            acceptance-kit-ci/tests.log
-            acceptance-kit-ci/source-sha.txt
-            acceptance-kit-ci/counts.json
-            acceptance-kit-ci/dry-result.json
-            acceptance-kit-ci/pending-result.json
-            acceptance-kit-ci/metadata/
-            acceptance-kit-ci/closed.json
-            acceptance-kit-ci/unified-hold.json
+            ${{ runner.temp }}/komi-integrated-acceptance/tests.log
+            ${{ runner.temp }}/komi-integrated-acceptance/source-sha.txt
+            ${{ runner.temp }}/komi-integrated-acceptance/counts.json
+            ${{ runner.temp }}/komi-integrated-acceptance/dry-result.json
+            ${{ runner.temp }}/komi-integrated-acceptance/pending-result.json
+            ${{ runner.temp }}/komi-integrated-acceptance/metadata/
+            ${{ runner.temp }}/komi-integrated-acceptance/closed.json
+            ${{ runner.temp }}/komi-integrated-acceptance/unified-hold.json
 
   completeness:
     if: always()
