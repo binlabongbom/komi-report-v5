@@ -1,0 +1,181 @@
+# Integrated 5.3.0 readiness review
+
+This review freezes runtime at GitHub `663ddf75a4af7d362360d9baaee92ddb8a26c9e7`
+on a separate `codex/komi-v5.3-integrated-readiness` branch. Only CI and review
+documentation change. No installer, executable, Web production build, release,
+publisher, activation, real VM, printer, customer database or credential is
+operated. A passing source regression permits review of the next gate; it does
+not grant installed-lab acceptance, a private build authorization or client GO.
+
+## Exact integration and schema evidence
+
+[Source proof](evidence/integrated-readiness-source.json) records full commit,
+tree, critical Git blob and SHA-256 identities, pinned historical source refs
+and connected GitHub compare results. The remote base tree is
+`864e77a15929e09ce6193be6158e6e73ffed0caa`. The tested local equivalent is
+`ce93cc8206d4872c183979c8db7e21a87d0dc0c3`; its only extra inherited file is
+`WINDOWS_RELEASE_READINESS_CHECKLIST.md`. A temporary Git index excluding that
+one document proves the complete remote tree; the real index and file are kept.
+
+For every row below GitHub reports the named base as merge base, status ahead,
+and behind=0. This proves inclusion, not that every old implementation remained
+unchanged or that an integrated feature is installed. Current behavior is tested
+by the complete same-head regression rather than inferred from commit subjects.
+
+| Included milestone | Verified ancestor | Commits ahead at 663ddf75 |
+| --- | --- | --- |
+| Recovery/latest Collector commit, padded-ID Legacy separation, startup gate | `908ae386b5dfcd93b4e1af9f2ef0620845530e53` | 29 |
+| Meter/rollover/order, report/Public/locale and Users second review | `8bf8d776713e514112c1fca09371433435677d8a` | 25 |
+| Windows acceptance kit | `6a856c6d0be89c1f5315a4e31a8192cf786de3dc` | 21 |
+| Offline signed test-ring tooling | `f25c62eb1f135f8f502a59eb466d4445ae333f73` | 20 |
+| Settings receipt receiver | `30bc434a09c1d63b925256ebec5c71000bbe8eb8` | 19 |
+| Closed native apply coordinator contract | `115fdf3af7b6b17a9737831bf44676fb39e78e1f` | 18 |
+| Pre-build 5.3.0 identity and separate 5.2.4 baseline | `d1d8903853443042e5c2e57acebc3b49ddcb1b4a` | 13 |
+| Read-only installed inventory, copy staging/history UI and cutover plan | `ed8eab896b351a6ad7f0ecb008e8d5c84252e3cd` | 2 |
+| Deterministic review-only reconciliation service | `fc3ba7addb57253b387725a0b3144533af57a24b` | 1 |
+| Current cancellable native reconciliation export | `663ddf75a4af7d362360d9baaee92ddb8a26c9e7` | 0, frozen base |
+
+5.2.12/5.2.17 source baselines were integrated by cherry-picking their pinned
+source tooling into the earlier candidate, not by merging that separate branch.
+The catalog now also pins 5.2.4 independently: source schemas 19 / 34 / 35.
+Equal schemas do not prove equal installed builds or bundled SQLite. No old
+installer is downloaded or executed by this review.
+
+Current schema remains **35**. `source/migrations.py` is byte-identical to the
+foundation `cca1882` (blob `593e999bf022d471801e7a6faf23d2480b634791`). All 25
+DDL/user-version string literals in `database.py` match that foundation; its only
+diff is the existing maintenance writer-admission import/call before `init_db`.
+That admission change protects recovery and does not change the schema.
+The new CI guard additionally requires all `source`, packaging, Web, tools,
+root acceptance tests and toolchain pins to remain identical to `663ddf75`.
+
+## Evidence levels and acceptance matrix
+
+Code means implementation and executable synthetic checks exist. Windows CI
+means the complete same-head run and its artifacts actually succeed. Installed
+lab means an approved built artifact passes on isolated real Windows hosts.
+Client GO additionally requires reviewed physical and operational acceptance.
+Missing evidence stays HOLD. Earlier CI is scoped historical evidence only.
+
+| Area and executable evidence | Code / frozen source | Same-head Windows CI | Installed lab / client GO still required |
+| --- | --- | --- | --- |
+| Collector startup / before Sign in: `test_background_agent_startup_gate`, `test_windows_boot_collector`, `test_background_agent_lifecycle` | Fresh eligibility gates dispatch; opt-in task/readiness and same-owner checks exist | All selected in full desktop union. Native current-logon vault checks are not reboot/batch-logon proof | **HOLD:** approved task/account/SID/DB/vault; independent boot/save/first-Sign-in timestamps proving boot < durable save < Sign-in, restart/network recovery |
+| Daily rollover/order: `test_meter_subsecond_observations`, `test_collector_live_observation_order`, `test_daily_cache_partial_observations`, `test_meter_pipeline_audit` | Counter-specific missing/zero anchors, exact instants, no invented midnight split | Complete union includes old/new-format exports, retries and cache/raw comparisons | **HOLD:** independently observed Asia/Bangkok midnight and restart; missing observations/reset remain Review, never fabricated exact pages |
+| Reports/Excel: `test_legacy_user_identity`, `test_report_public_users`, `test_report_locale`, `test_report_language_switch`, `test_report_excel_export` | Physical identity and padded 007 isolated; Public/User/Track separated; Thai/EN states and Gregorian ASCII dates | Qt/offscreen and workbook-file comparisons, including latest export UI, run on Windows | **HOLD:** native pickers, Microsoft Excel application, installed UI/ACLs and independently measured actual counters/pricing; fixture 007=5/7, not 12 repeated |
+| Roaming: `test_roaming_fencing_lab`, `test_roaming_durable_lab`, `test_roaming_restore_witness`, `test_roaming_mtls_lab`, `test_agent_handoff` | Guard/lab contracts exist. Existing ReaderElection favors availability; lab fencing is not installed runtime authority | Local processes/loopback/TLS/durable-witness/replay checks only | **HOLD:** independent deployed authority/witness/enrollment/revocation and installed collector integration; real handoff both directions, stale writer rejected, one authoritative commit after retries |
+| Auto Update: `test_approved_updates`, `test_update_upgrade_compatibility`, `test_update_receipt_admission`, `test_update_coordinator`, `test_update_test_ring` | TRUSTED_POLICY_SHA256=None, no native broker; receipt/version/expiry/digest/backup recovery fail closed | Synthetic keys/payloads/fake adapter; rejection retains 10, unproven 3-page backup never replaces 10 | **HOLD for enablement:** real approved policy, provenance/publisher/signing, private delivery/revocation, protected broker/cache/IPC/journal and continuous writer exclusion. Keep runtime disabled for the closed pilot |
+| Device-bound emergency: `test_emergency_activation`, `test_offline_license_keys`, `test_emergency_grant_issuer` | Signed installation/device request, dedicated local vault key, pinned public issuer bundle; no central password | Fixture keys and copied/tampered identity rejection, native checks where selected | **HOLD:** authorized real public-key bundle/pin and private issuer custody; actual installed restart and copied/roamed-profile rejection on each host |
+| Old-source preview/import: `test_upgrade_524_baseline`, `test_historical_upgrade_baselines`, `test_import_preview`, `test_copy_import_staging`, `test_copy_import_ui`, `test_installed_evidence` | Exact-source synthetic 5.2.4/12/17; isolated WAL-safe copies, archives/imported inventory, no activation or credentials copy | UI/service/CLI fixtures and source/effective DB integrity assertions | **HOLD:** actual About/source/package/bundled runtime evidence and configured data roots. Installed provenance has no provisioned trust anchor; inventory alone cannot admit an installed source |
+| History/reconciliation: `test_history_preview`, `test_history_preview_ui`, `test_historical_reconciliation_draft`, `test_history_draft_export_ui` | Native Reports preview/export; review-only bound selection, reload on changed source, cancel/new folder, no overwrite or apply | Earlier base run [47492122007](https://github.com/binlabongbom/komi-report-v5/actions/runs/47492122007) passed 216/216; full current union must also pass | **HOLD:** real-source admissibility and installed/native Excel acceptance. No approval/apply/monetary authority is produced by a draft |
+| Schema/version/release boundary: `test_migrations`, `test_prebuild_pilot_contracts`, version gate and 16 fixed metadata nodes | 5.3.0 identity, schema 35, default/customer Update rejection; narrowly byte-pinned closed-pilot profile | Metadata-only preflight and negative Unified-no-issuer check; no compile/download/installer workflow | **HOLD build authorization:** clean reviewed exact candidate, real approved public issuer input and approved private build host/profile. Closed profile never promotes to client output |
+
+## Exact regression selection and reproducibility
+
+Use `.github/workflows/v53-integration-candidate.yml` on this review branch.
+The committed existing plan has **291 desktop files / 3,206 cases** in eight
+partitions (652, 399, 384, 345, 345, 347, 348, 386). It is unchanged by this
+review. `load_plan` requires every discoverable non-release file exactly once;
+the completeness job checks exact source HEAD, collection/execution equality,
+no repeated cases, all zero-exit batches and successful Web/kit jobs.
+Each desktop case gets its own disposable home/data and Qt process with external
+traffic disabled. Report actual passed/skipped and subtest counts separately;
+a platform skip never proves the skipped behavior. Do not call 3,206 planned
+cases passed before the attached run and completeness artifact confirm it.
+
+All three Web suites (security, numeric, report-users) plus TypeScript no-emit
+run on **Windows**, pinned Node 24.22.2 / npm 12.2.2. Locked dependency install
+disables lifecycle scripts; no Next production build or server is started.
+Python is pinned 3.14.10 on Windows. Root acceptance-kit tests and its normal CLI
+also run there; a complete dry run must stay `accepted=false`, while empty
+actual-evidence fields must return blocked/exit 2. The old kit baseline/version
+paragraph describes its historical source, not current 5.3.0 identity.
+
+The same workflow runs only the 16 fixed metadata nodes in
+`tools/ci/run_prebuild_contracts.py` from otherwise excluded release test files.
+The five full release/build suites remain excluded. No installer/executable
+assembly, actual update download or live endpoint is invoked. The source-only
+closed preflight is not Unified readiness: the negative Unified preflight must
+hold with `authorized_public_issuer_bundle_required`, installer_built=false and
+production_go=false. Default/customer safety gates remain strict in regressions.
+
+Useful local commands, with fresh evidence destinations:
+
+```powershell
+python tools/ci/run_integration_candidate.py --shard 0 --output PRIVATE_EVIDENCE
+# Repeat for shards 1..7, retaining all eight distinct shard directories.
+python tools/ci/run_integration_candidate.py --verify PRIVATE_EVIDENCE --output PRIVATE_SUMMARY.json
+python -m unittest discover -s tests/acceptance -v
+python tools/ci/run_prebuild_contracts.py --output PRIVATE_METADATA_EVIDENCE
+npm --prefix web run test:security
+npm --prefix web run test:numeric
+npm --prefix web run test:report-users
+npm --prefix web run lint
+```
+
+Collection/result JSON, case logs/JUnit, toolchain/HEAD, root CLI results and
+metadata reports are retained for 14 days in this same run. The completeness
+summary explicitly records installed_lab_proven=false and client_go=false.
+Final run URL, actual counts, skip reasons and artifact digests belong in the
+handoff. GitHub-reported artifact digests are not a separate ZIP readback.
+
+## Go/no-go before a private pilot installer
+
+1. Review successful exact-head desktop union, Windows Web/TypeScript, root kit,
+   metadata and source proof. Resolve failures or explicitly retain their gate
+   as HOLD; no bypass or success inferred from a prior different-head run.
+2. Approve the frozen 5.3 scope and **separately authorize a private build** on
+   an approved Windows x64 build host. Use the existing closed Update Unified
+   profile only with an authorized public issuer bundle and its approved pin.
+   No synthetic test key, fake receipt or operator checkbox replaces it. Do not
+   create or obtain credentials in this review. Review the authentic build/
+   signing/distribution profile; do not label an unsigned artifact signed.
+3. Keep Auto Update/native apply/publisher closed. A private fixture pilot must
+   explicitly exclude real-source import until installed provenance admission
+   has a trusted anchor, and exclude production Roaming until installed writer
+   fencing has approved integration/evidence. CI models cannot supply these.
+4. Before installing even a private candidate, retain exact package/source/
+   runtime identity, hashes, inventory/SBOM, private storage/access and previous
+   approved program. Verify rollback ownership and latest WAL-safe DB/archives/
+   imported backup captured after proven final Collector save. Source and
+   destination must be separate; no overwrite or old-backup rollback over new
+   readings. Current absence of an installer is intentional.
+
+The current decision is **reviewable source; HOLD for private Unified build
+without real issuer input and explicit authorization; HOLD for installed lab
+and client GO**. A green CI does not change those independent prerequisites.
+
+## Five-day installed-lab window, still unperformed
+
+The authorized main workstream must supply a single private five-day record for
+the exact built bytes and host aliases. This review does not access hosts or
+start the window. Retain each day's offsets/Asia-Bangkok dates, physical serial/
+epoch aliases, active Collector, full scope, independently observed opening and
+closing counters, per-job evidence, source commit/package and report/Excel hashes.
+
+| Check | Required actual evidence / stop condition |
+| --- | --- |
+| Separate install and legacy copies | Clean/new destination, old program/data untouched; separately verified actual 5.2.4/12/17 starting evidence, copied imported/archives and semantic totals; reopen/replay does not add rows. Same schema or a source fixture is insufficient |
+| Boot / midnight / restart | Durable save before first Sign-in, same account/DB, no interactive prompt; observed pages on both sides of Bangkok midnight retain exact day allocation after restart/replay. Unknown gap/reset stops exact allocation |
+| Real handoff and downtime | Both host directions, independent fencing/witness receipts and late-old-writer refusal. One observation retried at least twice yields one authoritative commit, UI/Excel delta 1; no authoritative commit while ownership/authority is unknown |
+| UI / Microsoft Excel | Open actual exported files in Excel, compare selected machines/accounts/days, 007 as text, User/Track/Public isolation, true zero vs unavailable, Thai/EN Summary/Empty/Error/Loading, repeated export/cancel/no overwrite. No silent fabricated or billable Public usage |
+| MFP / genuine paper | Approved physical Account Track first, browser Ctrl+P or app route, actual corresponding account Print/device counters +1, unique paper/job evidence and unchanged other-account/Public counters where expected. Spooler cleared, queue submission, a PDF or synthetic SNMP/Web values are not a print pass |
+| Recovery / emergency | Latest 10 retained when an old/unproven backup has 3; stop without overwrite if Collector drain/admission cannot be proven. Real device-bound emergency survives restart and refuses a copied/roamed identity; retain real authorized public trust provenance |
+| Every day / final review | Check no duplicate/double charge, no unrecorded job, source/epoch drift, missing physical baseline or failed save. Stop/preserve current data/evidence on ambiguity; rollback cannot overwrite later new observations |
+
+There are incompatible historical paper plans: the older boot/fencing guide and
+`meter_pilot_matrix.py` describe 50 planned pages, while the later acceptance kit
+limits the campaign to **two stable account aliases per Bangkok day, one page
+per account/day, one copy**, including Authentication. Do not execute the
+50-page generator as approval. Before any real job, the main operator must
+approve one schedule consistent with the current page cap and actual MFP mode;
+five days do not waive that cap. Reuse an existing physical observation for
+midnight/replay/handoff tests, never reprint it. User Authentication is separate
+and later, after completed/reviewed Account Track and its own authorization.
+The kit's 15-case completeness checker does not itself attest five observed
+days or a deployed authority: retain separate daily originals and reviewer signoff.
+
+Client GO additionally requires all installed/physical cases, both-direction
+handoff, recovery, operational support and actual artifact/build/signing/
+distribution approval. Update enablement needs its own real policy/broker/
+delivery gate. Current inventory, read-only cutover/reconciliation tooling and
+synthetic approvals cannot close any of these real evidence gaps.

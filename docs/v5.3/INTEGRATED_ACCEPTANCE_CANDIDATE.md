@@ -1,5 +1,11 @@
 # Integrated source candidate and acceptance gates
 
+This document records the earlier coordinator integration and its then-open
+pre-build findings. For the current 5.3.0 revision based on `663ddf75`, use
+[Integrated readiness review](INTEGRATED_READINESS_REVIEW.md). In particular,
+the metadata/profile findings below were subsequently addressed by the bounded
+closed-pilot contract; they are not a current build or release approval.
+
 This is a source candidate for regression and acceptance preparation. It is not
 an installer or release approval. Native apply stays disabled. No customer data,
 real machine/VM/printer, endpoint, upload, installer build, signing change, schema

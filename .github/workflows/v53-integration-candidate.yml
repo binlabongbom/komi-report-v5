@@ -1,8 +1,8 @@
-name: V5.3 integrated acceptance candidate
+name: V5.3 integrated readiness review
 
 "on":
   push:
-    branches: [codex/komi-v5.3-integration-candidate]
+    branches: [codex/komi-v5.3-integrated-readiness]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ jobs:
   windows:
     name: Windows desktop shard ${{ matrix.shard }}
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -62,8 +62,11 @@ jobs:
           path: candidate-ci/
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       npm_config_update_notifier: 'false'
@@ -77,31 +80,32 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Prepare pinned test toolchain
-        shell: bash
         run: |
-          mkdir -p web-ci
-          npm_spec=$(node -p "JSON.parse(require('fs').readFileSync('web/package.json', 'utf8')).packageManager")
-          [[ "$npm_spec" =~ ^npm@[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          npm install --global "$npm_spec" --ignore-scripts --no-audit --no-fund
-          [[ "$(node --version)" == "v$(tr -d '\r\n' < .node-version)" ]]
-          [[ "$(npm --version)" == "${npm_spec#npm@}" ]]
-          { node --version; npm --version; git rev-parse HEAD; } > web-ci/toolchain.txt
+          New-Item -ItemType Directory -Path web-ci | Out-Null
+          $npmSpec = node -p "JSON.parse(require('fs').readFileSync('web/package.json', 'utf8')).packageManager"
+          if ($LASTEXITCODE -ne 0 -or $npmSpec -notmatch '^npm@[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unpinned npm toolchain' }
+          npm install --global $npmSpec --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned npm installation failed' }
+          if ((node --version) -ne ('v' + (Get-Content .node-version -Raw).Trim()) -or (npm --version) -ne $npmSpec.Substring(4)) { throw 'Web toolchain mismatch' }
+          @(node --version; npm --version; git rev-parse HEAD) | Out-File -Encoding utf8 web-ci/toolchain.txt
       - name: Install locked Web test dependencies without lifecycle scripts
-        run: npm --prefix web ci --ignore-scripts --no-fund --audit=false
-      - name: Run Web tests and TypeScript only
-        shell: bash
         run: |
-          set -o pipefail
-          status=0
-          for script in test:security test:numeric test:report-users lint; do
-            if npm --prefix web run "$script" 2>&1 | tee "web-ci/${script//:/-}.log"; then
-              echo "$script PASS" >> web-ci/results.txt
-            else
-              echo "$script FAIL" >> web-ci/results.txt
-              status=1
-            fi
-          done
-          exit "$status"
+          npm --prefix web ci --ignore-scripts --no-fund --audit=false
+          if ($LASTEXITCODE -ne 0) { throw 'Locked Web dependencies failed' }
+      - name: Run Web tests and TypeScript only
+        run: |
+          $failed = $false
+          foreach ($script in @('test:security', 'test:numeric', 'test:report-users', 'lint')) {
+            $log = 'web-ci/' + $script.Replace(':', '-') + '.log'
+            npm --prefix web run $script 2>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -eq 0) {
+              "$script PASS" | Out-File -Append -Encoding utf8 web-ci/results.txt
+            } else {
+              "$script FAIL" | Out-File -Append -Encoding utf8 web-ci/results.txt
+              $failed = $true
+            }
+          }
+          if ($failed) { throw 'Web tests or TypeScript failed' }
       - name: Preserve Web evidence
         if: always()
         uses: actions/upload-artifact@v7.0.1
@@ -113,7 +117,7 @@ jobs:
 
   acceptance-kit:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
@@ -128,10 +132,14 @@ jobs:
       - uses: actions/setup-python@v7.0.0
         with:
           python-version-file: .python-version
+      - name: Install locked metadata test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked test dependencies failed' }
       - name: Verify integration preserves production runtime and packaging
         run: |
-          git diff --exit-code 115fdf3af7b6b17a9737831bf44676fb39e78e1f HEAD -- source ':(exclude)source/tests/**' packaging/windows web
-          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change in acceptance integration' }
+          git diff --exit-code 663ddf75a4af7d362360d9baaee92ddb8a26c9e7 HEAD -- source packaging/windows web tools tests/acceptance .python-version .node-version
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected application, schema, test selection, safety, toolchain or packaging change' }
       - name: Exercise root-level acceptance CLI and read-only metadata fixtures
         run: |
           New-Item -ItemType Directory -Path acceptance-kit-ci | Out-Null
@@ -150,6 +158,27 @@ jobs:
           python tools/acceptance/windows_acceptance.py check --record acceptance-kit-ci/dry-run/record.json --output acceptance-kit-ci/pending-result.json
           if ($LASTEXITCODE -ne 2) { throw 'Pending evidence did not fail closed' }
           git rev-parse HEAD | Out-File -Encoding utf8 acceptance-kit-ci/source-sha.txt
+      - name: Check metadata and closed Update build profile without building
+        run: |
+          python tools/ci/run_prebuild_contracts.py --output acceptance-kit-ci/metadata
+          if ($LASTEXITCODE -ne 0) { throw 'Metadata-only regression failed' }
+          if ($env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE) { throw 'Negative preflight must have no real issuer build input' }
+          Push-Location source
+          try {
+            python -m tools.version_gate
+            if ($LASTEXITCODE -ne 0) { throw 'Version metadata mismatch' }
+            $closed = python -m tools.build_windows_rc --closed-update-pilot --preflight-only --virtualized
+            if ($LASTEXITCODE -ne 0) { throw 'Closed source-only preflight failed' }
+            $closed | Out-File -Encoding utf8 ../acceptance-kit-ci/closed.json
+            $report = $closed | ConvertFrom-Json
+            if (!$report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.native_installed_uat_proven) { throw 'Source preflight overclaimed acceptance' }
+            $unified = python -m tools.build_windows_rc --closed-update-pilot --unified --preflight-only --virtualized
+            if ($LASTEXITCODE -ne 2) { throw 'Missing real issuer input did not hold Unified readiness' }
+            $unified | Out-File -Encoding utf8 ../acceptance-kit-ci/unified-hold.json
+            $report = $unified | ConvertFrom-Json
+            if ($report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.blockers -notcontains 'authorized_public_issuer_bundle_required') { throw 'Unified preflight did not fail closed' }
+          } finally { Pop-Location }
+          $global:LASTEXITCODE = 0
       - name: Preserve acceptance tool evidence only
         if: always()
         uses: actions/upload-artifact@v7.0.1
@@ -163,6 +192,9 @@ jobs:
             acceptance-kit-ci/counts.json
             acceptance-kit-ci/dry-result.json
             acceptance-kit-ci/pending-result.json
+            acceptance-kit-ci/metadata/
+            acceptance-kit-ci/closed.json
+            acceptance-kit-ci/unified-hold.json
 
   completeness:
     if: always()
@@ -188,6 +220,7 @@ jobs:
         run: |
           python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
           python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == os.environ['KIT_RESULT'] == 'success'"
+          python -c "import json; from pathlib import Path; p=Path('integrated-ci/summary.json'); d=json.loads(p.read_text()); d.update(windows_web='success', acceptance_kit_and_metadata='success', installed_lab_proven=False, client_go=False, private_unified_build='HOLD: approved public issuer input and explicit build authorization still required', native_apply_enabled=False); p.write_text(json.dumps(d, indent=2))"
       - name: Preserve integrated evidence
         if: always()
         uses: actions/upload-artifact@v7.0.1

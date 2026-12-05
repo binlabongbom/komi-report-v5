@@ -1,0 +1,220 @@
+{
+  "remote_base": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+  "remote_base_tree": "864e77a15929e09ce6193be6158e6e73ffed0caa",
+  "local_base": "ce93cc8206d4872c183979c8db7e21a87d0dc0c3",
+  "local_remote_difference": "Only inherited local docs/v5.3/WINDOWS_RELEASE_READINESS_CHECKLIST.md; excluded via disposable Git index only, retained locally",
+  "foundation": "cca1882c8cdda7e66704a16e62b0d7d877b376bf",
+  "schema_version": 35,
+  "migrations_blob": "593e999bf022d471801e7a6faf23d2480b634791",
+  "foundation_migrations_blob": "593e999bf022d471801e7a6faf23d2480b634791",
+  "database_ddl_literals": 25,
+  "database_ddl_identical_to_foundation": true,
+  "database_ddl_sha256": "e2b4617a8f1c4bd0c83d6a8e72a0695b0ecf3107f34478c9dfa9b820543d4fb6",
+  "database_runtime_difference": "Only require_writer_admission import and call before init_db; not a schema change",
+  "critical_files": {
+    "source/database.py": {
+      "blob": "7245b1d69f2511edbb9875ff1dd4c8d4148b3d98",
+      "sha256": "bf8b3d1c171d4da16efb0e4a56af4dd1da19321f00c0c4f3e04d8970be29880b"
+    },
+    "source/migrations.py": {
+      "blob": "593e999bf022d471801e7a6faf23d2480b634791",
+      "sha256": "8436b0cedcae5ade811d601c55b7f14a936f833a7328677954126bcf95b46f50"
+    },
+    "source/services/background_agent.py": {
+      "blob": "828b6b49e13da5322468600bf2c9ba0da07dc08c",
+      "sha256": "f8315a2be643f6ad7dcbc96c7574584ff9a7b42e23c8102ec069cddaeee6dcc4"
+    },
+    "source/services/daily_cache.py": {
+      "blob": "cce3d330078c74cd65948952db7bcf6792f037b3",
+      "sha256": "3a604cf15ed27497ab506d979b2694a6bb0d211bec4b37dcb1261cedffa8d08d"
+    },
+    "source/services/raw_counter_history.py": {
+      "blob": "be5875ab503675046c62c37f940a8c78540e5437",
+      "sha256": "fd2a6ad2e5b549039f5d19f4f23a6409a920636d3f19289b5dcfb22a7d45386d"
+    },
+    "source/services/subject_history.py": {
+      "blob": "0c92c60104b97f3799bc2e2328d1b021889c730a",
+      "sha256": "425e75f6c3199a50abd322eed46a5fb2601432ae601d04942ce67baca8a9a8ca"
+    },
+    "source/services/reader_election.py": {
+      "blob": "5b3be5ac4c173f41a56a6227fd0570d631dcc351",
+      "sha256": "6ca3fba7c8ed8fc9e32586ab6ee37264a28f624e50fce965722bb434f12f7e5f"
+    },
+    "source/services/update_service.py": {
+      "blob": "ea5d8f7254407e8abd3a4fd07e57d1fd83a0bfb9",
+      "sha256": "aafe68a8a932fb41f9c22dde307bf5c942101dcad7ccf76b153d41a4a887fc46"
+    },
+    "source/services/update_coordinator.py": {
+      "blob": "4388b9ba739c7a0facae1de6e1e678a034c7b8af",
+      "sha256": "a8f66a3a9e874ce4a02b542f2a45b65d6bc5071d3557d25fabc0412661cd5df6"
+    },
+    "source/services/maintenance_admission.py": {
+      "blob": "944ffffb922623af3325773d49e29c8eede72fdc",
+      "sha256": "1ba18853a28feea151d3c09aadee11d7ab48e7105ddd4cf1b000c0d39c00904e"
+    },
+    "source/services/emergency_activation.py": {
+      "blob": "3624718e1643b0c1f5effb22043b5a0305bca117",
+      "sha256": "c5b63aa787d8af10fb263524c44b17d7c36fb2207f1c57e60dd40208d44b4b9e"
+    },
+    "source/services/windows_boot_collector.py": {
+      "blob": "2862b4e04d728a01d5437285b94fa36c8f706185",
+      "sha256": "519bf8aec627cdd2a79fe2c7dec894598ebc3994c4dee3b595c30ec6935b9891"
+    },
+    "source/services/copy_import.py": {
+      "blob": "70ad3a1b525cb980b6295f9493881d88917d53dc",
+      "sha256": "37ecf2dd271c8b57a6e500feecae554fe05077a3e3faec954e2ccf7f37c64cca"
+    },
+    "source/services/import_preview.py": {
+      "blob": "3f9187ef5c72c0423d8c5f561f30e5e4ae1bcbee",
+      "sha256": "1c5ec555f4abe977c02588786932943d00110bd66b48dcbaf8bbdab8f2223d4e"
+    },
+    "source/services/history_preview.py": {
+      "blob": "0df5070b19504a5dddd1dc69d5c12bf5104c6897",
+      "sha256": "77760a6c4f12437859fabace2279da8d1dce3c96426e7edd282015789511d15e"
+    },
+    "source/services/history_preview_model.py": {
+      "blob": "79c881c0a0ef3a9906dd94df46b9f1a04c1792fd",
+      "sha256": "756c7b6ad9731f3f59ed719210461c859bbfa40df036d2dd653d63e8d81cea67"
+    },
+    "source/services/historical_reconciliation_draft.py": {
+      "blob": "ec06d7997e5e1c178788c37b4dae8295ab85fac1",
+      "sha256": "90cc77cf9aa7a09cdfe3b7a56d48ce2bb6f25ba2a980dea29247c44e45393516"
+    },
+    "source/ui/history_preview.py": {
+      "blob": "a296b0e5b62e4f79e6a1f1220f04708b7c771f1e",
+      "sha256": "90cb39ab7c3d496e966d0cfceca9dd897f15b75868947923e94d2b7dd5939794"
+    },
+    "source/ui/copy_import.py": {
+      "blob": "d27e8c734db45dad89ab19e15b9975a21cd6bbfb",
+      "sha256": "10e22b62e3e27de5c1fc0d4804e20aa8ada99bd661b940dcd5f46a9287dc7266"
+    },
+    "tools/acceptance/installed_evidence.py": {
+      "blob": "e91feac02f9c03ee18b6341509fd2ce6f44229a4",
+      "sha256": "828c086f3d7caea3944544161cb12351b029419f8425409cd1003c7da4d544d7"
+    },
+    "tools/acceptance/collector_cutover.py": {
+      "blob": "506115df86fd01cb0eb08b3abcf8673309a9f106",
+      "sha256": "dfc78808dcda59ab6fff99c21e4ca9ad50a078b91094a188a1dd69943d3278d7"
+    },
+    "source/services/upgrade_baseline_catalog.json": {
+      "blob": "c400e745a7c2bb039a619fce9a612f96b4bb1fde",
+      "sha256": "eef1af4cf610fc1103539127551971902b1b69bea3de6fa844a3e1b88c90ecd0"
+    }
+  },
+  "historical_sources": {
+    "5.2.12": {
+      "source_ref": "2e4d1a51c23ec9656664b28e9352105aa3cdd2bd",
+      "expected_schema": 34,
+      "fixture_kind": "exact-source-generated; not installed"
+    },
+    "5.2.17": {
+      "source_ref": "af5c1f77d77a3d92454a04c26340a963e3e05835",
+      "expected_schema": 35,
+      "fixture_kind": "exact-source-generated; not installed"
+    },
+    "5.2.4": {
+      "source_ref": "6c8c3c35a14c0f95ba34572cc11925640ccfd91f",
+      "expected_schema": 19,
+      "fixture_kind": "exact-source-generated; not installed"
+    }
+  },
+  "expected_desktop_files": 291,
+  "expected_desktop_cases": 3206,
+  "source_admission": "source-fixture only; installed trust anchor remains unprovisioned",
+  "installer_built": false,
+  "installed_lab_proven": false,
+  "client_go": false,
+  "remote_ancestry": [
+    {
+      "base_ref": "908ae386b5dfcd93b4e1af9f2ef0620845530e53",
+      "base_sha": "908ae386b5dfcd93b4e1af9f2ef0620845530e53",
+      "merge_base_sha": "908ae386b5dfcd93b4e1af9f2ef0620845530e53",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 29,
+      "behind_by": 0,
+      "total_commits": 29
+    },
+    {
+      "base_ref": "8bf8d776713e514112c1fca09371433435677d8a",
+      "base_sha": "8bf8d776713e514112c1fca09371433435677d8a",
+      "merge_base_sha": "8bf8d776713e514112c1fca09371433435677d8a",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 25,
+      "behind_by": 0,
+      "total_commits": 25
+    },
+    {
+      "base_ref": "6a856c6d0be89c1f5315a4e31a8192cf786de3dc",
+      "base_sha": "6a856c6d0be89c1f5315a4e31a8192cf786de3dc",
+      "merge_base_sha": "6a856c6d0be89c1f5315a4e31a8192cf786de3dc",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 21,
+      "behind_by": 0,
+      "total_commits": 21
+    },
+    {
+      "base_ref": "f25c62eb1f135f8f502a59eb466d4445ae333f73",
+      "base_sha": "f25c62eb1f135f8f502a59eb466d4445ae333f73",
+      "merge_base_sha": "f25c62eb1f135f8f502a59eb466d4445ae333f73",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 20,
+      "behind_by": 0,
+      "total_commits": 20
+    },
+    {
+      "base_ref": "30bc434a09c1d63b925256ebec5c71000bbe8eb8",
+      "base_sha": "30bc434a09c1d63b925256ebec5c71000bbe8eb8",
+      "merge_base_sha": "30bc434a09c1d63b925256ebec5c71000bbe8eb8",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 19,
+      "behind_by": 0,
+      "total_commits": 19
+    },
+    {
+      "base_ref": "115fdf3af7b6b17a9737831bf44676fb39e78e1f",
+      "base_sha": "115fdf3af7b6b17a9737831bf44676fb39e78e1f",
+      "merge_base_sha": "115fdf3af7b6b17a9737831bf44676fb39e78e1f",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 18,
+      "behind_by": 0,
+      "total_commits": 18
+    },
+    {
+      "base_ref": "d1d89038",
+      "base_sha": "d1d8903853443042e5c2e57acebc3b49ddcb1b4a",
+      "merge_base_sha": "d1d8903853443042e5c2e57acebc3b49ddcb1b4a",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 13,
+      "behind_by": 0,
+      "total_commits": 13
+    },
+    {
+      "base_ref": "ed8eab89",
+      "base_sha": "ed8eab896b351a6ad7f0ecb008e8d5c84252e3cd",
+      "merge_base_sha": "ed8eab896b351a6ad7f0ecb008e8d5c84252e3cd",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 2,
+      "behind_by": 0,
+      "total_commits": 2
+    },
+    {
+      "base_ref": "fc3ba7addb57253b387725a0b3144533af57a24b",
+      "base_sha": "fc3ba7addb57253b387725a0b3144533af57a24b",
+      "merge_base_sha": "fc3ba7addb57253b387725a0b3144533af57a24b",
+      "head": "663ddf75a4af7d362360d9baaee92ddb8a26c9e7",
+      "status": "ahead",
+      "ahead_by": 1,
+      "behind_by": 0,
+      "total_commits": 1
+    }
+  ],
+  "proof_method": "Connected GitHub compare confirms base is merge base / ahead / behind=0; local full tree matches remote baseline after removing one inherited local-only document in a disposable index. Component behaviors require regression, not ancestry alone."
+}
