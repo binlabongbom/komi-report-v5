@@ -1,0 +1,92 @@
+{
+  "format": "komi.synthetic.installed-lab.v1",
+  "mode": "synthetic",
+  "status": "inventory_hold",
+  "issues": [],
+  "installed_origin_verified": false,
+  "version_verified": false,
+  "import_allowed": false,
+  "activation_allowed": false,
+  "collector_drain_proven": false,
+  "latest_commit_proven": false,
+  "backup_created": true,
+  "review_required": [
+    "installed_executable_package_chain",
+    "trusted_release_or_build_approval",
+    "configured_location_and_environment",
+    "writer_drain_and_latest_snapshot",
+    "private_storage_acl_and_sanitization",
+    "imported_names_ambiguous_or_missing"
+  ],
+  "declared_version": "5.2.17",
+  "location": {
+    "config_retained": false,
+    "configured_location_matches_selection": true,
+    "copy_location_mapping_operator_asserted": false,
+    "process_environment_override_verified": false,
+    "installed_location_verified": false
+  },
+  "artifacts": [
+    {
+      "role": "operator_package",
+      "bytes": 45,
+      "sha256": "c91d9bd52b52360de27f054d80b88360e777b6c7da2c88f0ed277bf76d29c117",
+      "file_version_claim": null,
+      "catalogue_matches": [],
+      "authenticity_verified": false,
+      "executed": false
+    }
+  ],
+  "source_file_count": 8,
+  "source_bytes": 790834,
+  "source_inventory_sha256": "751d2132d9011be9cb15f59a2fca1bba70bfd1530c6b5fe3c9a17b784812e86b",
+  "schema_version": 35,
+  "database_trigger_count": 14,
+  "schema_is_product_version": false,
+  "wal": {
+    "present": true,
+    "validated_frames": 0,
+    "commit_frames": 0
+  },
+  "snapshot": {
+    "sha256": "1033472ab38b3af2da1dbbfaa4e5f872057a1eea11542444ecd79c4bc50ff990",
+    "integrity": "ok",
+    "critical_counts": {
+      "peer_billing_deliveries": 0,
+      "report_detail_revisions": 0,
+      "report_revision_subject_periods": 0,
+      "peer_billing_amendments": 0,
+      "web_catchup_progress": 0,
+      "devices": 2,
+      "price_snapshot": 4,
+      "price_history": 2,
+      "readings": 4,
+      "daily_meter_records": 4,
+      "daily_subject_records": 4,
+      "daily_raw_counter_records": 136,
+      "billing_ledger": 4,
+      "legacy_history_items": 0,
+      "web_observations": 0,
+      "web_observation_archives": 0,
+      "report_detail_archives": 0,
+      "archived_subject_periods": 0,
+      "report_archive_days": 0,
+      "reader_jobs": 0,
+      "reader_job_requests": 0,
+      "slot_meter_epochs": 0,
+      "slot_meter_heads": 0,
+      "slot_meter_assignments": 0,
+      "slot_meter_epoch_state": 0,
+      "slot_meter_maxima": 0,
+      "slot_meter_epoch_outbox": 0,
+      "web_observation_outbox": 0,
+      "web_observation_receipts": 0
+    },
+    "archive_files": 0
+  },
+  "imported_files": 4,
+  "referenced_archives": 0,
+  "unresolved_imported_links": 4,
+  "unreferenced_archives": 0,
+  "source_unchanged": true
+}
