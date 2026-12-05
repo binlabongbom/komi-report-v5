@@ -1,0 +1,481 @@
+{
+  "diagnostic_only": true,
+  "not_a_benchmark_sample": true,
+  "source_local": "e9392b4b4ecd129bc9bfad896511dad44887bd14",
+  "fixture_expected": {
+    "users": 90,
+    "printers": 3,
+    "days": 90,
+    "seed": 5316,
+    "unit_cents": [
+      50,
+      10,
+      25
+    ],
+    "period": [
+      "2026-07-01",
+      "2026-09-28"
+    ],
+    "raw_rows": 196560,
+    "pages": 194400,
+    "total_cents": 5508000
+  },
+  "input_unchanged_after_warmup": true,
+  "workbook_semantic_sha256": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8",
+  "profile_total_seconds": 17.24787410400002,
+  "total_calls": 44225326,
+  "top_self": [
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<built-in method builtins.getattr>",
+      "calls": 12098568,
+      "primitive_calls": 12098192,
+      "self_seconds": 1.5390201760000002,
+      "cumulative_seconds": 1.540455388
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/descriptors/serialisable.py",
+      "line": 204,
+      "function": "__hash__",
+      "calls": 329850,
+      "primitive_calls": 135891,
+      "self_seconds": 0.962278099,
+      "cumulative_seconds": 1.707711323
+    },
+    {
+      "path": "source/services/report_subject_names.py",
+      "line": 114,
+      "function": "build_subject_name_index",
+      "calls": 2,
+      "primitive_calls": 2,
+      "self_seconds": 0.959364105,
+      "cumulative_seconds": 2.195828948
+    },
+    {
+      "path": "source/services/report_detail_amendment.py",
+      "line": 77,
+      "function": "iter_effective_rows",
+      "calls": 220862,
+      "primitive_calls": 220862,
+      "self_seconds": 0.908849773,
+      "cumulative_seconds": 0.9140333730000001
+    },
+    {
+      "path": "source/services/report_operation_breakdown.py",
+      "line": 161,
+      "function": "breakdown_from_raw_records",
+      "calls": 25110,
+      "primitive_calls": 25110,
+      "self_seconds": 0.776465108,
+      "cumulative_seconds": 1.4276217100000002
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 458,
+      "function": "_raw_device_columns",
+      "calls": 3,
+      "primitive_calls": 3,
+      "self_seconds": 0.761449618,
+      "cumulative_seconds": 2.1191817260000003
+    },
+    {
+      "path": "source/services/raw_counter_history.py",
+      "line": 467,
+      "function": "<genexpr>",
+      "calls": 196561,
+      "primitive_calls": 196561,
+      "self_seconds": 0.701840808,
+      "cumulative_seconds": 2.3792897280000003
+    },
+    {
+      "path": "source/services/report_raw_identity.py",
+      "line": 11,
+      "function": "raw_device_key",
+      "calls": 984960,
+      "primitive_calls": 984960,
+      "self_seconds": 0.6173079850000001,
+      "cumulative_seconds": 1.2359537580000002
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<built-in method builtins.isinstance>",
+      "calls": 4763570,
+      "primitive_calls": 4763570,
+      "self_seconds": 0.611642627,
+      "cumulative_seconds": 0.6117591910000001
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/descriptors/serialisable.py",
+      "line": 173,
+      "function": "__eq__",
+      "calls": 290680,
+      "primitive_calls": 97880,
+      "self_seconds": 0.49988057500000005,
+      "cumulative_seconds": 2.1064015990000002
+    },
+    {
+      "path": "source/services/report_raw_identity.py",
+      "line": 4,
+      "function": "raw_device_identity",
+      "calls": 984969,
+      "primitive_calls": 984969,
+      "self_seconds": 0.40508538800000005,
+      "cumulative_seconds": 0.618651493
+    },
+    {
+      "path": "source/services/report_user_costs.py",
+      "line": 30,
+      "function": "subject_costs",
+      "calls": 270,
+      "primitive_calls": 270,
+      "self_seconds": 0.37661113900000004,
+      "cumulative_seconds": 1.576169041
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/styles/alignment.py",
+      "line": 58,
+      "function": "__iter__",
+      "calls": 230593,
+      "primitive_calls": 230593,
+      "self_seconds": 0.352452356,
+      "cumulative_seconds": 0.569004091
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<built-in method time.sleep>",
+      "calls": 324,
+      "primitive_calls": 324,
+      "self_seconds": 0.34981075500000003,
+      "cumulative_seconds": 0.34981075500000003
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<method 'strip' of 'str' objects>",
+      "calls": 3386594,
+      "primitive_calls": 3386594,
+      "self_seconds": 0.349489419,
+      "cumulative_seconds": 0.349489419
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<method 'append' of 'list' objects>",
+      "calls": 3001799,
+      "primitive_calls": 3001799,
+      "self_seconds": 0.30724374400000004,
+      "cumulative_seconds": 0.30724374400000004
+    },
+    {
+      "path": "source/services/report_subject_names.py",
+      "line": 71,
+      "function": "key",
+      "calls": 389610,
+      "primitive_calls": 389610,
+      "self_seconds": 0.300589816,
+      "cumulative_seconds": 0.8032933520000001
+    },
+    {
+      "path": "source/services/raw_counter_history.py",
+      "line": 53,
+      "function": "is_subject",
+      "calls": 982800,
+      "primitive_calls": 982800,
+      "self_seconds": 0.29819006600000003,
+      "cumulative_seconds": 0.29819006600000003
+    },
+    {
+      "path": "source/services/report_subject_names.py",
+      "line": 9,
+      "function": "subject_device_identity",
+      "calls": 389889,
+      "primitive_calls": 389889,
+      "self_seconds": 0.269862094,
+      "cumulative_seconds": 0.5030360660000001
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 574,
+      "function": "_write_legacy_user_sheet",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.26867367200000003,
+      "cumulative_seconds": 4.123806171
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/compat/strings.py",
+      "line": 12,
+      "function": "safe_string",
+      "calls": 602296,
+      "primitive_calls": 602296,
+      "self_seconds": 0.250906616,
+      "cumulative_seconds": 0.589074218
+    },
+    {
+      "path": "<string>",
+      "line": 2,
+      "function": "__init__",
+      "calls": 590232,
+      "primitive_calls": 590232,
+      "self_seconds": 0.23426653300000003,
+      "cumulative_seconds": 0.23426653300000003
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<method 'get' of 'dict' objects>",
+      "calls": 1157210,
+      "primitive_calls": 1157210,
+      "self_seconds": 0.22373210300000002,
+      "cumulative_seconds": 0.22373210300000002
+    },
+    {
+      "path": "source/services/report_subject_names.py",
+      "line": 24,
+      "function": "_indexed_device_identity",
+      "calls": 391230,
+      "primitive_calls": 391230,
+      "self_seconds": 0.214668025,
+      "cumulative_seconds": 0.440207018
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 453,
+      "function": "_masked_serial",
+      "calls": 589689,
+      "primitive_calls": 589689,
+      "self_seconds": 0.19594766800000002,
+      "cumulative_seconds": 0.245118192
+    }
+  ],
+  "top_cumulative": [
+    {
+      "path": "profile_export.py",
+      "line": 14,
+      "function": "export",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.133618611,
+      "cumulative_seconds": 17.943825631000003
+    },
+    {
+      "path": "source/services/report_export_job.py",
+      "line": 19,
+      "function": "export_report_selection",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.004108296,
+      "cumulative_seconds": 17.810141317
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 310,
+      "function": "export_cloud_reports_xlsx",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.00012358400000000001,
+      "cumulative_seconds": 14.730132474000001
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 348,
+      "function": "_write_report_workbook",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.018575331,
+      "cumulative_seconds": 14.727309132
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 408,
+      "function": "<lambda>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.001985075,
+      "cumulative_seconds": 5.869072579
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 820,
+      "function": "_write_user_sheet",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.15468667,
+      "cumulative_seconds": 5.867087504000001
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 414,
+      "function": "<lambda>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.004229246,
+      "cumulative_seconds": 4.128035417
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 574,
+      "function": "_write_legacy_user_sheet",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.26867367200000003,
+      "cumulative_seconds": 4.123806171
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/styles/styleable.py",
+      "line": 22,
+      "function": "__set__",
+      "calls": 67909,
+      "primitive_calls": 67909,
+      "self_seconds": 0.079635145,
+      "cumulative_seconds": 4.073358619
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/utils/indexed_list.py",
+      "line": 47,
+      "function": "add",
+      "calls": 104708,
+      "primitive_calls": 104708,
+      "self_seconds": 0.068167874,
+      "cumulative_seconds": 3.9522336750000004
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 1263,
+      "function": "_write_row",
+      "calls": 371,
+      "primitive_calls": 371,
+      "self_seconds": 0.058414373000000006,
+      "cumulative_seconds": 2.860639081
+    },
+    {
+      "path": "source/services/raw_counter_history.py",
+      "line": 453,
+      "function": "load_raw_counter_history",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.027752539000000003,
+      "cumulative_seconds": 2.614232218
+    },
+    {
+      "path": "source/services/raw_counter_history.py",
+      "line": 467,
+      "function": "<genexpr>",
+      "calls": 196561,
+      "primitive_calls": 196561,
+      "self_seconds": 0.701840808,
+      "cumulative_seconds": 2.3792897280000003
+    },
+    {
+      "path": "source/services/report_subject_names.py",
+      "line": 114,
+      "function": "build_subject_name_index",
+      "calls": 2,
+      "primitive_calls": 2,
+      "self_seconds": 0.959364105,
+      "cumulative_seconds": 2.195828948
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 458,
+      "function": "_raw_device_columns",
+      "calls": 3,
+      "primitive_calls": 3,
+      "self_seconds": 0.761449618,
+      "cumulative_seconds": 2.1191817260000003
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/descriptors/serialisable.py",
+      "line": 173,
+      "function": "__eq__",
+      "calls": 290680,
+      "primitive_calls": 97880,
+      "self_seconds": 0.49988057500000005,
+      "cumulative_seconds": 2.1064015990000002
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/utils/indexed_list.py",
+      "line": 42,
+      "function": "append",
+      "calls": 104727,
+      "primitive_calls": 104727,
+      "self_seconds": 0.049969485,
+      "cumulative_seconds": 2.100605958
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 1287,
+      "function": "_finish_sheet",
+      "calls": 6,
+      "primitive_calls": 6,
+      "self_seconds": 0.005405125,
+      "cumulative_seconds": 2.0306294570000003
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 410,
+      "function": "<lambda>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.000880263,
+      "cumulative_seconds": 2.0226306110000003
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 998,
+      "function": "_write_daily_sheet",
+      "calls": 1,
+      "primitive_calls": 1,
+      "self_seconds": 0.004621307000000001,
+      "cumulative_seconds": 2.0217503480000003
+    },
+    {
+      "path": "source/.venv/lib/python3.12/site-packages/openpyxl/descriptors/serialisable.py",
+      "line": 204,
+      "function": "__hash__",
+      "calls": 329850,
+      "primitive_calls": 135891,
+      "self_seconds": 0.962278099,
+      "cumulative_seconds": 1.707711323
+    },
+    {
+      "path": "source/services/report_excel_export.py",
+      "line": 726,
+      "function": "_subject_costs",
+      "calls": 270,
+      "primitive_calls": 270,
+      "self_seconds": 0.0012925740000000001,
+      "cumulative_seconds": 1.577461615
+    },
+    {
+      "path": "source/services/report_user_costs.py",
+      "line": 30,
+      "function": "subject_costs",
+      "calls": 270,
+      "primitive_calls": 270,
+      "self_seconds": 0.37661113900000004,
+      "cumulative_seconds": 1.576169041
+    },
+    {
+      "path": "~",
+      "line": 0,
+      "function": "<built-in method builtins.getattr>",
+      "calls": 12098568,
+      "primitive_calls": 12098192,
+      "self_seconds": 1.5390201760000002,
+      "cumulative_seconds": 1.540455388
+    },
+    {
+      "path": "source/services/report_operation_breakdown.py",
+      "line": 161,
+      "function": "breakdown_from_raw_records",
+      "calls": 25110,
+      "primitive_calls": 25110,
+      "self_seconds": 0.776465108,
+      "cumulative_seconds": 1.4276217100000002
+    }
+  ]
+}

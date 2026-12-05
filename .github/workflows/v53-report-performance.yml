@@ -1,0 +1,63 @@
+name: V5.3 bounded report allocation validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-report-performance-93a]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-report-regression:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked regression dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify bounded source diff and closed defaults
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','93a63ffd9c76843a9a215a96af972fb9b26fdd18','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==['source/services/report_excel_export.py'],p; n=subprocess.check_output(['git','diff','--numstat','93a63ffd9c76843a9a215a96af972fb9b26fdd18','HEAD','--','source/services/report_excel_export.py'],text=True).split(); assert n[:2]==['2','0'],n"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime scope' }
+          git diff --exit-code 93a63ffd9c76843a9a215a96af972fb9b26fdd18 HEAD -- packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/build/trust or toolchain change' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None and protected_scopes()==(); print('Schema 35 and closed collector/update/authority defaults preserved')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check tools/benchmark_candidate_reports.py source/services/report_excel_export.py source/tests/test_report_excel_export.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Report lint failed' }
+      - name: Validate public export paths identity locale unknown money and cancellation
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir report-ci --files test_report_excel_export.py test_report_export_job.py test_report_lookup_regression.py test_legacy_user_identity.py test_report_subject_names.py test_subject_name_preservation.py test_subject_name_archive.py test_users_report_views.py test_meter_pipeline_audit.py
+          if ($LASTEXITCODE -ne 0) { throw 'Report regression failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('report-ci/results.json').read_text()); assert d['collected']==97 and d['counts']['passed']==97 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'windows_performance_proven':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete report evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> report-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content report-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content report-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-report-performance-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            report-ci/*.json
+            report-ci/*.xml
+            report-ci/*.log

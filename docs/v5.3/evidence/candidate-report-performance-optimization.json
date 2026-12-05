@@ -1,0 +1,345 @@
+{
+  "synthetic": true,
+  "complete": true,
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "platform": "linux",
+  "refs": {
+    "earlier": {
+      "local_commit": "e9392b4b4ecd129bc9bfad896511dad44887bd14",
+      "source_tree": "a838e60bb034cf12810304d07587214599a1b825",
+      "source_blob_map_sha256": "639709bce06fd861119e2639afe3d3b9ded15a734e7fbc89f3d05d950d18a391"
+    },
+    "current": {
+      "local_commit": "b2575bcb5cd4c8e57a3ff884c5dc0bd7746f38a9",
+      "source_tree": "b3c4a98507533ddf9d8512d00d1684e9b6360e4e",
+      "source_blob_map_sha256": "681442309fa32cb52b223bc3bf71cc83afcee652ab3fbf03dc77b621c581a19b"
+    }
+  },
+  "workload": {
+    "users": 90,
+    "printers": 3,
+    "days": 90,
+    "seed": 5316,
+    "unit_cents": [
+      50,
+      10,
+      25
+    ],
+    "period": [
+      "2026-07-01",
+      "2026-09-28"
+    ],
+    "raw_rows": 196560,
+    "pages": 194400,
+    "total_cents": 5508000
+  },
+  "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+  "generator_sha256": "b8aa27c94e929523cd01b7ec580d5b178a5a06cdd829b10b42fae005b9bf8ec3",
+  "samples": {
+    "earlier": [
+      {
+        "seconds": {
+          "users_cold_projection": 3.2234660840040306,
+          "users_warm_projection": 1.7893187360023148,
+          "excel_export_selection": 6.789961125003174
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 0
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.6707121700019343,
+          "users_warm_projection": 1.8886469940043753,
+          "excel_export_selection": 6.794270218000747
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 1
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.510847120996914,
+          "users_warm_projection": 1.9072389250068227,
+          "excel_export_selection": 6.974311822006712
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 2
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.260361549007939,
+          "users_warm_projection": 1.8253625869983807,
+          "excel_export_selection": 6.989343875000486
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 3
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.1095250610087533,
+          "users_warm_projection": 1.77730900599272,
+          "excel_export_selection": 6.850084188001347
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 4
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.8663448089937447,
+          "users_warm_projection": 1.9914841079880716,
+          "excel_export_selection": 6.932659117010189
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 5
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.281135829995037,
+          "users_warm_projection": 1.7938881480076816,
+          "excel_export_selection": 8.743542160998913
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 6
+      }
+    ],
+    "current": [
+      {
+        "seconds": {
+          "users_cold_projection": 3.1431608769926243,
+          "users_warm_projection": 1.7439587230037432,
+          "excel_export_selection": 6.299613862007391
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 0
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.209737726007006,
+          "users_warm_projection": 1.7957441300095525,
+          "excel_export_selection": 6.22625741698721
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 1
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.2241905119881267,
+          "users_warm_projection": 1.8562294660077896,
+          "excel_export_selection": 6.161925256004906
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 2
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.233963468010188,
+          "users_warm_projection": 1.8540410199930193,
+          "excel_export_selection": 6.2965618790040025
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 3
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.0909409599989885,
+          "users_warm_projection": 1.7774561889964389,
+          "excel_export_selection": 5.989499371004058
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 4
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 3.3458039209945127,
+          "users_warm_projection": 2.323704712995095,
+          "excel_export_selection": 6.564885851999861
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 5
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 4.147547335000127,
+          "users_warm_projection": 1.8718239320005523,
+          "excel_export_selection": 6.524557594995713
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "users_warm_projection": "c232f7c812c803f951488f6210d463fef31184ed34140b1eb28d2ecc3119a734",
+          "excel_export_selection": "ed9f9cc2468d763acfa31e50d4703dedf28b054a83fe36a6504c46a1d4c692c8"
+        },
+        "fixture_sha256": "5dca58b6cdeb98aa10c9c529d06675553c874de243d7ca66ea9b01b438490111",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "blocked_operations": [],
+        "run": 6
+      }
+    ]
+  },
+  "statistics": {
+    "earlier": {
+      "users_cold_projection": {
+        "median_seconds": 3.281135829995037,
+        "min_seconds": 3.1095250610087533,
+        "max_seconds": 3.8663448089937447,
+        "stdev_seconds": 0.2738847544113417,
+        "median_absolute_deviation_seconds": 0.1716107689862838
+      },
+      "users_warm_projection": {
+        "median_seconds": 1.8253625869983807,
+        "min_seconds": 1.77730900599272,
+        "max_seconds": 1.9914841079880716,
+        "stdev_seconds": 0.07898540232361613,
+        "median_absolute_deviation_seconds": 0.04805358100566082
+      },
+      "excel_export_selection": {
+        "median_seconds": 6.932659117010189,
+        "min_seconds": 6.789961125003174,
+        "max_seconds": 8.743542160998913,
+        "stdev_seconds": 0.7058479646755215,
+        "median_absolute_deviation_seconds": 0.08257492900884245
+      }
+    },
+    "current": {
+      "users_cold_projection": {
+        "median_seconds": 3.2241905119881267,
+        "min_seconds": 3.0909409599989885,
+        "max_seconds": 4.147547335000127,
+        "stdev_seconds": 0.36389848301007655,
+        "median_absolute_deviation_seconds": 0.08102963499550242
+      },
+      "users_warm_projection": {
+        "median_seconds": 1.8540410199930193,
+        "min_seconds": 1.7439587230037432,
+        "max_seconds": 2.323704712995095,
+        "stdev_seconds": 0.19737227677537986,
+        "median_absolute_deviation_seconds": 0.058296889983466826
+      },
+      "excel_export_selection": {
+        "median_seconds": 6.2965618790040025,
+        "min_seconds": 5.989499371004058,
+        "max_seconds": 6.564885851999861,
+        "stdev_seconds": 0.20055067605019486,
+        "median_absolute_deviation_seconds": 0.1346366229990963
+      }
+    }
+  },
+  "scope": "Full pinned runtime Python sources; current test dependencies for both; fresh process/profile/copy per sample, untimed warmup; OS/file caches warm; no installed/UI/Windows speed claim"
+}

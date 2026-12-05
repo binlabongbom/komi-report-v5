@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed inventory: exact 5.2.16 source fixture catalogue/tests; runtime gates stay closed.
+# Reviewed inventory: two-line raw-column allocation optimization and validation workflow; gates stay closed.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '4e0b2ea69463fc3f128b7c6f2872c7efe84f79c12a942ce505e7513051071e71'
+PROTECTED_INVENTORY_SHA256 = 'd2cb742d82bc2fdf48e83975fc077b87990b051d62b6040a2dc3e8d2d5694755'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

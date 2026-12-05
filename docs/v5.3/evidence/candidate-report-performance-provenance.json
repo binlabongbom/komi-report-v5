@@ -1,0 +1,60 @@
+{
+  "measured_app_before": "93a63ffd9c76843a9a215a96af972fb9b26fdd18",
+  "measured_earlier_candidate": "8bf8d776713e514112c1fca09371433435677d8a",
+  "earlier_local_ref": "cf4c455932053f2e6ca91b6fe0c96bdb077fc8c9",
+  "current_local_ref": "e9392b4b4ecd129bc9bfad896511dad44887bd14",
+  "earlier_source_tree": "2be73e1bd7ce39f4362d069707649ec0cd10aa9b",
+  "current_source_tree": "a838e60bb034cf12810304d07587214599a1b825",
+  "earlier_remote_source_tree_checked": true,
+  "current_remote_source_tree_checked": true,
+  "earlier_four_files_match_recorded_measurement": {
+    "source/services/report_subject_names.py": "a532f8ca118a408baac5415b24a2b7a057a4bf025a93347a2b1d1114f3cbde60",
+    "source/services/report_models.py": "cb7667d535440943e5de92d996c41cf0d36476b942c9a42ad1e933540d598242",
+    "source/services/report_snapshot.py": "1c79a25b11325acf330307ec8eca4647fa9d09b4b1f392dc41a63fe5cd8583d1",
+    "source/ui/cloud_reports.py": "a0130ed2947fe7873d70fbbea787acb07c61741a4bea1a6505dc52d615656f69"
+  },
+  "prototype_local_commit": "b2575bcb5cd4c8e57a3ff884c5dc0bd7746f38a9",
+  "prototype_source_tree": "b3c4a98507533ddf9d8512d00d1684e9b6360e4e",
+  "performance_scope": "Cloud Linux/current shared test interpreter and dependencies, full pinned runtime source per worker, no Windows/installed timing claim",
+  "zero_missing_probes": [
+    {
+      "source_ref": "e9392b4b4ecd129bc9bfad896511dad44887bd14",
+      "known_zero_vs_unknown_proven": true,
+      "observed": [
+        {
+          "missing": false,
+          "cost": 0,
+          "pages": 16
+        },
+        {
+          "missing": true,
+          "cost": null,
+          "pages": 16
+        }
+      ]
+    },
+    {
+      "source_ref": "b2575bc",
+      "known_zero_vs_unknown_proven": true,
+      "observed": [
+        {
+          "missing": false,
+          "cost": 0,
+          "pages": 16
+        },
+        {
+          "missing": true,
+          "cost": null,
+          "pages": 16
+        }
+      ]
+    }
+  ],
+  "same_semantics_all_28_samples": true,
+  "schema_changed": false,
+  "native_apply_enabled": false,
+  "collector_enabled": false,
+  "optimized_remote_fix_commit": "20abea312439107a5dee26410eb3c28f28e9aabf",
+  "optimized_remote_fix_tree": "d8aee18449938b4dc7a25e86f4edafefd565b86f",
+  "measured_harness_sha256": "db862ed49c49cda2682d6fca31205d849774c5e67564eb00b704cfa0b9b3c4ca"
+}

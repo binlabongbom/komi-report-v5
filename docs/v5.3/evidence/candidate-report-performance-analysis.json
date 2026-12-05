@@ -1,0 +1,115 @@
+{
+  "same_semantic_outputs_across_all_28_samples": true,
+  "comparison_a": {
+    "users_cold_projection": {
+      "median_change_percent": -3.3540029216691414,
+      "paired_differences_seconds": [
+        0.393308390994207,
+        -0.24831718199129682,
+        0.023349080976913683,
+        -0.1098079810035415,
+        -0.3085289720038418,
+        -0.1475076360075036,
+        -0.10410775398486294
+      ],
+      "paired_median_difference_seconds": -0.1098079810035415,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.24831718199129682,
+        0.023349080976913683
+      ],
+      "faster_current_pairs": 5
+    },
+    "users_warm_projection": {
+      "median_change_percent": -2.2136497359157903,
+      "paired_differences_seconds": [
+        0.19752409600187093,
+        -0.20706081100797746,
+        0.028956777998246253,
+        -0.13421984898741357,
+        -0.0401596980082104,
+        -0.4556596649781568,
+        0.025352672004373744
+      ],
+      "paired_median_difference_seconds": -0.0401596980082104,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.20706081100797746,
+        0.028956777998246253
+      ],
+      "faster_current_pairs": 4
+    },
+    "excel_export_selection": {
+      "median_change_percent": -1.4682131299688428,
+      "paired_differences_seconds": [
+        -0.0210190719953971,
+        0.09908749601163436,
+        0.18568233300175052,
+        -0.3738910990068689,
+        -0.5849991529976251,
+        -0.2800123619817896,
+        0.1267857130151242
+      ],
+      "paired_median_difference_seconds": -0.0210190719953971,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.3738910990068689,
+        0.1267857130151242
+      ],
+      "faster_current_pairs": 4
+    }
+  },
+  "comparison_b": {
+    "users_cold_projection": {
+      "median_change_percent": -1.7355367457310256,
+      "paired_differences_seconds": [
+        -0.08030520701140631,
+        -0.46097444399492815,
+        -0.2866566090087872,
+        -0.026398080997751094,
+        -0.01858410100976471,
+        -0.5205408879992319,
+        0.8664115050050896
+      ],
+      "paired_median_difference_seconds": -0.08030520701140631,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.46097444399492815,
+        -0.01858410100976471
+      ],
+      "faster_current_pairs": 6
+    },
+    "users_warm_projection": {
+      "median_change_percent": 1.5711088415478747,
+      "paired_differences_seconds": [
+        -0.04536001299857162,
+        -0.09290286399482284,
+        -0.051009458999033086,
+        0.02867843299463857,
+        0.00014718300371896476,
+        0.33222060500702355,
+        0.07793578399287071
+      ],
+      "paired_median_difference_seconds": 0.00014718300371896476,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.051009458999033086,
+        0.07793578399287071
+      ],
+      "faster_current_pairs": 3
+    },
+    "excel_export_selection": {
+      "median_change_percent": -9.175371632588114,
+      "paired_differences_seconds": [
+        -0.49034726299578324,
+        -0.5680128010135377,
+        -0.8123865660018055,
+        -0.6927819959964836,
+        -0.8605848169972887,
+        -0.36777326501032803,
+        -2.2189845660032006
+      ],
+      "paired_median_difference_seconds": -0.6927819959964836,
+      "exploratory_paired_bootstrap_percentile95_seconds": [
+        -0.8605848169972887,
+        -0.49034726299578324
+      ],
+      "faster_current_pairs": 7
+    }
+  }
+}
