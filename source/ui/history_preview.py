@@ -57,8 +57,12 @@ REASONS = {
         "Destination exists. Choose a new draft folder; nothing is overwritten",
     ),
     "staging_destination_overlaps_protected_data": (
-        "เลือกปลายทางนอกสำเนา โฟลเดอร์ฐานใช้งาน และโฟลเดอร์โปรแกรม",
-        "Choose a destination outside the copy, active database and program folders",
+        "ปลายทางทับขอบเขตข้อมูลที่ป้องกันไว้ เลือกโฟลเดอร์ใหม่ที่อยู่นอกต้นฉบับ สำเนาที่ตรวจแล้ว ฐานใช้งาน และโฟลเดอร์โปรแกรม",
+        "Destination overlaps protected data. Choose a new folder outside the original source, checked copy, active database and program folders",
+    ),
+    "recovery_original_source_boundary_unverified": (
+        "ชุดกู้คืนนี้ไม่มีหลักฐานขอบเขตต้นฉบับ จึงกู้คืนต่อไม่ได้ ยังเปิดตรวจข้อมูลได้ ให้ใช้ชุดนำเข้าเดิมที่ตรวจแล้วและปลายทางใหม่ อย่าแก้ metadata เพื่อให้ผ่าน",
+        "This recovered copy lacks original-source boundary evidence; further recovery is blocked. Diagnostic viewing remains available. Use the original checked staging package and a new destination; do not edit metadata to bypass the check",
     ),
     "invalid_staging_destination": ("ระบุชื่อโฟลเดอร์ใหม่เพียงหนึ่งระดับ", "Enter one new folder name"),
     "draft_text_not_exportable": (
@@ -144,6 +148,12 @@ REASONS = {
     "intentionally_reversed_report": (
         "รายการเดิมถูกกลับบัญชีไว้ ต้องตรวจแยก",
         "The original entry was intentionally reversed",
+    ),
+}
+REVIEW_STEPS = {
+    "no_verified_endpoint_pair": (
+        "ตรวจสำเนาหรือ archive เดิมของช่วงนี้ จะไม่ใช้มิเตอร์ปัจจุบันแทนหรือเดายอดที่ขาด",
+        "Please check the original copy or archive for this period; a current meter cannot replace it and missing usage is not inferred",
     ),
 }
 
@@ -795,9 +805,20 @@ class HistoryPreviewDialog(QDialog):
 
     def _show_evidence(self):
         row = self.table.currentRow()
-        self.evidence.setPlainText(
-            self.view.rows[row].evidence_text if self.view and 0 <= row < len(self.view.rows) else ""
-        )
+        text = ""
+        if self.view and 0 <= row < len(self.view.rows):
+            record = self.view.rows[row]
+            text = record.evidence_text
+            if record.reasons:
+                guidance = "\n".join(
+                    reason_text(code) + ("\n" + tr(*REVIEW_STEPS[code]) if code in REVIEW_STEPS else "")
+                    for code in record.reasons
+                )
+                text = (
+                    tr("เหตุผลและขั้นตอนถัดไป", "Reason and next step") + "\n" + guidance + "\n\n"
+                    + tr("ข้อมูลหลักฐานเดิม (อ่านอย่างเดียว)", "Original evidence data (read-only)") + "\n" + text
+                )
+        self.evidence.setPlainText(text)
 
     def _apply_i18n_visibility(self, _language):
         self.setWindowTitle(tr(*TITLE))

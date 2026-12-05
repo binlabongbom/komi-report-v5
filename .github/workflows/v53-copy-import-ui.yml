@@ -2,7 +2,7 @@ name: V5.3 administrator inactive import UI
 
 "on":
   push:
-    branches: [codex/komi-v5.3-copy-import-ui]
+    branches: [codex/komi-v5.3-copy-import-ui, codex/komi-v5.3-admin-recovery-guidance]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +18,14 @@ jobs:
       matrix:
         include:
           - group: native
-            expected: 72
+            expected: 79
             files: test_copy_import_ui.py test_history_preview_ui.py
           - group: service
-            expected: 100
+            expected: 107
             files: test_copy_import_staging.py test_copy_import_payload.py test_import_preview.py test_integration_candidate.py
           - group: reports
-            expected: 66
-            files: test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_language_switch.py test_reports_responsive_layout.py test_report_loading_layout.py test_i18n.py
+            expected: 95
+            files: test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_language_switch.py test_reports_responsive_layout.py test_report_loading_layout.py test_i18n.py test_history_draft_export_ui.py
     defaults:
       run:
         shell: pwsh
@@ -44,10 +44,10 @@ jobs:
           python-version-file: .python-version
       - name: Preserve database, native migration, update, startup and packaging contracts
         run: |
-          git diff --exit-code 7336f60b8be8d81515beb534b787198c7418be35 HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui/settings source/ui/update_panel.py source/services/import_preview.py source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py source/tools/build_windows_rc.py source/tools/copy_import_worker.py source/tools/db_recovery.py packaging/windows web
+          git diff --exit-code e04b98f12899cc09fba474032042446351dfa0bd HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui/settings source/ui/update_panel.py source/services/import_preview.py source/services/copy_import.py source/services/history_preview.py source/services/history_preview_model.py source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py source/tools/build_windows_rc.py source/tools/copy_import_worker.py source/tools/db_recovery.py packaging/windows web
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/migration/activation/packaging change' }
-          $allowed = @('source/ui/cloud_reports.py','source/ui/reports/page.py','source/ui/copy_import.py')
-          $changed = @(git diff --name-only 7336f60b8be8d81515beb534b787198c7418be35 HEAD -- source/ui)
+          $allowed = @('source/ui/copy_import.py','source/ui/history_preview.py')
+          $changed = @(git diff --name-only e04b98f12899cc09fba474032042446351dfa0bd HEAD -- source/ui)
           if ($LASTEXITCODE -ne 0) { throw 'UI scope inspection failed' }
           foreach ($path in $changed) { if ($path -notin $allowed) { throw 'Unexpected UI change' } }
       - name: Install locked test dependencies and check runtime code
@@ -61,6 +61,7 @@ jobs:
       - name: Test native import and related service/report regressions
         run: |
           $env:V53_COPY_IMPORT_UI_EVIDENCE_DIR = "$env:RUNNER_TEMP/komi-copy-ui-screenshots"
+          $env:V53_HISTORY_UI_EVIDENCE_DIR = "$env:RUNNER_TEMP/komi-history-guidance-screenshots"
           $files = '${{ matrix.files }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
           $output = "$env:RUNNER_TEMP/komi-copy-ui-${{ matrix.group }}"
           python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir $output --files $files
@@ -75,6 +76,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/
-            ${{ runner.temp }}/komi-copy-ui-screenshots/
-            outputs/report-loading-header/
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/results.json
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/collection.json
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/collection.log
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/batch-*.json
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/batch-*.xml
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/batch-*.log
+            ${{ runner.temp }}/komi-copy-ui-screenshots/*.png
+            ${{ runner.temp }}/komi-copy-ui-screenshots/*.json
+            ${{ runner.temp }}/komi-history-guidance-screenshots/*.png
+            ${{ runner.temp }}/komi-history-guidance-screenshots/*.json
+            outputs/report-loading-header/*.png
+            outputs/report-loading-header/*.json

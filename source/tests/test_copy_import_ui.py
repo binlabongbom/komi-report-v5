@@ -273,6 +273,77 @@ def test_destination_errors_are_recoverable_by_choosing_a_new_separate_name(old,
         assert view.phase == "ready" and view.destination == target and not target.exists()
 
 
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_original_overlap_explains_safe_destination_and_preserves_diagnostics(old, tmp_path, monkeypatch, language):
+    set_language(language)
+    before = fingerprint(old)
+    with dialog() as (page, view):
+        check(view, old, monkeypatch)
+        saved = view.review
+        view.parent_path.setText(str(old))
+        view.folder_name.setText("blocked-original-child")
+        view.validate_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.error_code == "staging_destination_overlaps_protected_data"
+        expected = "ต้นฉบับ" if language == "th" else "original source"
+        assert expected in view.status.text()
+        assert view.review is saved and view.details.isVisible() and view.inventory.isVisible()
+        assert view.status.textFormat() == Qt.TextFormat.PlainText
+        assert not view.create_button.isEnabled() and not (old / "blocked-original-child").exists()
+        screenshot(view, "original-overlap-" + language)
+        for locale in ("en", "th"):
+            set_language(locale)
+            apply_language(page)
+            assert ("original source" if locale == "en" else "ต้นฉบับ") in view.status.text()
+            assert view.review is saved and view.destination is None
+        assert destination(view, tmp_path, monkeypatch).name
+        assert view.phase == "ready" and not view.create_button.isEnabled()
+    assert fingerprint(old) == before
+
+
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_real_legacy_recovery_refusal_has_native_guidance_without_new_recovery_action(
+    old, tmp_path, monkeypatch, language
+):
+    # The production UI has no recover-of-recovery button. Exercise the actual
+    # refusal first, then its existing native error renderer; do not invent a
+    # new action or turn this presentation contract into a recovery adapter.
+    staged = tmp_path.with_name(tmp_path.name + "-ready")
+    recovered = tmp_path.with_name(tmp_path.name + "-recovered")
+    service.stage_copy(service.preview_copy(
+        service.CopySelection(old, "data/baseline.sqlite3", "baseline.json"), acknowledged=True
+    ), staged, confirmed=True)
+    service.recover_source_copy(staged, recovered, confirmed=True)
+    owner_path = recovered / "owner.json"
+    owner = json.loads(owner_path.read_text())
+    del owner["original_source_root"]
+    owner_path.write_text(json.dumps(owner))
+    before, recovered_before = fingerprint(old), fingerprint(recovered)
+    target = tmp_path.with_name(tmp_path.name + "-must-stay-absent")
+    with pytest.raises(PreviewBlocked) as error:
+        service.recover_source_copy(recovered, target, confirmed=True)
+    assert str(error.value) == "recovery_original_source_boundary_unverified"
+    assert service.inspect_staging(recovered)["status"] == "staged_ready"
+    set_language(language)
+    with dialog() as (page, view):
+        check(view, old, monkeypatch)
+        saved = view.review
+        view.set_error(str(error.value))
+        view.update_controls()
+        text = view.status.text()
+        assert ("หลักฐานขอบเขตต้นฉบับ" if language == "th" else "original-source boundary evidence") in text
+        assert ("ชุดนำเข้าเดิมที่ตรวจแล้ว" if language == "th" else "original checked staging package") in text
+        assert ("เปิดตรวจ" if language == "th" else "Diagnostic viewing") in text
+        assert view.review is saved and view.inventory.isVisible() and view.details.isVisible()
+        assert not view.create_button.isEnabled()
+        screenshot(view, "missing-original-boundary-" + language)
+        for locale in ("en", "th"):
+            set_language(locale)
+            apply_language(page)
+            assert ("original-source boundary evidence" if locale == "en" else "หลักฐานขอบเขตต้นฉบับ") in view.status.text()
+    assert fingerprint(old) == before and fingerprint(recovered) == recovered_before and not target.exists()
+
+
 def test_source_mutated_after_confirmation_is_rejected_by_real_service(old, tmp_path, monkeypatch):
     with dialog() as (_, view):
         check(view, old, monkeypatch)
@@ -412,7 +483,9 @@ def test_frozen_adapter_still_fails_closed_through_ui(old, tmp_path, monkeypatch
         assert not target.exists()
 
 
-def test_creation_keeps_service_optional_evidence_warnings_visible(old, tmp_path, monkeypatch):
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_creation_keeps_service_optional_evidence_warnings_visible(old, tmp_path, monkeypatch, language):
+    set_language(language)
     with closing(sqlite3.connect(old / "data/baseline.sqlite3")) as conn, conn:
         conn.execute("DELETE FROM daily_raw_counter_records")
     refresh_variant(old)
@@ -427,8 +500,9 @@ def test_creation_keeps_service_optional_evidence_warnings_visible(old, tmp_path
         wait_until(lambda: view.future is None)
         assert view.phase == "created"
         assert "raw_counter_history_missing_no_reconstruction" in view.receipt["review_items"]
-        assert "ประวัติตัวนับดิบขาด" in view.details.toPlainText()
-        assert "เก็บเฉพาะรายการตรวจ" in view.details.toPlainText()
+        assert ("ประวัติตัวนับดิบขาด" if language == "th" else "Raw counter history is missing") in view.details.toPlainText()
+        assert ("เก็บเฉพาะรายการตรวจ" if language == "th" else "inventory-only") in view.details.toPlainText()
+        assert ("ตรวจสำเนาหรือ archive เดิม" if language == "th" else "Check the original copy or archive") in view.details.toPlainText()
 
 
 @pytest.mark.parametrize("field", ("activation_allowed", "all_original_rows_retained"))

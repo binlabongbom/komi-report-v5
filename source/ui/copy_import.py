@@ -39,10 +39,6 @@ ERRORS = {
         "ปลายทางมีอยู่แล้ว เลือกชื่อโฟลเดอร์ใหม่ จะไม่เขียนทับ",
         "Destination exists. Choose a new folder name; nothing is overwritten",
     ),
-    "staging_destination_overlaps_protected_data": (
-        "เลือกปลายทางนอกสำเนาต้นทางและโฟลเดอร์ฐานที่ใช้งาน",
-        "Choose a destination outside the source and active database folders",
-    ),
     "invalid_staging_destination": ("ระบุชื่อโฟลเดอร์ใหม่เพียงหนึ่งระดับ", "Enter one new folder name"),
     "ordinary_directory_required": ("เลือกโฟลเดอร์แม่ที่มีอยู่และเข้าถึงได้", "Choose an existing accessible parent folder"),
     "staging_operation_busy": (
@@ -72,8 +68,8 @@ ERRORS = {
 }
 REVIEWS = {
     "raw_counter_history_missing_no_reconstruction": (
-        "ประวัติตัวนับดิบขาด ไม่สร้างหรือเดาค่าทดแทน",
-        "Raw counter history is missing; no values are reconstructed",
+        "ประวัติตัวนับดิบขาด ไม่สร้างหรือเดาค่าทดแทน ตรวจสำเนาหรือ archive เดิมของช่วงที่ต้องการ และเปิด “ตรวจและอ่านยอดย้อนหลัง” เพื่อดูหลักฐานที่ยังตรวจได้",
+        "Raw counter history is missing; no values are reconstructed. Check the original copy or archive for this period and open Review historical usage to inspect the retained evidence",
     ),
     "unreferenced_archives_inventory_only": (
         "Archive ที่ไม่ถูกอ้างถึงเก็บเฉพาะรายการตรวจ ไม่คัดลอกโดยเดาความหมาย",

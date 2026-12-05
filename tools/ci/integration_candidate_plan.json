@@ -169,7 +169,7 @@
         "test_web_port.py",
         "test_windows_boot_collector.py"
       ],
-      "expected_collected": 463
+      "expected_collected": 465
     },
     {
       "index": 4,
@@ -339,7 +339,7 @@
         "test_v5_2_shared_contract_r2.py",
         "test_web_api.py"
       ],
-      "expected_collected": 363
+      "expected_collected": 368
     }
   ]
 }

@@ -221,6 +221,44 @@ def test_native_zero_is_not_an_unavailable_counter(copied, monkeypatch, missing)
         assert dialog.table.item(0, 4).text() == ("ข้อมูลไม่พอ" if missing else "คำนวณใหม่ได้")
 
 
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_missing_original_records_show_guidance_without_hiding_native_evidence_or_zeroing(
+    copied, monkeypatch, language
+):
+    with closing(sqlite3.connect(db(copied))) as conn, conn:
+        conn.execute("DELETE FROM daily_raw_counter_records WHERE device_slot=0 AND record_date='2026-09-01'")
+        conn.execute("DELETE FROM daily_meter_records WHERE device_slot=0 AND record_date='2026-09-01'")
+    refresh_variant(copied)
+    before = fingerprint(copied)
+    set_language(language)
+    with reports_dialog() as (page, dialog):
+        check_copy(dialog, copied, monkeypatch)
+        preview(dialog)
+        saved = dialog.view
+        dialog.table.selectRow(1)
+        QApplication.processEvents()
+        original_evidence = saved.rows[1].evidence_text
+        assert [dialog.table.item(1, c).text() for c in (2, 3)] == ["3", "—"]
+        assert dialog.table.item(1, 4).text() == ("ข้อมูลไม่พอ" if language == "th" else "Insufficient evidence")
+        expected = "ตรวจสำเนาหรือ archive เดิม" if language == "th" else "check the original copy or archive"
+        assert expected in dialog.evidence.toPlainText()
+        assert original_evidence in dialog.evidence.toPlainText() and dialog.evidence.isReadOnly()
+        assert saved.rows[1].new_value is None
+        capture_fixture_ui(page, dialog, "missing-original-records-" + language)
+        # Language changes re-render authored guidance, never reload evidence.
+        monkeypatch.setattr(model, "inspect_copy", lambda *a, **k: pytest.fail("locale re-read source"))
+        monkeypatch.setattr(model, "open_preview", lambda *a, **k: pytest.fail("locale recalculated source"))
+        for locale in ("en", "th"):
+            set_language(locale)
+            apply_language(page)
+            dialog.table.selectRow(1)
+            QApplication.processEvents()
+            assert ("check the original copy or archive" if locale == "en" else "ตรวจสำเนาหรือ archive เดิม") in dialog.evidence.toPlainText()
+            assert dialog.view is saved and original_evidence in dialog.evidence.toPlainText()
+            assert saved.rows[1].new_value is None
+    assert fingerprint(copied) == before
+
+
 @pytest.mark.parametrize("change", ["database", "manifest"])
 def test_copy_change_between_discovery_and_preview_requires_new_review(copied, monkeypatch, change):
     with reports_dialog() as (_page, dialog):
