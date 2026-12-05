@@ -40,7 +40,7 @@ SELECTION = {
 }
 
 
-def main(argv=None):
+def main(argv=None, *, selection=SELECTION, suite="reviewed-release-metadata-only"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -49,9 +49,9 @@ def main(argv=None):
     manifest = output / "results.json"
     if manifest.exists():
         parser.error("Use a fresh evidence directory")
-    selected = [f"tests/{file}::{node}" for file, nodes in SELECTION.items() for node in nodes]
+    selected = [f"tests/{file}::{node}" for file, nodes in selection.items() for node in nodes]
     state = {"source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=runner.ROOT, text=True).strip(),
-             "suite": "reviewed-release-metadata-only", "planned_nodeids": selected,
+             "suite": suite, "planned_nodeids": selected,
              "installer_built": False, "complete": False, "results": []}
     with tempfile.TemporaryDirectory(prefix="komi-metadata-ci-") as temporary:
         runtime = Path(temporary)
