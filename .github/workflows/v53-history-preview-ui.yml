@@ -61,3 +61,4 @@ jobs:
           path: |
             ${{ runner.temp }}/komi-history-ui-ci/
             ${{ runner.temp }}/komi-history-ui-screenshots/
+            outputs/report-loading-header/

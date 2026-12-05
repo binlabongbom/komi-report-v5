@@ -84,6 +84,10 @@ without rereading data or translating source names/IDs. The source form
 collapses after checking so themed layouts keep rows visible; evidence scrolls
 in its own bounded plain-text area. Native screenshot assertions cover Thai and
 English at 1060×760 and 800×680 on the offscreen Qt test platform.
+The Reports header starts in its narrow layout and expands only when measured
+control hints fit. This prevents native Windows fonts from widening a requested
+794px report before the first layout timer. Original loading/Retry geometry
+assertions are retained, with additional wider-control regressions.
 
 ## Evidence and remaining acceptance
 

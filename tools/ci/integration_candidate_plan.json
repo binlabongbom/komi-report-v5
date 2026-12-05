@@ -245,7 +245,7 @@
         "test_web_report_launcher.py",
         "test_windows_boot_collector.py"
       ],
-      "expected_collected": 345
+      "expected_collected": 347
     },
     {
       "index": 6,

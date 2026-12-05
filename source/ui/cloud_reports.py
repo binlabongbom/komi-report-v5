@@ -522,7 +522,17 @@ class CloudReportsWidget(QWidget):
         self._empty_header_status = QWidget()
         self.header_status.addWidget(self._empty_header_status)
         self.header_status.setCurrentWidget(self.updated_label)
-        heading.addWidget(self.header_status, 0, 1)
+        # Start narrow so Qt cannot enlarge a newly shown Windows widget before
+        # the first responsive-layout timer has run. Widen after measuring the
+        # actual control hints (font, locale and platform all affect them).
+        for widget in (self._header_title, self.header_status, self.export_button,
+                       self.refresh_button, self.report_tools_button):
+            heading.removeWidget(widget)
+        heading.addWidget(self._header_title, 0, 0, 1, 5)
+        for column, widget in enumerate((self.header_status, self.export_button,
+                                         self.refresh_button, self.report_tools_button), 1):
+            heading.addWidget(widget, 1, column)
+        self._compact_header = True
         self._slow_loading_timer = QTimer(self)
         self._slow_loading_timer.setSingleShot(True)
         self._slow_loading_timer.setInterval(5000)
@@ -823,7 +833,11 @@ class CloudReportsWidget(QWidget):
         margins = self.layout().contentsMargins()
         width = max(1, self.width() - margins.left() - margins.right())
         self._set_density(width < 1100 or self.height() < 760)
-        compact_header = width < 520
+        controls = (self.export_button, self.refresh_button, self.report_tools_button)
+        wide_minimum = (max(self._header_title.minimumWidth(), self._header_title.minimumSizeHint().width())
+                        + 280 + sum(max(control.minimumWidth(), control.minimumSizeHint().width()) for control in controls)
+                        + 4 * self._header_grid.horizontalSpacing())
+        compact_header = width < max(800, wide_minimum)
         self.header_status.setFixedWidth(min(280, max(120, width - 256)))
         if getattr(self, "_compact_header", None) != compact_header:
             grid = self._header_grid

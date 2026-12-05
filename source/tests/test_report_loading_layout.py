@@ -102,3 +102,32 @@ def test_loading_and_retry_keep_all_report_viewports_in_place(language, width):
         widget.close()
         widget.deleteLater()
         app.processEvents()
+
+
+@pytest.mark.parametrize('language', ['th', 'en'])
+def test_header_wraps_before_first_show_with_wider_native_controls(language):
+    """Emulate native font/locale minimum hints without loosening 794px checks."""
+    app = QApplication.instance() or QApplication([])
+    set_language(language)
+    widget = CloudReportsWidget(staged=True)
+    widget.export_button.setMinimumWidth(180)
+    widget.refresh_button.setMinimumWidth(120)
+    widget.resize(794, 850)
+    widget.show()
+    try:
+        QTest.qWait(100)
+        assert widget.width() == 794
+        assert widget._compact_header
+        for control in (widget.header_status, widget.export_button, widget.refresh_button, widget.report_tools_button):
+            assert control.isVisible()
+            assert control.mapTo(widget, control.rect().bottomRight()).x() < widget.width()
+        before = widget.tabs.geometry()
+        widget.set_loading(True)
+        QTest.qWait(30)
+        widget._show_slow_loading()
+        QTest.qWait(30)
+        assert widget.width() == 794 and widget.tabs.geometry() == before
+    finally:
+        widget.close()
+        widget.deleteLater()
+        app.processEvents()
