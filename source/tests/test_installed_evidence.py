@@ -319,7 +319,9 @@ def test_windows_fixed_version_resource_is_read_without_executing_selected_file(
     result = tool.artifact(Path(sys.executable).resolve(), "installed_executable")
     assert result["executed"] is False and result["authenticity_verified"] is False
     if os.name == "nt":
-        assert result["file_version_claim"].startswith("3.14.10."), result
+        # Pinned CPython 3.14.10 Windows PE resource, observed independently in
+        # Windows CI. FileVersion encodes release/build; it is not ProductVersion.
+        assert result["file_version_claim"] == "3.14.10150.1013", result
     else:
         assert result["file_version_claim"] is None
 
@@ -381,3 +383,38 @@ def test_directory_symlink_or_windows_junction_cannot_select_a_source(prepared, 
         link.symlink_to(prepared, target_is_directory=True)
     r = run(link)
     assert r["status"] == "blocked" and r["issues"] == ["linked_path_refused"]
+
+
+def test_relabelled_wal_backup_is_refused_before_sqlite_can_create_sidecars(prepared, tmp_path, monkeypatch):
+    out = tmp_path.with_name(tmp_path.name + "-backup")
+    assert run(prepared, out)["backup_created"]
+    database_path = out / "payload/database.sqlite3"
+    sealed_bytes = database_path.read_bytes()
+    manifest_bytes = (out / "private-manifest.json").read_bytes()
+    with closing(sqlite3.connect(database_path)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    record_path = out / "private-manifest.json"
+    record = json.loads(record_path.read_text())
+    record["retained_files"] = tool.payload_inventory(out)
+    record["summary"]["snapshot"]["sha256"] = tool.read_file(database_path)["sha256"]
+    record_path.write_text(json.dumps(record))
+    before = fingerprint(out)
+
+    def forbidden(*a, **kw):
+        pytest.fail("Unsealed backup reached SQLite; could create WAL/SHM")
+
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+    with pytest.raises(tool.PreviewBlocked, match="backup_database_unsealed"):
+        tool.verify(out, mode="synthetic")
+    assert fingerprint(out) == before
+    monkeypatch.undo()
+    database_path.write_bytes(sealed_bytes)
+    record_path.write_bytes(manifest_bytes)
+    actual = sqlite3.connect
+
+    def scratch_only(path, *a, **kw):
+        assert str(out) not in str(path), "Verifier connected to inspected backup"
+        return actual(path, *a, **kw)
+
+    monkeypatch.setattr(sqlite3, "connect", scratch_only)
+    assert tool.verify(out, mode="synthetic")["backup_integrity_verified"]

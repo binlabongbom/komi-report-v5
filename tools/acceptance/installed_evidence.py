@@ -554,6 +554,7 @@ def verify(root, *, mode):
     plain(path)
     if path.stat().st_size > 8 * 1024 * 1024:
         raise PreviewBlocked("manifest_limit_exceeded")
+    manifest_binding = read_file(path)
     record = json.loads(
         path.read_text(encoding="utf8"), object_pairs_hook=unique_object
     )
@@ -584,9 +585,26 @@ def verify(root, *, mode):
         or payload_inventory(root) != expected
     ):
         raise PreviewBlocked("backup_inventory_changed")
-    with closing(readonly(root / "payload/database.sqlite3")) as conn:
-        credential_check(conn)
-    checked = inspect_database(root / "payload/database.sqlite3")
+    selected = root / "payload/database.sqlite3"
+    with selected.open("rb") as stream:
+        header = stream.read(20)
+    if (
+        len(header) != 20
+        or header[:16] != b"SQLite format 3\x00"
+        or header[18:20] != b"\x01\x01"
+    ):
+        raise PreviewBlocked("backup_database_unsealed")
+    # Never let a rewritten manifest cause SQLite to create sidecars at the
+    # inspected backup. All database connections stay on new owned scratch.
+    with tempfile.TemporaryDirectory(prefix="komi-backup-verify-") as temporary:
+        copied = Path(temporary)
+        for name, item in expected.items():
+            _copy_file(root / name, copied / name, item)
+        with closing(readonly(copied / "payload/database.sqlite3")) as conn:
+            credential_check(conn)
+        checked = inspect_database(copied / "payload/database.sqlite3")
+    if payload_inventory(root) != expected or read_file(path) != manifest_binding:
+        raise PreviewBlocked("backup_changed_during_verification")
     if (
         checked["sha256"] != evidence["snapshot"]["sha256"]
         or checked["critical_counts"] != evidence["snapshot"]["critical_counts"]

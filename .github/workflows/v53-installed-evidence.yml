@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - group: operator
-            expected: 41
+            expected: 42
             files: test_installed_evidence.py
           - group: existing-import
             expected: 100

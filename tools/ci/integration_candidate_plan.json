@@ -46,7 +46,7 @@
         "test_v5_2_runtime.py",
         "test_web_port.py"
       ],
-      "expected_collected": 575
+      "expected_collected": 576
     },
     {
       "index": 1,

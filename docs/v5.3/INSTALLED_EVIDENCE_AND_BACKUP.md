@@ -129,6 +129,12 @@ The private backup contains:
   metadata/digests, retained payload manifest and redacted inventory summary.
   Original names can contain private information; never publish this manifest.
 
+`verify` first refuses an unsealed/WAL-mode backup header, before opening SQLite.
+It copies only the hash-checked allowed payload to owned scratch; all SQLite
+connections for verification are on that scratch, never the inspected backup.
+It rechecks the original payload/manifest bindings afterward. A regression failed
+before this guard and passed afterward, including a consistent rewritten manifest.
+
 `verify` rechecks the complete allowed payload file set, every retained hash,
 SQLite integrity/schema/counts and archive references without activation. It emits
 a fresh redacted summary rather than echoing private manifest fields. A changed
