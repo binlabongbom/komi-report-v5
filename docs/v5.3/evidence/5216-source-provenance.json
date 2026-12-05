@@ -1,0 +1,47 @@
+{
+  "checked_at": "2026-12-05T17:18:27.216824+00:00",
+  "app_base": "625b2f6096d4c7a7941b43629bbde7ec6909b5f8",
+  "source_ref": "4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+  "source_tree": "ec4f127ef5c6694c37fa2db8b697b0c62696a6c8",
+  "version_blob": "1672562af2d65c28553abef13f796fceee7328e0",
+  "version_declaration": "5.2.16",
+  "migration_blob": "593e999bf022d471801e7a6faf23d2480b634791",
+  "schema_declaration": 35,
+  "source_commit_url": "https://github.com/binlabongbom/komi-report-v5/commit/4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+  "source_commit_signature": "unsigned",
+  "inspected_counts": {
+    "head_refs": 65,
+    "tags": 7,
+    "release_records": 6
+  },
+  "named_release_found": false,
+  "named_tag_found": false,
+  "source_fixture_supported": true,
+  "installed_online_build_source_join_verified": false,
+  "installer_hash": null,
+  "installer_bytes_downloaded": false,
+  "installer_executed": false,
+  "bundled_sqlite_verified": false,
+  "schema_changed": false,
+  "local_source_object_proof": "Authorized public connector content matched exact Git commit/tree/blob SHA; no replacement ref or identity; Git CONNECT 503 not retried",
+  "fixture_oracle": {
+    "pages_by_device": [
+      8,
+      11
+    ],
+    "pages_by_day": [
+      12,
+      7
+    ],
+    "net_cents": [
+      500,
+      300,
+      700,
+      400
+    ],
+    "decimal_total_thb": "19.00",
+    "subject_id": "007",
+    "credential_store": "empty in-memory fixture only"
+  },
+  "acceptance_scope": "exact-source synthetic compatibility, never installed acceptance"
+}

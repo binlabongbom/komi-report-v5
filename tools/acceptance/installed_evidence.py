@@ -48,7 +48,7 @@ FORMATS = {
     "operator": "komi.installed.inventory.v1",
     "synthetic": "komi.synthetic.installed-lab.v1",
 }
-VERSIONS = ("5.2.4", "5.2.12", "5.2.17")
+VERSIONS = ("5.2.4", "5.2.12", "5.2.16", "5.2.17")
 
 
 def plain(path, *, directory=False):

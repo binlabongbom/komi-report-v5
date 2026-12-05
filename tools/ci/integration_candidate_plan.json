@@ -84,7 +84,7 @@
         "test_v5_2_contract.py",
         "test_v5_2_legacy_transport_gate.py"
       ],
-      "expected_collected": 371
+      "expected_collected": 382
     },
     {
       "index": 2,
@@ -127,7 +127,7 @@
         "test_web_observations.py",
         "test_web_service.py"
       ],
-      "expected_collected": 482
+      "expected_collected": 488
     },
     {
       "index": 3,
@@ -170,7 +170,7 @@
         "test_web_port.py",
         "test_windows_boot_collector.py"
       ],
-      "expected_collected": 465
+      "expected_collected": 467
     },
     {
       "index": 4,
@@ -213,7 +213,7 @@
         "test_v528_numeric_subject_names.py",
         "test_web_evidence_report.py"
       ],
-      "expected_collected": 394
+      "expected_collected": 400
     },
     {
       "index": 5,
@@ -256,7 +256,7 @@
         "test_tray_lifecycle.py",
         "test_ui_module_boundaries.py"
       ],
-      "expected_collected": 399
+      "expected_collected": 400
     },
     {
       "index": 6,
@@ -305,7 +305,7 @@
         "test_policy_commit_composite.py",
         "test_policy_tls_loopback.py"
       ],
-      "expected_collected": 607
+      "expected_collected": 609
     },
     {
       "index": 7,
@@ -347,9 +347,10 @@
         "test_v5_2_shared_contract_r2.py",
         "test_web_api.py",
         "test_agent_readiness_retry.py",
-        "test_boot_task_contract.py"
+        "test_boot_task_contract.py",
+        "test_upgrade_5216_baseline.py"
       ],
-      "expected_collected": 396
+      "expected_collected": 405
     }
   ]
 }

@@ -1,0 +1,139 @@
+name: V5.3 exact 5.2.16 source compatibility validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-5216-compatibility]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-source-fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [data, ui]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify exact old source and preserved runtime/schema/trust
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','625b2f6096d4c7a7941b43629bbde7ec6909b5f8','HEAD','--','source',':!source/tests',':!source/services/upgrade_baseline_catalog.json'],text=True).splitlines(); assert not p,p"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime/schema change' }
+          git diff --exit-code 625b2f6096d4c7a7941b43629bbde7ec6909b5f8 HEAD -- packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected packaging/toolchain/trust change' }
+          python -c "import json,subprocess; from pathlib import Path; p='source/services/upgrade_baseline_catalog.json'; a=json.loads(subprocess.check_output(['git','show','625b2f6096d4c7a7941b43629bbde7ec6909b5f8:'+p])); b=json.loads(Path(p).read_text()); assert set(b['versions'])=={'5.2.4','5.2.12','5.2.16','5.2.17'}; assert all(b['versions'][v]==r for v,r in a['versions'].items()); d=b['versions']['5.2.16']; assert subprocess.check_output(['git','rev-parse',d['source_ref']+'^{tree}'],text=True).strip()==d['source_commit_tree']=='ec4f127ef5c6694c37fa2db8b697b0c62696a6c8'; assert d['source_ref']=='4b13023d6dda3ec82386b5a3dd26b45b33f7944e' and d['expected_schema']==35 and not d['installer_assets'] and not d['installed_customer_build_matched']; print('Exact 5.2.16 source pinned; 5.2.4/12/17 preserved; installed origin unverified')"
+          if ($LASTEXITCODE -ne 0) { throw 'Exact-source provenance failed' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None and protected_scopes()==(); print('Schema 35 unchanged; collector, update and managed authority defaults closed')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check source/tests/test_upgrade_5216_baseline.py source/tests/test_copy_import_staging.py source/tests/test_historical_upgrade_baselines.py tools/acceptance --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Validation lint failed' }
+      - name: Exercise all four exact-source baselines through import recovery report and Excel
+        run: |
+          if ('${{ matrix.group }}' -eq 'data') {
+            $files = @('test_upgrade_5216_baseline.py', 'test_historical_upgrade_baselines.py', 'test_upgrade_524_baseline.py', 'test_import_preview.py', 'test_copy_import_staging.py', 'test_history_preview.py', 'test_installed_evidence.py')
+            $expected = 233
+          } else {
+            $files = @('test_historical_reconciliation_draft.py', 'test_historical_reconciliation_draft_ui.py', 'test_history_draft_export_ui.py', 'test_copy_import_ui.py', 'test_history_preview_ui.py')
+            $expected = 169
+          }
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir baseline-ci --files @files
+          if ($LASTEXITCODE -ne 0) { throw 'Cross-version regression failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('baseline-ci/results.json').read_text()); assert d['collected']==$expected and d['counts']['passed']==$expected and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'exact_source_5216_proven':True,'installed_upgrade_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Cross-version evidence incomplete' }
+      - name: Root acceptance including declared-version refusal
+        if: matrix.group == 'data'
+        run: |
+          python -B -m unittest discover -s tests/acceptance -v *> baseline-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content baseline-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content baseline-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-5216-${{ matrix.group }}-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            baseline-ci/*.json
+            baseline-ci/*.xml
+            baseline-ci/*.log
+
+  completeness:
+    if: always()
+    needs: windows-source-fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WINDOWS_RESULT: ${{ needs['windows-source-fixtures'].result }}
+      SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: v53-5216-*
+          path: baseline-artifacts
+      - name: Verify both exact-source case unions
+        run: |
+          python - <<'PYVERIFY'
+          import json, os
+          from pathlib import Path
+          from collections import Counter
+          assert os.environ['WINDOWS_RESULT'] == 'success'
+          groups = {
+              'data': (233, ['test_upgrade_5216_baseline.py', 'test_historical_upgrade_baselines.py', 'test_upgrade_524_baseline.py', 'test_import_preview.py', 'test_copy_import_staging.py', 'test_history_preview.py', 'test_installed_evidence.py']),
+              'ui': (169, ['test_historical_reconciliation_draft.py', 'test_historical_reconciliation_draft_ui.py', 'test_history_draft_export_ui.py', 'test_copy_import_ui.py', 'test_history_preview_ui.py']),
+          }
+          nodeids, counts, summaries = [], Counter(), []
+          for group, (expected, files) in groups.items():
+              found = list(Path('baseline-artifacts').glob('v53-5216-'+group+'-*/results.json'))
+              assert len(found) == 1
+              d = json.loads(found[0].read_text())
+              collected = json.loads(found[0].with_name('collection.json').read_text())['nodeids']
+              executed = [n for r in d['results'] for n in r['outcomes']['executed_nodeids']]
+              assert d['source_commit'] == os.environ['SOURCE_SHA'] and d['complete'] and d['successful']
+              assert d['collected'] == len(collected) == d['counts']['passed'] == expected
+              assert set(d['files']) == {'source/tests/'+f for f in files}
+              assert len(executed) == len(set(executed)) and set(executed) == set(collected)
+              assert not any(d['counts'][k] for k in ['failed', 'skipped', 'error', 'xfailed', 'xpassed'])
+              assert all(r['successful'] and r['exit_code'] == 0 for r in d['results'])
+              nodeids += collected
+              counts.update(d['counts'])
+              summaries.append({'group':group, 'collected':expected, 'counts':d['counts']})
+          assert len(nodeids) == len(set(nodeids)) == 402
+          result = {'source_commit':os.environ['SOURCE_SHA'], 'collected':len(nodeids), 'counts':dict(counts), 'groups':summaries, 'complete':True, 'exact_source_5216_proven':True, 'installed_origin_verified':False, 'installed_upgrade_proven':False, 'installer_built':False, 'schema_changed':False}
+          Path('baseline-summary').mkdir()
+          Path('baseline-summary/results.json').write_text(json.dumps(result, indent=2))
+          print(json.dumps(result))
+          PYVERIFY
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: v53-5216-summary-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: baseline-summary/

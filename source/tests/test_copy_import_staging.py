@@ -3,6 +3,7 @@
 from contextlib import closing
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -24,7 +25,7 @@ from test_history_preview import refresh_variant
 from test_import_preview import add_reference, fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSIONS = ("5.2.4", "5.2.12", "5.2.17")
+VERSIONS = ("5.2.4", "5.2.12", "5.2.16", "5.2.17")
 
 
 @pytest.fixture
@@ -155,6 +156,11 @@ def assert_inactive_reports_and_excel(path, exported_path, language, monkeypatch
     with database.report_read_database(path):
         daily = load_usage_history([0, 1], granularity="daily", period_start=start, period_end=end, cache=cache)
         devices = repo.list()
+        with database._open(commit=False) as conn:
+            cents = [r[0] for r in conn.execute("SELECT net_cents FROM billing_ledger ORDER BY id")]
+        assert cents == [500, 300, 700, 400]
+        assert sum(Decimal(c) / 100 for c in cents) == Decimal("19.00")
+        assert sum(Decimal(str(r.net_cost)) for r in daily) == Decimal("19.00")
     assert sorted((r.device_slot, r.period_start, r.total, r.net_cost) for r in daily) == [
         (0, start, 5, 5),
         (0, end, 3, 3),
@@ -199,6 +205,9 @@ def assert_inactive_reports_and_excel(path, exported_path, language, monkeypatch
             people = list(book[user_name].iter_rows(min_row=5, values_only=True))
             assert sorted(r[-2] for r in people) == [8, 11] and all(r[2] == "007" for r in people)
             assert all(book[user_name].cell(r, 3).data_type == "s" for r in (5, 6))
+            cost_heading = book[printer_name].cell(4, book[printer_name].max_column - 1).value
+            assert cost_heading == ("Cost (THB)" if language == "en" else "ค่าใช้จ่าย (บาท)")
+            assert sum(Decimal(str(r[-2])) for r in rows) == Decimal("19.00")
         finally:
             book.close()
     finally:

@@ -173,7 +173,7 @@ def measurements_valid(name, values):
     if name == "failed_upgrade_rollback":
         return (type(values["pages_before"]) is int and type(values["pages_after"]) is int
                 and values["pages_before"] == values["pages_after"] == 10
-                and values["version_before"] in ("5.2.4", "5.2.12", "5.2.17")
+                and values["version_before"] in ("5.2.4", "5.2.12", "5.2.16", "5.2.17")
                 and values["version_after"] == values["version_before"]
                 and values["backup_closed_after_collector"] is True)
     if name == "unproven_backup":
@@ -379,7 +379,7 @@ def main(argv=None):
         inspect = commands.add_parser("inspect-fixture")
         inspect.add_argument("--workspace", type=Path, required=True)
         inspect.add_argument("--database", type=Path, required=True)
-        inspect.add_argument("--source-release", choices=("synthetic-v7", "5.2.4", "5.2.12", "5.2.17", "clean", "candidate"), required=True)
+        inspect.add_argument("--source-release", choices=("synthetic-v7", "5.2.4", "5.2.12", "5.2.16", "5.2.17", "clean", "candidate"), required=True)
         inspect.add_argument("--sanitized-copy", action="store_true", required=True)
         inspect.add_argument("--output", type=Path, required=True)
         check = commands.add_parser("check")

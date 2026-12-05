@@ -298,7 +298,7 @@ def generate(root, version):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("generate", "_seed"))
-    parser.add_argument("--version", choices=("5.2.4", "5.2.12", "5.2.17"), required=True)
+    parser.add_argument("--version", choices=("5.2.4", "5.2.12", "5.2.16", "5.2.17"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:

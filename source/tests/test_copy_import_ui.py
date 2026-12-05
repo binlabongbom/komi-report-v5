@@ -26,7 +26,7 @@ from test_import_preview import fingerprint, add_reference
 from test_history_preview import refresh_variant
 from ui.reports.page import PageHistoryV5
 
-VERSIONS = ("5.2.4", "5.2.12", "5.2.17")
+VERSIONS = ("5.2.4", "5.2.12", "5.2.16", "5.2.17")
 
 
 def wait_until(predicate, seconds=30):

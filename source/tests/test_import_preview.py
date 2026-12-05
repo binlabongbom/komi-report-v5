@@ -18,7 +18,7 @@ from test_historical_upgrade_baselines import baseline
 from tools import db_recovery
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSIONS = ("5.2.4", "5.2.12", "5.2.17")
+VERSIONS = ("5.2.4", "5.2.12", "5.2.16", "5.2.17")
 
 
 @pytest.fixture

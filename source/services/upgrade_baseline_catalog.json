@@ -160,6 +160,40 @@
         "services.pricing": "68ed2502c4b3f645372fdcbf3c1ae33e4a013948",
         "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
       }
+    },
+    "5.2.16": {
+      "source_ref": "4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+      "source_commit_tree": "ec4f127ef5c6694c37fa2db8b697b0c62696a6c8",
+      "expected_schema": 35,
+      "fixture_kind": "exact-source-generated; not installed",
+      "provenance": {
+        "kind": "owner-repository exact version-change commit; no named release/tag verified",
+        "version_change_commit": "4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+        "source_version_blob": "1672562af2d65c28553abef13f796fceee7328e0",
+        "source_version": "5.2.16",
+        "source_migration_blob": "593e999bf022d471801e7a6faf23d2480b634791",
+        "source_commit_url": "https://github.com/binlabongbom/komi-report-v5/commit/4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+        "named_tag_verified": false,
+        "named_release_verified": false
+      },
+      "installer_assets": [],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "installed_customer_build_matched": false,
+      "metadata_gap": "Exact 5.2.16 source and schema are verified. No named release/tag, installer hash, package manifest or installed Online Registration build/source join is established. Source fixture admission is not installed provenance.",
+      "fixture_module_blobs": {
+        "database": "e796e77d2482632e5abd31cf333964e0c9610fa1",
+        "migrations": "593e999bf022d471801e7a6faf23d2480b634791",
+        "komi_version": "1672562af2d65c28553abef13f796fceee7328e0",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "fa15a70b8c6e2565b69a94911c290fdc296d3201",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "b4c21d873e2842ac1d79d68f9f8321c7d11196d0",
+        "services.pricing": "a95b591f6a1b03190d1bc038f104eab36b682c86",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
     }
   },
   "text_asset_fetch": {

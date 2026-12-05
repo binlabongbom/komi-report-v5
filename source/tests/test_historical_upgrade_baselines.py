@@ -1,4 +1,4 @@
-"""Exact 5.2.12/5.2.17 source data -> current DB init, Reports and recovery.
+"""Exact 5.2.12/5.2.16/5.2.17 source data -> current DB init, Reports and recovery.
 
 The historical code is blob-checked and runs in a separate guarded Python child.
 These are source fixtures, never evidence for bundled/installed SQLite builds.
@@ -36,7 +36,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / "tools/acceptance/upgrade_baselin
 spec = importlib.util.spec_from_file_location("historical_baseline_tool", SCRIPT)
 baseline = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(baseline)
-VERSIONS = ("5.2.12", "5.2.17")
+VERSIONS = ("5.2.12", "5.2.16", "5.2.17")
 
 
 @pytest.fixture(params=VERSIONS)
