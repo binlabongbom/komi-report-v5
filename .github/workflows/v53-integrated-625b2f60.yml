@@ -1,0 +1,270 @@
+name: V5.3 exact 625b2f60 integrated validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-integrated-625b2f60]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows desktop shard ${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 625b2f6096d4c7a7941b43629bbde7ec6909b5f8
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Assert exact immutable app provenance
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = '625b2f6096d4c7a7941b43629bbde7ec6909b5f8'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'bf322707e8b9b8b8759d2aed1c4ba8187fe2a1e4'
+          git diff --exit-code HEAD
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            source/requirements-windows-x64.lock.txt
+            source/requirements-dev.lock.txt
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+      - name: Check runtime and integration tooling
+        run: |
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check tools/ci tools/acceptance tools/updates --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Tooling lint failed' }
+      - name: Run full isolated desktop partition
+        run: |
+          python tools/ci/run_integration_candidate.py --shard ${{ matrix.shard }} --output candidate-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop partition failed' }
+          python -c "import json, xml.etree.ElementTree as ET; from pathlib import Path; p=Path('candidate-ci/shard-${{ matrix.shard }}'); d=json.loads((p/'results.json').read_text()); s=[{'nodeids':r['planned_nodeids'], 'reasons':[n.attrib.get('message', '') for n in ET.parse(p/('batch-%03d.xml' % r['batch'])).findall('.//skipped')]} for r in d['results'] if r['outcomes']['counts'].get('skipped')]; result={'source_commit':d['source_commit'], 'skipped_cases':s}; (p/'skip-summary.json').write_text(json.dumps(result, indent=2)); print(json.dumps(result))"
+          if ($LASTEXITCODE -ne 0) { throw 'Skip evidence could not be retained' }
+      - name: Preserve partition evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-625-integration-desktop-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: candidate-ci/
+
+  web:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      npm_config_update_notifier: 'false'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 625b2f6096d4c7a7941b43629bbde7ec6909b5f8
+          persist-credentials: false
+      - name: Assert exact immutable app provenance
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = '625b2f6096d4c7a7941b43629bbde7ec6909b5f8'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'bf322707e8b9b8b8759d2aed1c4ba8187fe2a1e4'
+          git diff --exit-code HEAD
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Prepare pinned test toolchain
+        run: |
+          New-Item -ItemType Directory -Path web-ci | Out-Null
+          $npmSpec = node -p "JSON.parse(require('fs').readFileSync('web/package.json', 'utf8')).packageManager"
+          if ($LASTEXITCODE -ne 0 -or $npmSpec -notmatch '^npm@[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unpinned npm toolchain' }
+          npm install --global $npmSpec --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned npm installation failed' }
+          if ((node --version) -ne ('v' + (Get-Content .node-version -Raw).Trim()) -or (npm --version) -ne $npmSpec.Substring(4)) { throw 'Web toolchain mismatch' }
+          @(node --version; npm --version; git rev-parse HEAD) | Out-File -Encoding utf8 web-ci/toolchain.txt
+      - name: Install locked Web test dependencies without lifecycle scripts
+        run: |
+          npm --prefix web ci --ignore-scripts --no-fund --audit=false
+          if ($LASTEXITCODE -ne 0) { throw 'Locked Web dependencies failed' }
+      - name: Run Web tests and TypeScript only
+        run: |
+          $failed = $false
+          foreach ($script in @('test:security', 'test:numeric', 'test:report-users', 'lint')) {
+            $log = 'web-ci/' + $script.Replace(':', '-') + '.log'
+            npm --prefix web run $script 2>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -eq 0) {
+              "$script PASS" | Out-File -Append -Encoding utf8 web-ci/results.txt
+            } else {
+              "$script FAIL" | Out-File -Append -Encoding utf8 web-ci/results.txt
+              $failed = $true
+            }
+          }
+          if ($failed) { throw 'Web tests or TypeScript failed' }
+          $verify = @'
+          const fs = require('fs'), assert = require('node:assert/strict');
+          const expected = {'test-security':10,'test-numeric':4,'test-report-users':6}, suites = {};
+          for (const [name, count] of Object.entries(expected)) {
+            const raw = fs.readFileSync('web-ci/'+name+'.log','utf8').replace(/\u001b\[[0-9;]*m/g,'');
+            const get = key => { const matches = [...raw.matchAll(new RegExp('(?:^|\\n)(?:#|\u2139)\\s+'+key+' ([0-9]+)','g'))]; assert.equal(matches.length,1,key+' missing/repeated'); return Number(matches[0][1]); };
+            suites[name] = Object.fromEntries(['tests','pass','fail','cancelled','skipped','todo'].map(k=>[k,get(k)]));
+            assert.equal(suites[name].tests,count); assert.equal(suites[name].pass,count);
+            for (const k of ['fail','cancelled','skipped','todo']) assert.equal(suites[name][k],0);
+          }
+          const result = {source_commit:'625b2f6096d4c7a7941b43629bbde7ec6909b5f8',suites,typescript:'pass',complete:true};
+          fs.writeFileSync('web-ci/summary.json',JSON.stringify(result,null,2)); console.log(JSON.stringify(result));
+          '@
+          $verify | node
+          if ($LASTEXITCODE -ne 0) { throw 'Web case coverage incomplete' }
+
+      - name: Preserve Web evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-625-integration-web-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: web-ci/
+
+  acceptance-kit:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 625b2f6096d4c7a7941b43629bbde7ec6909b5f8
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Assert exact immutable app provenance
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = '625b2f6096d4c7a7941b43629bbde7ec6909b5f8'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'bf322707e8b9b8b8759d2aed1c4ba8187fe2a1e4'
+          git diff --exit-code HEAD
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked metadata test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked test dependencies failed' }
+      - name: Exercise root-level acceptance CLI and read-only metadata fixtures
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          python -m unittest discover -s tests/acceptance -v *> "$evidence/tests.log"
+          $testExit = $LASTEXITCODE
+          Get-Content "$evidence/tests.log"
+          if ($testExit -ne 0) { throw 'Acceptance kit fixtures failed' }
+          python tools/acceptance/windows_acceptance.py init --workspace "$evidence/dry-run" --mode dry_run
+          if ($LASTEXITCODE -ne 0) { throw 'Workspace creation failed' }
+          python tools/acceptance/windows_acceptance.py make-fixture --workspace "$evidence/dry-run"
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture creation failed' }
+          python tools/acceptance/windows_acceptance.py inspect-fixture --workspace "$evidence/dry-run" --database "$evidence/dry-run/data/synthetic-v7.sqlite3" --source-release synthetic-v7 --sanitized-copy --output "$evidence/counts.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only snapshot failed' }
+          python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/simulated-record.json" --output "$evidence/dry-result.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Dry-run validation failed' }
+          python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/record.json" --output "$evidence/pending-result.json"
+          if ($LASTEXITCODE -ne 2) { throw 'Pending evidence did not fail closed' }
+          git rev-parse HEAD | Out-File -Encoding utf8 "$evidence/source-sha.txt"
+      - name: Metadata, side-by-side and missing-trust HOLD only
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
+          python tools/ci/run_prebuild_contracts.py --output "$evidence/metadata"
+          if ($LASTEXITCODE -ne 0) { throw 'Metadata-only regression failed' }
+          python -B tools/acceptance/release_input_readiness.py --output "$evidence/readiness.json"
+          if ($LASTEXITCODE -ne 2) { throw 'Missing trust did not return HOLD' }
+          $d = Get-Content -LiteralPath "$evidence/readiness.json" -Raw | ConvertFrom-Json
+          if ($d.decision -ne 'HOLD' -or $d.accepted -or $d.build_authorized -or $d.installer_built -or $d.installed_proof -or $d.native_apply_enabled -ne $false -or $d.collector_enabled -ne $false) { throw 'Readiness overclaimed permission' }
+          if ($d.builder_preflight.source_commit -ne '625b2f6096d4c7a7941b43629bbde7ec6909b5f8' -or $d.builder_preflight.source_state -ne 'clean' -or !$d.builder_preflight.windows_x64_host -or !$d.builder_preflight.metadata_contract_ready -or $d.builder_preflight.blockers -notcontains 'authorized_public_issuer_bundle_required') { throw 'Exact source/trust preflight mismatch' }
+          python tools/ci/verify_side_by_side_source.py --output "$evidence/source-contract.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Side-by-side source contract failed' }
+          python -c "import json,re; from pathlib import Path; p=Path(r'$evidence'); t=(p/'tests.log').read_text(encoding='utf-8-sig'); n=int(re.search(r'Ran ([0-9]+) tests',t)[1]); assert n==91 and t.rstrip().endswith('OK'); d=json.loads((p/'metadata/results.json').read_text()); assert d['collected']==16 and d['counts']['passed']==16 and d['complete'] and d['successful']; result={'source_commit':'625b2f6096d4c7a7941b43629bbde7ec6909b5f8','root':{'passed':n,'skipped':0},'metadata':d['counts'],'complete':True}; (p/'summary.json').write_text(json.dumps(result,indent=2)); print(json.dumps(result))"
+          if ($LASTEXITCODE -ne 0) { throw 'Acceptance evidence incomplete' }
+          $global:LASTEXITCODE = 0
+      - name: Preserve acceptance tool evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-625-integration-kit-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/komi-integrated-acceptance/tests.log
+            ${{ runner.temp }}/komi-integrated-acceptance/source-sha.txt
+            ${{ runner.temp }}/komi-integrated-acceptance/counts.json
+            ${{ runner.temp }}/komi-integrated-acceptance/dry-result.json
+            ${{ runner.temp }}/komi-integrated-acceptance/pending-result.json
+            ${{ runner.temp }}/komi-integrated-acceptance/metadata/
+            ${{ runner.temp }}/komi-integrated-acceptance/readiness.json
+            ${{ runner.temp }}/komi-integrated-acceptance/source-contract.json
+            ${{ runner.temp }}/komi-integrated-acceptance/summary.json
+
+  completeness:
+    if: always()
+    needs: [windows, web, acceptance-kit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WINDOWS_RESULT: ${{ needs.windows.result }}
+      WEB_RESULT: ${{ needs.web.result }}
+      WORKFLOW_SHA: ${{ github.sha }}
+      KIT_RESULT: ${{ needs['acceptance-kit'].result }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 625b2f6096d4c7a7941b43629bbde7ec6909b5f8
+          persist-credentials: false
+      - name: Assert exact immutable app provenance
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = '625b2f6096d4c7a7941b43629bbde7ec6909b5f8'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'bf322707e8b9b8b8759d2aed1c4ba8187fe2a1e4'
+          git diff --exit-code HEAD
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: v53-625-integration-*
+          path: candidate-artifacts
+      - name: Verify complete exact-head desktop union and Web result
+        run: |
+          python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
+          python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == os.environ['KIT_RESULT'] == 'success'"
+          python -c "import json,os; from pathlib import Path; p=Path('integrated-ci/summary.json'); d=json.loads(p.read_text()); root=Path('candidate-artifacts'); web=list(root.glob('v53-625-integration-web-*/summary.json')); kit=list(root.glob('v53-625-integration-kit-*/summary.json')); assert len(web)==len(kit)==1; w=json.loads(web[0].read_text()); k=json.loads(kit[0].read_text()); assert w['complete'] and k['complete'] and w['source_commit']==k['source_commit']==d['head']=='625b2f6096d4c7a7941b43629bbde7ec6909b5f8'; assert d['collected']==d['expected_collected']==3476 and d['all_desktop_files_included']; d.update(workflow_commit=os.environ['WORKFLOW_SHA'],web=w,acceptance=k,installed_lab_proven=False,client_go=False,native_apply_enabled=False); p.write_text(json.dumps(d,indent=2)); print(json.dumps(d))"
+
+      - name: Preserve integrated evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-625-integration-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: integrated-ci/
