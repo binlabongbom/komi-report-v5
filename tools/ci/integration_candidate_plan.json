@@ -18,6 +18,8 @@
         "test_copy_import_ui.py",
         "test_counter_evidence_consistency.py",
         "test_frozen_report_prices.py",
+        "test_historical_reconciliation_draft.py",
+        "test_historical_reconciliation_draft_ui.py",
         "test_import_preview.py",
         "test_installed_evidence.py",
         "test_lan_discovery.py",
@@ -46,7 +48,7 @@
         "test_v5_2_runtime.py",
         "test_web_port.py"
       ],
-      "expected_collected": 576
+      "expected_collected": 623
     },
     {
       "index": 1,
