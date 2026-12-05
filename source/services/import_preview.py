@@ -206,7 +206,7 @@ def write_report(output, report):
     (output / "preview.html").write_text(body, encoding="utf8")
 
 
-def preview_import(source_root, database, provenance, output, *, sanitized_copy=False):
+def preview_import(source_root, database, provenance, output, *, sanitized_copy=False, _inspect_snapshot=None):
     """Retain metadata only. The input must be a disposable sanitized copy.
 
     A fixture record is an internally checked claim, never installed provenance,
@@ -300,11 +300,17 @@ def preview_import(source_root, database, provenance, output, *, sanitized_copy=
                     report["missing_or_changed_files"].append(relative)
                     raise PreviewBlocked("referenced_archive_missing_or_changed")
                 copy_data(relative, raw / "archives" / folder / name)
-            result = backup_database(source, Path(temporary) / "verified" / "snapshot.sqlite3")
+            snapshot = Path(temporary) / "verified" / "snapshot.sqlite3"
+            result = backup_database(source, snapshot)
             report["snapshot"] = {k: result[k] for k in ("sha256", "integrity", "user_version", "critical_counts", "archive_files")}
             report["wal_present"] = database + "-wal" in before
             report["wal_bytes"] = before.get(database + "-wal", {}).get("bytes", 0)
             report["snapshot_method"] = "SQLite backup from scratch DB and available WAL"
+            if _inspect_snapshot is not None:
+                with closing(readonly(snapshot)) as inspected:
+                    report["inspection"] = _inspect_snapshot(inspected, snapshot)
+                if read_file(snapshot)["sha256"] != result["sha256"]:
+                    raise PreviewBlocked("inspection_changed_snapshot")
         report["status"] = "preview_complete"
         report["review_items"].extend(("installed_origin_unverified", "collector_drain_unproven", "no_usage_or_identity_inference"))
     except PreviewBlocked as error:
@@ -320,5 +326,7 @@ def preview_import(source_root, database, provenance, output, *, sanitized_copy=
         if not unchanged:
             report["status"] = "blocked"
             report["issues"].append("source_stability_unproven")
+        if report["status"] != "preview_complete":
+            report.pop("inspection", None)
         write_report(output, report)
     return report

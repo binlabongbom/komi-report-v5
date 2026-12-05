@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "kind": "installed_524_evidence_request_unverified",
+  "purpose": "Preparation checklist only; not an admitted provenance record",
+  "declared_version": "5.2.4",
+  "admission_allowed": false,
+  "installed_origin_verified": false,
+  "collector_drain_proven": false,
+  "about_evidence_sha256": null,
+  "approved_package_or_build_evidence_sha256": null,
+  "source_ref_verified_by_reviewer": null,
+  "source_tree_verified_by_reviewer": null,
+  "runtime_module_blob_inventory": null,
+  "copy_time_with_offset": null,
+  "last_collector_commit_evidence_sha256": null,
+  "collector_stop_evidence_sha256": null,
+  "sanitized_db_wal_inventory": null,
+  "imported_and_referenced_archives_inventory": null,
+  "sanitization_and_authorization_record_sha256": null,
+  "missing_evidence_requires_hold": true
+}

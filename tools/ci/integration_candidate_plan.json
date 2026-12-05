@@ -54,6 +54,7 @@
         "test_daily_cache.py",
         "test_daily_cache_partial_observations.py",
         "test_device_overview_identity_warning.py",
+        "test_history_preview.py",
         "test_history_v5_current.py",
         "test_history_v5_users.py",
         "test_manual_polling_coordination.py",
@@ -80,7 +81,7 @@
         "test_v526_performance_contract.py",
         "test_web_evidence_report.py"
       ],
-      "expected_collected": 345
+      "expected_collected": 399
     },
     {
       "index": 2,

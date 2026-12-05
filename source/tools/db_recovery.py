@@ -231,16 +231,35 @@ def main() -> int:
     preview_parser.add_argument("--provenance", required=True, help="Fixture record relative to source-root")
     preview_parser.add_argument("--output", required=True, type=Path)
     preview_parser.add_argument("--sanitized-copy", action="store_true")
+    history_parser = subparsers.add_parser("history-preview", help="Compare retained historical quantities on a verified copy only")
+    history_parser.add_argument("--source-root", required=True, type=Path)
+    history_parser.add_argument("--database", required=True)
+    history_parser.add_argument("--provenance", required=True)
+    history_parser.add_argument("--output", required=True, type=Path)
+    history_parser.add_argument("--sanitized-copy", action="store_true")
+    history_parser.add_argument("--slot", required=True, type=int)
+    history_parser.add_argument("--serial", required=True)
+    history_parser.add_argument("--start-day", required=True)
+    history_parser.add_argument("--end-day", required=True)
+    history_parser.add_argument("--kind", choices=("device", "user", "track", "account", "public"), default="device")
+    history_parser.add_argument("--subject-id", default="")
+    history_parser.add_argument("--epoch")
     args = parser.parse_args()
-    if args.command == "preview-import":
+    if args.command in {"preview-import", "history-preview"}:
         # Support the existing packaged `python source/tools/db_recovery.py`
         # entry point. Never add the selected old data/source directory.
         if not __package__:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from services.import_preview import PreviewBlocked, preview_import
         try:
-            result = preview_import(args.source_root, args.database, args.provenance, args.output,
-                                    sanitized_copy=args.sanitized_copy)
+            if args.command == "history-preview":
+                from services.history_preview import historical_preview
+                result = historical_preview(args.source_root, args.database, args.provenance, args.output,
+                    slot=args.slot, serial=args.serial, start=args.start_day, end=args.end_day,
+                    kind=args.kind, subject_id=args.subject_id, epoch=args.epoch, sanitized_copy=args.sanitized_copy)
+            else:
+                result = preview_import(args.source_root, args.database, args.provenance, args.output,
+                                        sanitized_copy=args.sanitized_copy)
         except (PreviewBlocked, OSError) as error:
             code = str(error) if isinstance(error, PreviewBlocked) else "preview_unavailable"
             print(json.dumps({"status": "blocked", "issues": [code], "import_allowed": False}))

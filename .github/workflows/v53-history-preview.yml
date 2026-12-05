@@ -1,0 +1,71 @@
+name: V5.3 read-only historical comparison preview
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-history-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Preserve schema, release identity, Update and approved UI wiring
+        run: |
+          git diff --exit-code ee55f9c9247c6b393e38238a60f2d92e431294e0 HEAD -- source/migrations.py source/komi_version.py source/app.py source/ui source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected activation/schema/packaging change' }
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check tools/acceptance/upgrade_baselines.py source/tests/test_import_preview.py source/tests/test_history_preview.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Preview tooling lint failed' }
+      - name: Exercise the operator command on three exact-source fixtures
+        run: |
+          foreach ($version in @('5.2.4','5.2.12','5.2.17')) {
+            $sourceCopy = "$env:RUNNER_TEMP/komi-history-source-$version"
+            $previewOutput = "$env:RUNNER_TEMP/komi-history-$version"
+            python tools/acceptance/upgrade_baselines.py generate --version $version --output $sourceCopy
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned historical fixture failed' }
+            python source/tools/db_recovery.py history-preview --source-root $sourceCopy --database data/baseline.sqlite3 --provenance baseline.json --output $previewOutput --sanitized-copy --slot 0 --serial FIXTURE-0 --start-day 2026-08-31 --end-day 2026-09-01
+            if ($LASTEXITCODE -ne 0) { throw 'Read-only preview failed' }
+            $report = Get-Content "$previewOutput/history.json" -Raw | ConvertFrom-Json
+            if (!$report.source_unchanged -or $report.apply_allowed -or $report.monetary_recalculation -or $report.full_selected_period_confirmed -or $report.provenance.installed_origin_verified) { throw 'Preview overclaimed admission or wrote source' }
+            if (($report.rows.new_value -join ',') -ne '5,3' -or ($report.rows.status -join ',') -ne 'matched,matched') { throw 'Historical interval totals mismatch' }
+          }
+      - name: Run preview, source compatibility and preserved safety regressions
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-history-preview-ci" --files test_history_preview.py test_import_preview.py test_prebuild_pilot_contracts.py test_upgrade_524_baseline.py test_integration_candidate.py test_archive_recovery.py
+          if ($LASTEXITCODE -ne 0) { throw 'Historical preview regression failed' }
+      - name: Preserve synthetic metadata only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-history-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/komi-history-preview-ci/
+            ${{ runner.temp }}/komi-history-5.2.4/
+            ${{ runner.temp }}/komi-history-5.2.12/
+            ${{ runner.temp }}/komi-history-5.2.17/
