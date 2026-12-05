@@ -154,3 +154,8 @@ No Windows CI is dispatched this turn. Prior source/readiness Windows evidence
 remains [47509569576](https://github.com/binlabongbom/komi-report-v5/actions/runs/47509569576)
 at `79af9465`: **47 passed / 0 skipped**, metadata/read-only fixtures only. It is
 not a test result for this proposal, an installer or a private destination.
+
+Follow-up: the executable [handoff fixture matrix](CLOSED_PILOT_HANDOFF_FIXTURE_MATRIX.md)
+checks final-byte/manifest/source joins and simulated destination/recipient refusal
+cases in tests only. It does not implement the missing trusted adapters or remove
+any HOLD in this proposal.
