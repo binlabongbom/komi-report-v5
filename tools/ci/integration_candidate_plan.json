@@ -212,9 +212,10 @@
         "test_update_upgrade_compatibility.py",
         "test_v528_numeric_subject_names.py",
         "test_web_evidence_report.py",
-        "test_legacy_public_intersection.py"
+        "test_legacy_public_intersection.py",
+        "test_update_file_pin.py"
       ],
-      "expected_collected": 411
+      "expected_collected": 438
     },
     {
       "index": 5,
