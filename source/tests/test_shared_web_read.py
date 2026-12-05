@@ -35,6 +35,126 @@ def collect(runtime, *, request_id="manual", read=reading, cancelled=lambda: Fal
     return runtime.collect(0, manual=True, request_id=request_id, read=read, printer_name="Fixture", cancelled=cancelled)
 
 
+def _partitioned_collector_process(member, path, scope, origins, pipe):
+    """Real collector adapter, separate DB/process; only I/O and trust are fake."""
+    from services.reader_election import ReaderElection
+    from services.reader_jobs import ReaderJobs, VerifiedReader
+    from services.shared_reader import ReaderAuthority, SharedReaderCoordinator
+
+    def authorize(requester, slot):
+        if requester not in origins or slot != scope.slot:
+            raise PermissionError("Unknown synthetic member")
+        return VerifiedReader(requester, origins[requester], scope)
+
+    def unavailable(*args):
+        raise TimeoutError("Synthetic inter-node partition")
+
+    def no_transfer(*args):
+        raise AssertionError("A partitioned collector cannot transfer peer evidence")
+
+    try:
+        election = ReaderElection(member_id=member, authorize=authorize,
+            members=lambda slot: tuple(origins), current_scope=lambda slot: scope,
+            ready=lambda slot: True, probe=unavailable)
+        jobs = ReaderJobs(authorize=authorize, current_scope=lambda slot: scope,
+            path=path, authority_ready=election.owns)
+        authority = ReaderAuthority(election=election, jobs=jobs)
+
+        def endpoint(remote):
+            if remote != member:
+                unavailable()
+            return authority
+
+        runtime = SharedWebRead(
+            router=SharedReaderCoordinator(election=election, endpoint=endpoint),
+            current_scope=lambda slot: scope, observations=WebObservationStore(path),
+            publish=no_transfer, fetch=no_transfer)
+
+        def meter():
+            pipe.send({"phase": "reading", "member": member})
+            if not pipe.poll(30) or pipe.recv() != "resume":
+                raise TimeoutError("Synthetic meter was not released")
+            return _reading(130, collected_at=datetime(2026, 9, 18, 10, 10, tzinfo=UTC))
+
+        # Same scheduler request and cumulative meter on independent nodes.
+        # This is the public adapter called by BackgroundPollingCollector,
+        # not the central coordinator in tools/lab/roaming_authority.py.
+        result = runtime.collect(0, manual=False, request_id="same-scheduled-read",
+            read=meter, printer_name="Fixture")
+        pipe.send({"phase": "complete", "member": member,
+            "event_id": result.event["id"], "job_id": result.event["payload"]["read_id"],
+            "scope": scope.document(), "partial": election.partial(0),
+            "owner": election.owner(scope), "local": result.local,
+            "job_phase": runtime.snapshot()[0]["phase"]})
+    except BaseException:
+        import traceback
+        pipe.send({"phase": "error", "detail": traceback.format_exc()})
+        raise
+    finally:
+        pipe.close()
+
+
+def test_multiprocess_partition_counterexample_allows_both_writers_and_stale_resume(tmp_path):
+    """Characterize the absent global fence; PASS does NOT mean one-writer UAT."""
+    import multiprocessing
+
+    _, _, authorities, scopes, _ = network(tmp_path)
+    scope = scopes[0]
+    origins = {member: authorities[member].jobs.authorize(member, 0).observation_origin
+               for member in ("A", "B")}
+    paths = {member: authorities[member].jobs.path for member in origins}
+    context = multiprocessing.get_context("spawn")  # Same isolation on Linux and Windows.
+    children, pipes = {}, {}
+
+    def receive(member, phase):
+        assert pipes[member].poll(30), f"{member} did not reach {phase}"
+        message = pipes[member].recv()
+        assert message["phase"] == phase, message
+        return message
+
+    try:
+        for member in origins:
+            parent, child = context.Pipe()
+            pipes[member] = parent
+            process = children[member] = context.Process(target=_partitioned_collector_process,
+                args=(member, paths[member], scope, origins, child))
+            process.start()
+            child.close()
+        # Both processes obtained real durable local grants before either read
+        # returns. No wall-clock sleeps, fabricated job replies or shared authority.
+        for member in origins:
+            receive(member, "reading")
+        pipes["B"].send("resume")
+        b = receive("B", "complete")
+        assert children["A"].is_alive() and not pipes["A"].poll()
+        pipes["A"].send("resume")
+        a = receive("A", "complete")
+        assert a["scope"] == b["scope"]
+        assert a["job_id"] != b["job_id"] and a["event_id"] != b["event_id"]
+        for member, result in (("A", a), ("B", b)):
+            assert result["owner"] == member and result["partial"] and result["local"]
+            assert result["job_phase"] == "complete"
+            with closing(sqlite3.connect(paths[member])) as conn:
+                assert conn.execute("SELECT phase FROM reader_jobs WHERE id=?",
+                    (result["job_id"],)).fetchone() == ("complete",)
+            events = WebObservationStore(paths[member]).page()["events"]
+            assert len(events) == 2  # Original 90 plus this node's observation 130.
+            assert result["event_id"] in {event["id"] for event in events}
+            assert {counter["count"] for event in events
+                    for counter in event["payload"]["reading"]["counters"]
+                    if counter["canonical_field"] == "counter.user.total.total"} == {90, 130}
+            children[member].join(10)
+            assert children[member].exitcode == 0
+        # Deliberately no summed billing claim: raw evidence is not the reducer.
+    finally:
+        for process in children.values():
+            if process.is_alive():
+                process.terminate()
+            process.join(10)
+        for pipe in pipes.values():
+            pipe.close()
+
+
 def test_concurrent_members_execute_one_web_and_join_only_after_committed_result(tmp_path):
     runtimes, stores, authorities, scope, _ = network(tmp_path)
     entered, release, joined = Event(), Event(), Event()
