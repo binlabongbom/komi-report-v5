@@ -16,7 +16,7 @@ replacement release, runtime/schema/version change or installed-upgrade result.
 
 GitHub Release metadata and tag refs were read on4 December2026. Full pins,
 asset IDs, byte sizes and metadata digests are in
-`tools/acceptance/upgrade_baseline_catalog.json`.
+`source/services/upgrade_baseline_catalog.json`.
 
 | Version | Owner-published release | Source tag and edition source |
 | --- | --- | --- |

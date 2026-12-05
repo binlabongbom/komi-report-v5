@@ -42,7 +42,19 @@
       "shipped_sqlite_build_verified": false,
       "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
       "selected_runtime_sources_equal_between_editions": true,
-      "selected_runtime_source_map_sha256": "65a8d82ae9259b7b3908478276a743bf9d80f84ccf97f30ed6f9c268abe3fb97"
+      "selected_runtime_source_map_sha256": "65a8d82ae9259b7b3908478276a743bf9d80f84ccf97f30ed6f9c268abe3fb97",
+      "fixture_module_blobs": {
+        "database": "6e4ddd9da502687796f52ab265cebca2abd6a6b6",
+        "migrations": "8d175bf7252c0a79f712411fd032aaf958d291cf",
+        "komi_version": "1e3d1d4e717aa933ce40b9c584c3c9f1bacdd1ea",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "0d7eed023f6f27e6fae0c99b1733420ce2a2821f",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "2983d2c079764256f4c55232ce713f154a9fca1a",
+        "services.pricing": "60e0f59b96e350fc6fb4868c639d32bdec572ee5",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
     },
     "5.2.17": {
       "source_ref": "af5c1f77d77a3d92454a04c26340a963e3e05835",
@@ -82,7 +94,19 @@
       "shipped_sqlite_build_verified": false,
       "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
       "selected_runtime_sources_equal_between_editions": true,
-      "selected_runtime_source_map_sha256": "b2fee0e40c06d989ad91036b8954ccf61fcc4407878732fc2d4cc956fd4a253e"
+      "selected_runtime_source_map_sha256": "b2fee0e40c06d989ad91036b8954ccf61fcc4407878732fc2d4cc956fd4a253e",
+      "fixture_module_blobs": {
+        "database": "e796e77d2482632e5abd31cf333964e0c9610fa1",
+        "migrations": "593e999bf022d471801e7a6faf23d2480b634791",
+        "komi_version": "beddf6f185eff3d711ec6161f72ef8c1c7e9ab3f",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "fa15a70b8c6e2565b69a94911c290fdc296d3201",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "b4c21d873e2842ac1d79d68f9f8321c7d11196d0",
+        "services.pricing": "a95b591f6a1b03190d1bc038f104eab36b682c86",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
     },
     "5.2.4": {
       "source_ref": "6c8c3c35a14c0f95ba34572cc11925640ccfd91f",
@@ -123,7 +147,19 @@
       "shipped_sqlite_build_verified": false,
       "installed_customer_build_matched": false,
       "metadata_gap": "No 5.2.4 GitHub Release in inspected list; no actual installer, installed About/build, archive or bundled SQLite examined. Source identity is verified independently; installed equivalence is not established.",
-      "target_candidate": "af39a5c8e54e922fcfb3baf0e68bf1240331904a"
+      "target_candidate": "af39a5c8e54e922fcfb3baf0e68bf1240331904a",
+      "fixture_module_blobs": {
+        "database": "410de408ef7b5fb0180708225f8931025c89c755",
+        "migrations": "40f26327a3d888e3aebc25470035098781cf8b29",
+        "komi_version": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+        "config": "e803f324de3ed66898efac570ae264501d9ab3d4",
+        "services.daily_cache": "35f097f4ff42a5bd58680abbbf54a61df40f9251",
+        "services.subject_history": "704630a97861ae27bc575369d6efc9ec7714160b",
+        "services.raw_counter_history": "cefa1ea7eeff1668c862316d628dff1a124a829c",
+        "services.monthly_history": "aee944e652fa4a04c0c2ceec57d30203c1b66938",
+        "services.pricing": "68ed2502c4b3f645372fdcbf3c1ae33e4a013948",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
     }
   },
   "text_asset_fetch": {

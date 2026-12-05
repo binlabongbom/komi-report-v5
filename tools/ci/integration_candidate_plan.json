@@ -13,6 +13,7 @@
         "test_common_dialogs.py",
         "test_counter_evidence_consistency.py",
         "test_frozen_report_prices.py",
+        "test_import_preview.py",
         "test_lan_discovery.py",
         "test_manual_diagrams.py",
         "test_meter_telemetry_v52.py",
@@ -39,7 +40,7 @@
         "test_v5_2_runtime.py",
         "test_web_port.py"
       ],
-      "expected_collected": 345
+      "expected_collected": 386
     },
     {
       "index": 1,

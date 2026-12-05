@@ -1,0 +1,70 @@
+name: V5.3 read-only separate-install import preview
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-import-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Preserve schema, release identity, Update and approved UI wiring
+        run: |
+          git diff --exit-code d1d8903853443042e5c2e57acebc3b49ddcb1b4a HEAD -- source/migrations.py source/komi_version.py source/app.py source/ui source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected activation/schema/packaging change' }
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check tools/acceptance/upgrade_baselines.py source/tests/test_import_preview.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Preview tooling lint failed' }
+      - name: Exercise the operator command on three exact-source fixtures
+        run: |
+          foreach ($version in @('5.2.4','5.2.12','5.2.17')) {
+            $sourceCopy = "$env:RUNNER_TEMP/komi-preview-source-$version"
+            $previewOutput = "$env:RUNNER_TEMP/komi-preview-$version"
+            python tools/acceptance/upgrade_baselines.py generate --version $version --output $sourceCopy
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned historical fixture failed' }
+            python source/tools/db_recovery.py preview-import --source-root $sourceCopy --database data/baseline.sqlite3 --provenance baseline.json --output $previewOutput --sanitized-copy
+            if ($LASTEXITCODE -ne 0) { throw 'Read-only preview failed' }
+            $report = Get-Content "$previewOutput/preview.json" -Raw | ConvertFrom-Json
+            if (!$report.source_unchanged -or $report.import_allowed -or $report.database_activated -or $report.snapshot_retained -or $report.credentials_retained -or $report.provenance.installed_origin_verified) { throw 'Preview overclaimed admission or wrote source' }
+          }
+      - name: Run preview, source compatibility and preserved safety regressions
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-import-preview-ci" --files test_import_preview.py test_prebuild_pilot_contracts.py test_upgrade_524_baseline.py test_integration_candidate.py test_archive_recovery.py
+          if ($LASTEXITCODE -ne 0) { throw 'Import preview regression failed' }
+      - name: Preserve synthetic metadata only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-import-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/komi-import-preview-ci/
+            ${{ runner.temp }}/komi-preview-5.2.4/
+            ${{ runner.temp }}/komi-preview-5.2.12/
+            ${{ runner.temp }}/komi-preview-5.2.17/

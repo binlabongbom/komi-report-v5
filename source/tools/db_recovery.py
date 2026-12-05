@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing
 from datetime import datetime
@@ -224,7 +225,28 @@ def main() -> int:
     restore_parser.add_argument("--backup", required=True, type=Path)
     restore_parser.add_argument("--database", required=True, type=Path)
     restore_parser.add_argument("--confirm-offline-restore", action="store_true")
+    preview_parser = subparsers.add_parser("preview-import", help="Preview a sanitized old data copy; never activate it")
+    preview_parser.add_argument("--source-root", required=True, type=Path)
+    preview_parser.add_argument("--database", required=True, help="Database path relative to source-root")
+    preview_parser.add_argument("--provenance", required=True, help="Fixture record relative to source-root")
+    preview_parser.add_argument("--output", required=True, type=Path)
+    preview_parser.add_argument("--sanitized-copy", action="store_true")
     args = parser.parse_args()
+    if args.command == "preview-import":
+        # Support the existing packaged `python source/tools/db_recovery.py`
+        # entry point. Never add the selected old data/source directory.
+        if not __package__:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from services.import_preview import PreviewBlocked, preview_import
+        try:
+            result = preview_import(args.source_root, args.database, args.provenance, args.output,
+                                    sanitized_copy=args.sanitized_copy)
+        except (PreviewBlocked, OSError) as error:
+            code = str(error) if isinstance(error, PreviewBlocked) else "preview_unavailable"
+            print(json.dumps({"status": "blocked", "issues": [code], "import_allowed": False}))
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["status"] == "preview_complete" else 2
 
     if args.command == "inspect":
         result = inspect_database(args.database)

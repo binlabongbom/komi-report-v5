@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
-CATALOG = Path(__file__).with_name("upgrade_baseline_catalog.json")
+CATALOG = REPO / "source/services/upgrade_baseline_catalog.json"
 TABLES = ("devices", "readings", "price_snapshot", "price_history", "daily_meter_records",
           "daily_subject_records", "daily_raw_counter_records", "billing_ledger")
 THAI = timezone(timedelta(hours=7), "Asia/Bangkok")
@@ -224,17 +224,14 @@ def seed(root, version):
                 "date": day.strftime("%Y/%m/%d" if slot == 0 else "%d/%m/%Y"),
                 "mode": "Account Track", "total_counter": device_total, "parser_name": "synthetic-source-baseline",
                 "users": [{"id": "007", "name": NAMES[slot], "total": subject_total}]}
-            if version == "5.2.4":
-                # Same post-parse persistence entry point used by ImportWorker.
-                # This is synthetic input, not a claimed printer/parser export.
-                from services.import_service import save_import
-                incoming = root / "synthetic-fixture.csv"
-                incoming.write_text(f"fixture,slot,date,id,total\n5.2.4,{slot},{parsed['date']},007,{subject_total}\n", encoding="utf8")
-                saved = save_import(slot, parsed, str(incoming))
-                if not saved.archived_path or saved.archived_path.read_bytes() != incoming.read_bytes():
-                    raise BaselineBlocked("historical_import_archive_failed")
-            else:
-                database.save_reading(slot, parsed, "synthetic-fixture.csv")
+            # Same post-parse persistence entry point used by ImportWorker.
+            # This is synthetic input, not a claimed printer/parser export.
+            from services.import_service import save_import
+            incoming = root / "synthetic-fixture.csv"
+            incoming.write_text(f"fixture,slot,date,id,total\n{version},{slot},{parsed['date']},007,{subject_total}\n", encoding="utf8")
+            saved = save_import(slot, parsed, str(incoming))
+            if not saved.archived_path or saved.archived_path.read_bytes() != incoming.read_bytes():
+                raise BaselineBlocked("historical_import_archive_failed")
             cache.finalize(slot, day)
             subjects.finalize(slot, day)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
@@ -245,7 +242,7 @@ def seed(root, version):
     if deltas != [(0, "2026-08-31", 5), (0, "2026-09-01", 3), (1, "2026-08-31", 7), (1, "2026-09-01", 4)]:
         raise BaselineBlocked("fixture_counter_expectation_failed")
     imported = imported_snapshot(root / "data")
-    if version == "5.2.4" and len(imported) != 4:
+    if len(imported) != 4:
         raise BaselineBlocked("historical_import_archive_expectation_failed")
     historical_report = load_usage_history([0, 1], granularity="daily", today=date(2026, 9, 2), cache=cache)
     if sum(row.total for row in historical_report) != 19 or sum(row.net_cost for row in historical_report) != 19:
@@ -261,7 +258,7 @@ def seed(root, version):
     if not required.issubset(loaded):
         raise BaselineBlocked("historical_module_origin_unverified")
     result = {"kind": "synthetic_exact_source_fixture", "version": APP_VERSION, "source_ref": selected["source_ref"],
-        "schema": schema, "runtime": runtime_identity(), "loaded_module_blobs": loaded,
+        "schema": schema, "source_tree": selected["source_commit_tree"], "runtime": runtime_identity(), "loaded_module_blobs": loaded,
         "snapshot": table_snapshot(path), "read_date_iso": dates, "historical_device_daily": deltas,
         "imported_files": imported,
         "expected": {"rows": {"devices": 2, "readings": 4, "price_snapshot": 4, "price_history": 2,
