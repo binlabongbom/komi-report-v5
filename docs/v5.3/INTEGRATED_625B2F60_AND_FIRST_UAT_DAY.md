@@ -18,7 +18,7 @@ matching source commit, exact file/case union, no missing/repeated executions,
 matching planned counts and successful process exits. Skip node IDs and JUnit
 reasons are printed and retained; a synthetic pass is not installed acceptance.
 
-Web runs security (10), numeric/locale (4), report-user identity (6) and TypeScript
+Web runs security (10), numeric/locale (4), report-user identity (8) and TypeScript
 without an application build. Its actual test-runner counts must match, with no
 failed/cancelled/skipped/todo cases. Root acceptance expects 91 cases on Windows,
 and the existing reviewed release-metadata-only selection expects 16. Acceptance

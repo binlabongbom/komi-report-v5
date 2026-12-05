@@ -123,7 +123,7 @@ jobs:
           if ($failed) { throw 'Web tests or TypeScript failed' }
           $verify = @'
           const fs = require('fs'), assert = require('node:assert/strict');
-          const expected = {'test-security':10,'test-numeric':4,'test-report-users':6}, suites = {};
+          const expected = {'test-security':10,'test-numeric':4,'test-report-users':8}, suites = {};
           for (const [name, count] of Object.entries(expected)) {
             const raw = fs.readFileSync('web-ci/'+name+'.log','utf8').replace(/\u001b\[[0-9;]*m/g,'');
             const get = key => { const matches = [...raw.matchAll(new RegExp('(?:^|\\n)(?:#|\u2139)\\s+'+key+' ([0-9]+)','g'))]; assert.equal(matches.length,1,key+' missing/repeated'); return Number(matches[0][1]); };
