@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed inventory: final-backup package/receipt recheck and synthetic validation; native/update gates stay closed.
+# Reviewed inventory: lab-only Windows read handles and synthetic validation; app/native/update gates unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = 'd26657c290905eb6737489bf9000359a9da262df29b78bfdcfbebc09aa21a8bb'
+PROTECTED_INVENTORY_SHA256 = 'f4a99a78664ba403b4b29f8ade297dab6f4c27aed18d5de882d29d88167c3490'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

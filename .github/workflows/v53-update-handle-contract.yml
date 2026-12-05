@@ -1,0 +1,75 @@
+name: V5.3 read-only package handle lab validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-update-handle-contract]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-report-regression:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked regression dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify bounded source diff and closed defaults
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','e69fdf426f35a176e92dcddea1ecb28a12ef5947','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==[],p; p=subprocess.check_output(['git','diff','--name-only','e69fdf426f35a176e92dcddea1ecb28a12ef5947','HEAD','--','tools/lab'],text=True).splitlines(); assert p==['tools/lab/update_file_pin.py'],p; print('App runtime and existing lab authority unchanged')"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime scope' }
+          git diff --exit-code e69fdf426f35a176e92dcddea1ecb28a12ef5947 HEAD -- packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/build/trust or toolchain change' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None and protected_scopes()==(); print('Schema 35 and closed collector/update/authority defaults preserved')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check tools/lab/update_file_pin.py source/tests/test_update_file_pin.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Report lint failed' }
+      - name: Validate actual Windows read-only handles and existing disabled update contracts
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir report-ci/handles --files test_update_file_pin.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows inert handle tests failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('report-ci/handles/results.json').read_text()); assert d['collected']==27 and d['counts']['passed']==27 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print({'windows_handle_cases':d['counts'],'source_commit':d['source_commit'],'protected_cache_acl_proven':False,'native_installer_handoff_proven':False})"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing Windows handle evidence' }
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir report-ci --files test_update_coordinator.py test_update_receipt_admission.py test_update_upgrade_compatibility.py
+          if ($LASTEXITCODE -ne 0) { throw 'Report regression failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('report-ci/results.json').read_text()); assert d['collected']==105 and d['counts']['passed']==105 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete report evidence' }
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir report-ci/closed-profile --files test_prebuild_pilot_contracts.py
+          if ($LASTEXITCODE -ne 0) { throw 'Closed-profile fail-closed contracts failed' }
+          python tools/ci/run_update_handoff_checks.py --output report-ci/backup
+          if ($LASTEXITCODE -ne 0) { throw 'Selected inert backup/recovery checks failed' }
+          python tools/ci/run_prebuild_contracts.py --output report-ci/metadata
+          if ($LASTEXITCODE -ne 0) { throw 'Default reviewed metadata selection changed' }
+          python -c "import json; from pathlib import Path; expected={'backup':8,'metadata':16,'closed-profile':42}; counts={k:json.loads((Path('report-ci')/k/'results.json').read_text()) for k in expected}; assert all(d['collected']==expected[k] and d['counts']['passed']==expected[k] and d['counts']['skipped']==0 and d['complete'] and d['successful'] for k,d in counts.items()); print({k:d['counts'] for k,d in counts.items()})"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete selected-node evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> report-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content report-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content report-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-update-handles-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            report-ci/**/*.json
+            report-ci/**/*.xml
+            report-ci/**/*.log
