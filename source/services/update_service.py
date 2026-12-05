@@ -509,6 +509,12 @@ class UpdateManager:
                     final_snapshot = self.ready / "recovery" / uuid4().hex / "database.sqlite3"
                     final_backup = backup_database(self.database, final_snapshot)
                     session.assert_continuous_admission(state["admission_id"])
+                    # Backup can outlive the last package/receipt check. Reject
+                    # before installer entry, using the pre-install abort path.
+                    self._check_file(_plain_file(artifact), release)
+                    if self._prepared_release() != release:
+                        raise UpdateBlocked("prepared_release_changed")
+                    session.assert_continuous_admission(state["admission_id"])
                 except Exception:
                     # No install was attempted; newer live rows must never be
                     # rewound merely because final verification lost its race.

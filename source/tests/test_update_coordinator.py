@@ -529,3 +529,49 @@ def test_incomplete_broker_completion_evidence_never_reports_success_or_releases
     assert _database_digest(scenario.manager.database) == before
     assert scenario.runtime.hold and scenario.runtime.restart_calls == 0
     assert scenario.runtime.session.install_calls == 1
+
+
+@pytest.mark.parametrize("change", ["artifact", "receipt_expired", "receipt_missing"])
+def test_final_backup_cannot_outlive_package_or_receipt_verification(scenario, monkeypatch, change):
+    """Fault injection on inert files, after actual backup; never execute a package."""
+    manager, runtime = scenario.manager, scenario.runtime
+    pages(manager, 10)
+    before = _database_digest(manager.database)
+    now = [AT]
+    manager.clock = lambda: now[0]
+    original_backup = updates.backup_database
+    original_restore = runtime.session.restore_previous_program
+    final_backups, program_restores = [], []
+
+    def backup(source, destination):
+        result = original_backup(source, destination)
+        if runtime.session.blocked:
+            final_backups.append(result["sha256"])
+            if change == "artifact":
+                path = manager.ready / updates._filename(manager._prepared_release())
+                raw = path.read_bytes()
+                path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+            elif change == "receipt_expired":
+                now[0] = AT + timedelta(hours=1)
+            else:
+                (manager.ready / "admission/admission.json").unlink()
+        return result
+
+    def restore(version):
+        program_restores.append(version)
+        return original_restore(version)
+
+    monkeypatch.setattr(updates, "backup_database", backup)
+    monkeypatch.setattr(runtime.session, "restore_previous_program", restore)
+    result = scenario.coordinator.apply(scenario.review, confirmed=True)
+    assert len(final_backups) == 1
+    assert result.status == "aborted"
+    assert runtime.session.install_calls == 0 and not program_restores
+    assert not scenario.broker.data["installer_entered"]
+    assert _database_digest(manager.database) == before
+    assert runtime.session.program.read_text() == "5.3.0"
+    assert runtime.running == {"collector": True, "web": False} and not runtime.hold
+    archive, = manager.root.glob("aborted-*")
+    assert json.loads((archive / "state.json").read_bytes())["status"] == "aborted"
+    assert scenario.coordinator.apply(scenario.review, confirmed=True).cached
+    assert runtime.session.install_calls == 0 and not program_restores
