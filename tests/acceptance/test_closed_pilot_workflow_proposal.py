@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed inventory: dormant composite policy/commit proof plus lab broker; runtime stays closed.
+# Reviewed inventory: actual loopback mTLS policy/commit lab seam; runtime stays closed.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '0ccb7dcbc52f96690c4ac64b3bcc13c95bf0a0b09cb1bf8515d8a7232b702fa2'
+PROTECTED_INVENTORY_SHA256 = '9423f234c42e555e1f1efc8d70ae16de2e53ad27d03ba582e3441f16fde5b22a'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
