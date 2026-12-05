@@ -108,6 +108,13 @@ class BackgroundAgent(QObject):
         self._registration_collection_ready = False
         self.registration.status_changed.connect(self._registration_status_changed)
         self._stopping = False
+        # Offline registration intentionally has no Host timer. A transient
+        # boot-time vault failure must still get another local eligibility
+        # check without needing a user session or a network-change signal.
+        self._collection_gate_retry = QTimer(self)
+        self._collection_gate_retry.setSingleShot(True)
+        self._collection_gate_retry.setInterval(30_000)
+        self._collection_gate_retry.timeout.connect(self._apply_collection_gate)
         self._network_information = None
         self._last_network_reachability = QNetworkInformation.Reachability.Unknown
 
@@ -115,6 +122,7 @@ class BackgroundAgent(QObject):
         # Match Desktop startup: persisted eligibility can be stale while the
         # first status probe is in flight. Its completion opens this gate.
         self._registration_collection_ready = False
+        self._collection_gate_retry.stop()
         self.polling.pause("registration_status_pending")
         self.registration.start()
         self.registration.configuration_changed()
@@ -165,8 +173,10 @@ class BackgroundAgent(QObject):
 
     def _apply_collection_gate(self, _status: str = "") -> None:
         if self._stopping:
+            self._collection_gate_retry.stop()
             return
         if not self._registration_collection_ready:
+            self._collection_gate_retry.stop()
             self.polling.pause("registration_status_pending")
             return
         try:
@@ -174,11 +184,14 @@ class BackgroundAgent(QObject):
         except Exception:
             log.exception("cannot verify registration eligibility for agent polling")
             self.polling.pause("registration_unavailable")
+            self._collection_gate_retry.start()
             return
         if eligible:
+            self._collection_gate_retry.stop()
             self.polling.resume()
         else:
             self.polling.pause(reason or "registration_ineligible")
+            self._collection_gate_retry.start()
 
     def _on_connection(self) -> None:
         while self.server.hasPendingConnections():
@@ -216,6 +229,7 @@ class BackgroundAgent(QObject):
         if self._stopping:
             return
         self._stopping = True
+        self._collection_gate_retry.stop()
         self.polling.stop()
         self.registration.stop()
         self.web_service.stop()

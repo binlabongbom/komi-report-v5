@@ -88,6 +88,9 @@ def test_headless_start_keeps_persisted_eligible_state_paused_until_fresh_status
     assert agent.polling.is_paused
     assert agent.polling.reason == "registration_status_pending"
     assert agent.polling.requests == []
+    assert not agent._collection_gate_retry.isActive()
+    agent._collection_gate_retry.timeout.emit()
+    assert agent.polling.is_paused and agent.registration.pending
 
 
 def test_fresh_eligible_completion_resumes_headless_collection(agent):
