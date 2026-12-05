@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from komi_version import APP_VERSION
+from komi_version import APP_VERSION, RELEASE_LINE
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION
 
 RegistrationEnvironment = Literal["staging", "production"]
@@ -196,7 +196,9 @@ def load_registration_policy(environ: dict[str, str] | None = None) -> Registrat
     if values.get("KOMI_REGISTRATION_DISABLED", "").strip() == "1":
         return None
     raw_path = values.get("KOMI_REGISTRATION_POLICY_FILE", "").strip()
-    if APP_VERSION.startswith("5.2.") and not raw_path:
+    if APP_VERSION.startswith(("5.2.", RELEASE_LINE + ".")) and not raw_path:
+        # The current release retains V5.2's public-client contract; a version
+        # bump must not reactivate the legacy shared/bootstrap policy.
         # V5.2 has no shared/bootstrap credential. Until a Final Contract
         # staging policy is supplied, the legacy built-in Production policy
         # is intentionally unreachable.

@@ -254,7 +254,7 @@
         "test_web_report_launcher.py",
         "test_windows_boot_collector.py"
       ],
-      "expected_collected": 347
+      "expected_collected": 349
     },
     {
       "index": 6,
@@ -338,7 +338,7 @@
         "test_v5_2_outbox.py",
         "test_web_catchup.py"
       ],
-      "expected_collected": 386
+      "expected_collected": 388
     }
   ]
 }

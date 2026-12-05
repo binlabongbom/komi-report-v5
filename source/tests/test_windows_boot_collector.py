@@ -201,7 +201,7 @@ def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_r
     for phase in ("midnight", "restart", "seal"):
         child = subprocess.run(
             [sys.executable, str(helper), str(configured), SID, phase], text=True, capture_output=True,
-            timeout=20, env={**os.environ, "PYTHONPATH": str(Path(boot.__file__).resolve().parents[1])},
+            timeout=90, env={**os.environ, "PYTHONPATH": str(Path(boot.__file__).resolve().parents[1])},
         )
         assert child.returncode == 0, child.stderr
         assert f"finished {phase}" in child.stdout, child.stderr

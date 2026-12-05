@@ -1,8 +1,10 @@
 # Integrated 5.3.0 readiness review
 
-This review freezes runtime at GitHub `663ddf75a4af7d362360d9baaee92ddb8a26c9e7`
-on a separate `codex/komi-v5.3-integrated-readiness` branch. Only CI and review
-documentation change. No installer, executable, Web production build, release,
+This review starts from GitHub `663ddf75a4af7d362360d9baaee92ddb8a26c9e7`
+on a separate `codex/komi-v5.3-integrated-readiness` branch. The full regression
+exposed two version guards that unintentionally reopened legacy registration in
+5.3; the bounded follow-up restores their fail-closed current-release behavior.
+Other runtime source is frozen. No installer, executable, Web production build, release,
 publisher, activation, real VM, printer, customer database or credential is
 operated. A passing source regression permits review of the next gate; it does
 not grant installed-lab acceptance, a private build authorization or client GO.
@@ -46,8 +48,11 @@ foundation `cca1882` (blob `593e999bf022d471801e7a6faf23d2480b634791`). All 25
 DDL/user-version string literals in `database.py` match that foundation; its only
 diff is the existing maintenance writer-admission import/call before `init_db`.
 That admission change protects recovery and does not change the schema.
-The new CI guard additionally requires all `source`, packaging, Web, tools,
+The new CI guard requires all other runtime, schema, packaging, Web, tools,
 root acceptance tests and toolchain pins to remain identical to `663ddf75`.
+Its named exceptions are the two reviewed registration guards, their regression
+tests, native-layout/watchdog test fixes and the explicit +4-case partition plan.
+Canonical-LF hashes pin the two production changes in the source proof.
 
 ## Evidence levels and acceptance matrix
 
@@ -72,14 +77,15 @@ Missing evidence stays HOLD. Earlier CI is scoped historical evidence only.
 ## Exact regression selection and reproducibility
 
 Use `.github/workflows/v53-integration-candidate.yml` on this review branch.
-The committed existing plan has **291 desktop files / 3,206 cases** in eight
-partitions (652, 399, 384, 345, 345, 347, 348, 386). It is unchanged by this
-review. `load_plan` requires every discoverable non-release file exactly once;
+The plan has **291 desktop files / 3,210 cases** in eight partitions
+(652, 399, 384, 345, 345, 349, 348, 388). The two existing registration-gate tests
+now cover 5.2.17, 5.3.0 and 5.3.17, adding four cases to the original 3,206.
+`load_plan` requires every discoverable non-release file exactly once;
 the completeness job checks exact source HEAD, collection/execution equality,
 no repeated cases, all zero-exit batches and successful Web/kit jobs.
 Each desktop case gets its own disposable home/data and Qt process with external
 traffic disabled. Report actual passed/skipped and subtest counts separately;
-a platform skip never proves the skipped behavior. Do not call 3,206 planned
+a platform skip never proves the skipped behavior. Do not call 3,210 planned
 cases passed before the attached run and completeness artifact confirm it.
 
 All three Web suites (security, numeric, report-users) plus TypeScript no-emit
@@ -125,7 +131,26 @@ and Windows Web (21 plus TypeScript) had passed; the whole run is still failed.
 The bounded follow-up moves evidence to RUNNER_TEMP, preserves the clean-source
 guard and records each skipped Windows node/reason. An actual metadata CLI
 reproduction on Cloud shows that untracked evidence alone adds that blocker;
-removing it restores the original clean state. This is not an app/schema fix.
+removing it restores the original clean state. This CI fix changes no app/schema.
+
+Full-suite results then exposed a real version-bump regression: both
+`registration_policy` and `RegistrationCoordinator` tested only `5.2.*`, so 5.3
+could return the old built-in bootstrap policy and enable its legacy sender.
+The original transport test crashed on Windows and Cloud; the policy assertion
+also failed. The expanded tests fail as four ordinary 5.3 assertions before the
+fix. Both guards now include the canonical current RELEASE_LINE and retain the
+5.2 exclusion. No network call, credential, activation, issuer, license, signing
+or new registration policy is involved; the existing public-client contract
+remains authoritative. Their exact before/after hashes are in the source proof.
+
+Two test-harness defects are kept separate from that behavior change: the narrow
+Users layout test assumed that a requested 650-pixel window was not clamped by
+Qt's native minimum. It now measures actual page-area growth and still requires
+full height, no outer scrollbar, bottom-gap bounds and sticky headers. The
+synthetic boot fixture's signal-driven completion was cut off by its 8-second
+watchdog on one loaded Windows run; the bounded watchdog is now 60 seconds with
+a 90-second parent bound. All exact meter/daily/ledger assertions remain intact.
+Neither change alters production UI, polling, timing or counting behavior.
 
 ## Go/no-go before a private pilot installer
 

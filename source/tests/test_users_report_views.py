@@ -146,9 +146,14 @@ def test_users_table_fills_available_area_and_scrolls_inside_sticky_headers(lang
         scroll = widget.tab_scrolls[1]
         assert not widget.users_page.findChildren(QChartView)
         small_height = table.height()
+        # Qt can clamp 650 to a larger native minimum after a narrow toolbar
+        # wraps. Measure the actual available-area growth, not requested size.
+        small_page_height = widget.users_page.height()
         widget.resize(width, 1050)
         QTest.qWait(100)
-        assert table.height() >= small_height + 390
+        expected_growth = widget.users_page.height() - small_page_height
+        assert expected_growth > 0
+        assert table.height() >= small_height + expected_growth - 10
         assert table.height() > 620  # The former maximum must not leave unused space.
         assert scroll.verticalScrollBar().maximum() == 0
         assert table.mapTo(widget.users_page, QPoint()).y() < 100
@@ -165,7 +170,7 @@ def test_users_table_fills_available_area_and_scrolls_inside_sticky_headers(lang
         widget.user_printers_button.click()
         QTest.qWait(50)
         assert table.rowCount() == 40
-        assert table.height() >= small_height + 390
+        assert table.height() >= small_height + expected_growth - 10
         assert scroll.verticalScrollBar().maximum() == 0
     finally:
         widget.close()

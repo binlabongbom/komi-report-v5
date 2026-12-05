@@ -78,7 +78,9 @@ class LabAgent(background_agent.BackgroundAgent):
             # scheduler activation/rollover, not while its probe is pending.
             self.registration.status_changed.connect(self.seal_when_ready)
         super().start()
-        QTimer.singleShot(8000, self.stop)
+        # Completion is signal-driven. This is only a failure watchdog; parallel
+        # hosted Windows disk/event-loop work can exceed the old 8-second cap.
+        QTimer.singleShot(60000, self.stop)
 
     def seal_when_ready(self, _status):
         if not self.polling.is_paused:

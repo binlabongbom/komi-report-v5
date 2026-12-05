@@ -39,7 +39,9 @@ def _artefact(**overrides):
     return payload
 
 
-def test_v5_2_has_no_legacy_built_in_production_bootstrap_policy():
+@pytest.mark.parametrize("version", ["5.2.17", "5.3.0", "5.3.17"])
+def test_v5_2_has_no_legacy_built_in_production_bootstrap_policy(monkeypatch, version):
+    monkeypatch.setattr("services.registration_policy.APP_VERSION", version)
     policy = load_registration_policy({})
 
     assert policy is None

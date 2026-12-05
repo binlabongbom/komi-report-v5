@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QCoreApplication
+import pytest
 
 from services.registration_worker import RegistrationCoordinator
 
@@ -27,19 +28,25 @@ class FakeProcessor:
         self.runs += 1
 
 
-def test_v5_2_runtime_cannot_start_or_retry_legacy_production_registration_transport():
+@pytest.mark.parametrize("version", ["5.2.17", "5.3.0", "5.3.17"])
+def test_v5_2_runtime_cannot_start_or_retry_legacy_production_registration_transport(monkeypatch, version):
+    monkeypatch.setattr("services.registration_worker.APP_VERSION", version)
     _app = QCoreApplication.instance() or QCoreApplication([])
     processor = FakeProcessor()
     coordinator = RegistrationCoordinator(processor)  # type: ignore[arg-type]
 
-    coordinator.start()
-    coordinator.tick()
-    retried = coordinator.retry_now()
+    try:
+        # Fail before dispatch if the version gate regresses, so the failure
+        # remains an assertion rather than a late Qt callback after destruction.
+        assert coordinator.legacy_transport_enabled is False
+        coordinator.start()
+        coordinator.tick()
+        retried = coordinator.retry_now()
 
-    assert coordinator.legacy_transport_enabled is False
-    assert coordinator.timer.isActive() is False
-    assert processor.recovered == 0
-    assert processor.runs == 0
-    assert processor.repository.retries == 0
-    assert retried == 0
-    coordinator.stop()
+        assert coordinator.timer.isActive() is False
+        assert processor.recovered == 0
+        assert processor.runs == 0
+        assert processor.repository.retries == 0
+        assert retried == 0
+    finally:
+        coordinator.stop()

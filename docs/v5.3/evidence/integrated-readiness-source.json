@@ -119,7 +119,7 @@
     }
   },
   "expected_desktop_files": 291,
-  "expected_desktop_cases": 3206,
+  "expected_desktop_cases": 3210,
   "source_admission": "source-fixture only; installed trust anchor remains unprovisioned",
   "installer_built": false,
   "installed_lab_proven": false,
@@ -216,5 +216,51 @@
       "total_commits": 1
     }
   ],
-  "proof_method": "Connected GitHub compare confirms base is merge base / ahead / behind=0; local full tree matches remote baseline after removing one inherited local-only document in a disposable index. Component behaviors require regression, not ancestry alone."
+  "proof_method": "Connected GitHub compare confirms base is merge base / ahead / behind=0; local full tree matches remote baseline after removing one inherited local-only document in a disposable index. Component behaviors require regression, not ancestry alone.",
+  "base_expected_desktop_cases": 3206,
+  "bounded_runtime_regressions": {
+    "source/services/registration_policy.py": {
+      "base_blob": "babe5e0113147a60dd5807d7eb4a3baacf189926",
+      "base_sha256": "dfa14b19466cbc94354de66435704ec608d226bd79d124109a8a4ed56011b271",
+      "reviewed_sha256": "004b0fa4016b803071686d54820ae702ef086893f5cde68b05a8e442405f0344",
+      "reason": "Preserve disabled legacy bootstrap/transport for the canonical current release line as well as 5.2; no new policy or credential"
+    },
+    "source/services/registration_worker.py": {
+      "base_blob": "813abf94cab5438192df192196e8ca823dc854ce",
+      "base_sha256": "ee23ea612a7a42dc265a579679eb13e0f9f788bad16eec35d8b4a9851db05b49",
+      "reviewed_sha256": "981a1c15f97d0113aadc5dd109bc03a12f28687accdc649305d09e523892decb",
+      "reason": "Preserve disabled legacy bootstrap/transport for the canonical current release line as well as 5.2; no new policy or credential"
+    }
+  },
+  "runtime_scope": "All original critical-file pins unchanged; only the two explicit current-release registration guards change in production source.",
+  "regression_verification": {
+    "cloud_before": {
+      "version_gate_expansion": {
+        "passed": 25,
+        "failed": 4,
+        "crashed": 0
+      },
+      "original_failing_selection": {
+        "passed": 35,
+        "failed": 3,
+        "crashed": 1,
+        "collected": 39
+      }
+    },
+    "cloud_after": {
+      "passed": 137,
+      "skipped": 1,
+      "failed": 0,
+      "error": 0,
+      "collected": 138,
+      "scope": "registration/default policy/worker, actual Qt Users layout, boot scenario, emergency, prebuild gates"
+    },
+    "windows_before_runs": [
+      47494136116,
+      47494566282
+    ],
+    "windows_after": "Requires the complete exact-head run; no pass inferred from Cloud",
+    "schema_changed": false,
+    "contract_signature_or_license_changed": false
+  }
 }

@@ -140,8 +140,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Locked test dependencies failed' }
       - name: Verify integration preserves production runtime and packaging
         run: |
-          git diff --exit-code 663ddf75a4af7d362360d9baaee92ddb8a26c9e7 HEAD -- source packaging/windows web tools tests/acceptance .python-version .node-version
+          git diff --exit-code 663ddf75a4af7d362360d9baaee92ddb8a26c9e7 HEAD -- source packaging/windows web tools tests/acceptance .python-version .node-version ':(exclude)source/services/registration_policy.py' ':(exclude)source/services/registration_worker.py' ':(exclude)source/tests/test_registration_policy.py' ':(exclude)source/tests/test_v5_2_legacy_transport_gate.py' ':(exclude)source/tests/test_users_report_views.py' ':(exclude)source/tests/boot_scheduler_scenario.py' ':(exclude)source/tests/test_windows_boot_collector.py' ':(exclude)tools/ci/integration_candidate_plan.json'
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected application, schema, test selection, safety, toolchain or packaging change' }
+          python -c "import hashlib, json; from pathlib import Path; d=json.loads(Path('docs/v5.3/evidence/integrated-readiness-source.json').read_text())['bounded_runtime_regressions']; assert set(d) == {'source/services/registration_policy.py', 'source/services/registration_worker.py'}; assert all(hashlib.sha256(Path(p).read_bytes().replace(b'\r\n', b'\n')).hexdigest() == v['reviewed_sha256'] for p,v in d.items()); print('Two reviewed current-release registration guards pinned; other runtime unchanged')"
+          if ($LASTEXITCODE -ne 0) { throw 'Unreviewed registration guard bytes' }
       - name: Exercise root-level acceptance CLI and read-only metadata fixtures
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
