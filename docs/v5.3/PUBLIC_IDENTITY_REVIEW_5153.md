@@ -71,6 +71,15 @@ The kit job restores the original plan after verifying the inventory and before
 metadata/source preflight, then requires a completely clean app checkout. The
 desktop and union jobs retain the complete CI inventory. No dirty-source guard
 or build permission is relaxed for the overlay.
+The first root acceptance run also exposed an old protected-file inventory pin
+from before the authorized Users view repair: actual exact-5153 inventory
+`79e36b8b1f61f4811f06fe62fed7d9c48e171febf1e5639ad500069504139bb6` versus
+the old `f74aae44659c20e53825f5f3a9cf72206b4059d3f2610d6c5c7ec07f68619ab0`.
+The CI-only test fixture updates that constant after checking the bounded
+three-runtime-file Users diff, its tests and validation workflows. The test
+body and protected-path clean-diff assertion remain intact. The kit checks the
+fixture's hash, uses it only on exact 5153, then restores it before clean
+metadata preflight. This is not an activation/signing/policy trust-pin change.
 
 Validation uploads only synthetic text. No installer, installed UAT, publisher,
 production authority, current customer policy or real-device acceptance claim.
