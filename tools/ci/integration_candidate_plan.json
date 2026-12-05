@@ -284,6 +284,7 @@
         "test_reporting_facade.py",
         "test_roaming_durable_lab.py",
         "test_roaming_collector_adapter_lab.py",
+        "test_roaming_ingress_contract_lab.py",
         "test_roaming_fencing_lab.py",
         "test_run_web_servers.py",
         "test_secondary_setup.py",
@@ -298,7 +299,7 @@
         "test_web_catchup.py",
         "test_web_observation_archive.py"
       ],
-      "expected_collected": 439
+      "expected_collected": 449
     },
     {
       "index": 7,
