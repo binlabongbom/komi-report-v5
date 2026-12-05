@@ -113,6 +113,11 @@ public input and separate installed-lab authorization. No customer flag or trust
 bypass should be used to get green. This branch's readiness CI runs tests and the
 read-only entry point only; it never calls the installer workflow.
 
+The follow-up [closed-pilot build-only proposal](CLOSED_PILOT_BUILD_ONLY_PROPOSAL.md)
+records the public-repository artifact exposure, observed protection limits and a
+deliberately disabled private-orchestration definition. It supplies no build
+authorization, public binary upload or installation continuation.
+
 ## Published legacy checksums: references only
 
 [Machine-readable references](evidence/published-installer-checksum-references.json)
