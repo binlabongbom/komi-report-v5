@@ -10,8 +10,22 @@ permissions:
 
 jobs:
   staging:
+    name: staging (${{ matrix.group }})
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: import-contracts
+            expected: 101
+            files: test_copy_import_staging.py test_copy_import_payload.py test_integration_candidate.py test_prebuild_pilot_contracts.py
+          - group: copy-upgrade-recovery
+            expected: 75
+            files: test_import_preview.py test_historical_upgrade_baselines.py test_upgrade_524_baseline.py test_archive_recovery.py test_report_excel_export.py test_report_wal_account_evidence.py
+          - group: history-preview
+            expected: 93
+            files: test_history_preview.py test_history_preview_ui.py
     defaults:
       run:
         shell: pwsh
@@ -42,13 +56,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Staging tests lint failed' }
       - name: Test inactive copies and existing preview, report and recovery entry points
         run: |
-          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-copy-stage-ci" --files test_copy_import_staging.py test_copy_import_payload.py test_import_preview.py test_history_preview.py test_history_preview_ui.py test_historical_upgrade_baselines.py test_upgrade_524_baseline.py test_archive_recovery.py test_report_excel_export.py test_report_wal_account_evidence.py test_integration_candidate.py test_prebuild_pilot_contracts.py
+          $files = '${{ matrix.files }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+          $output = "$env:RUNNER_TEMP/komi-copy-stage-${{ matrix.group }}"
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir $output --files $files
           if ($LASTEXITCODE -ne 0) { throw 'Inactive copy import regression failed' }
+          $result = Get-Content -LiteralPath "$output/results.json" -Raw | ConvertFrom-Json
+          if (!$result.complete -or $result.collected -ne ${{ matrix.expected }} -or $result.counts.passed -ne ${{ matrix.expected }} -or $result.counts.failed -ne 0 -or $result.counts.error -ne 0 -or $result.counts.skipped -ne 0) { throw 'Incomplete or non-green shard coverage' }
       - name: Retain synthetic test evidence only
         if: always()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: v53-copy-import-staging-${{ github.run_id }}-${{ github.run_attempt }}
+          name: v53-copy-import-staging-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 14
           if-no-files-found: error
-          path: ${{ runner.temp }}/komi-copy-stage-ci/
+          path: ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/

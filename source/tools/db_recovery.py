@@ -297,7 +297,10 @@ def main() -> int:
             code = str(error) if isinstance(error, PreviewBlocked) else "copy_staging_operation_failed"
             print(json.dumps({"status":"blocked", "issues":[code], "database_activated":False}))
             return 2
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        # Machine JSON must survive Windows -I, which ignores PYTHONUTF8 and
+        # can select cp1252 for redirected stdout. Escapes preserve Thai names
+        # when decoded, without failing after successful staging publication.
+        print(json.dumps(result, ensure_ascii=True, indent=2))
         return 2 if result["status"] == "interrupted_staging" else 0
     if args.command in {"preview-import", "history-preview"}:
         # Support the existing packaged `python source/tools/db_recovery.py`

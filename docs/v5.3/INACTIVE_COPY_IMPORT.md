@@ -73,6 +73,9 @@ bypass or current DB rebind.
 The runtime source copier includes the fixed worker in its explicit tools
 allowlist. A separate regression exercises that authored source-only layout
 without checkout `PYTHONPATH`, downloads, payload assembly or installer creation.
+CLI machine JSON uses ASCII escapes, preserving Thai text after JSON decoding
+even when Windows isolated Python ignores UTF-8 environment settings. Encoding
+must not turn successful publication into a reporting error.
 
 ## Output and meaning of success
 
