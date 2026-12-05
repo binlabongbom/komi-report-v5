@@ -1,8 +1,9 @@
 """Nonmodal native historical comparison, over verified disposable copies only."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, CancelledError
 from datetime import timedelta
 from pathlib import Path
+from threading import Event
 
 from PyQt6.QtCore import QDate, QTimer, Qt
 from PyQt6.QtWidgets import (
@@ -17,6 +18,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -50,6 +52,27 @@ KINDS = {
     "public": ("Public", "Public"),
 }
 REASONS = {
+    "staging_destination_exists": (
+        "ปลายทางมีอยู่แล้ว เลือกชื่อชุดร่างใหม่ จะไม่เขียนทับ",
+        "Destination exists. Choose a new draft folder; nothing is overwritten",
+    ),
+    "staging_destination_overlaps_protected_data": (
+        "เลือกปลายทางนอกสำเนา โฟลเดอร์ฐานใช้งาน และโฟลเดอร์โปรแกรม",
+        "Choose a destination outside the copy, active database and program folders",
+    ),
+    "invalid_staging_destination": ("ระบุชื่อโฟลเดอร์ใหม่เพียงหนึ่งระดับ", "Enter one new folder name"),
+    "draft_text_not_exportable": (
+        "ข้อความในหลักฐานบางรายการส่งเป็น Excel ไม่ได้ ต้องตรวจต้นฉบับ",
+        "Some recorded text cannot be exported to Excel. Review the original evidence",
+    ),
+    "draft_evidence_limit": (
+        "หลักฐานเกินขอบเขตร่างนี้ เลือกช่วงที่แคบลง",
+        "Evidence exceeds this draft limit. Choose a smaller range",
+    ),
+    "draft_export_unavailable": (
+        "ตรวจสิทธิ์เขียน พื้นที่ว่าง และโฟลเดอร์ปลายทาง แล้วลองใหม่",
+        "Check write access, free space and the destination, then retry",
+    ),
     "copy_or_record_unavailable": (
         "อ่านสำเนาหรือหลักฐานไม่ได้ โปรดตรวจสำเนาอีกครั้ง",
         "Copy or evidence is unavailable. Check the copy again",
@@ -152,9 +175,13 @@ class HistoryPreviewDialog(QDialog):
         self.checked = self.view = self.future = None
         self._generation = 0
         self._closed = False
+        self._shown_context = self._preview_request = None
+        self._operation = None
+        self._choosing_export = False
+        self._export_cancel = Event()
         self._status_key, self._status_args = "choose", {}
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="komi-history-preview")
-        close_executor_with(self, self.pool)
+        close_executor_with(self, self.pool, self._export_cancel)
         self.timer = QTimer(self)
         self.timer.setInterval(40)
         self.timer.timeout.connect(self.collect)
@@ -318,9 +345,20 @@ class HistoryPreviewDialog(QDialog):
             "setPlaceholderText",
         )
         results_layout.addWidget(self.evidence)
+        self.export_scope = self._plain()
+        results_layout.addWidget(self.export_scope)
+        self.draft_path = QLineEdit()
+        self.draft_path.setReadOnly(True)
+        self.draft_path.setProperty("i18n_data", True)
+        results_layout.addWidget(self.draft_path)
         layout.addWidget(self.results_panel, 1)
         self._show_result_widgets(False)
         footer = QHBoxLayout()
+        self.export_button = self._button("ส่งออกร่าง Excel…", "Export review draft…", self.export_draft)
+        self.cancel_export_button = self._button("ยกเลิกส่งออก", "Cancel export", self.cancel_export)
+        self.cancel_export_button.hide()
+        footer.addWidget(self.export_button)
+        footer.addWidget(self.cancel_export_button)
         footer.addStretch()
         self.close_button = self._button("ปิด", "Close", self.reject)
         footer.addWidget(self.close_button)
@@ -352,6 +390,7 @@ class HistoryPreviewDialog(QDialog):
 
     def invalidate(self, *_):
         self._generation += 1
+        self._export_cancel.set()
         self.checked = self.view = None
         self.printers.clear()
         self.accounts.clear()
@@ -361,19 +400,22 @@ class HistoryPreviewDialog(QDialog):
 
     def _clear_rows(self):
         self.view = None
+        self._shown_context = None
         self.table.setRowCount(0)
         self.evidence.clear()
+        self.draft_path.clear()
         self._show_result_widgets(False)
 
     def _show_result_widgets(self, visible):
-        for widget in (self.table, self.evidence_label, self.evidence):
+        for widget in (self.table, self.evidence_label, self.evidence, self.export_scope):
             widget.setVisible(visible)
+        self.draft_path.setVisible(visible and bool(self.draft_path.text()))
 
     def _busy(self):
         return self.future is not None
 
     def _update_enabled(self):
-        busy = self._busy() or self._closed
+        busy = self._busy() or self._closed or self._choosing_export
         self.source_panel.setVisible(self.checked is None)
         self.reviewed_panel.setVisible(self.checked is not None)
         self.reviewed_path.setText(self.root_path.text())
@@ -399,14 +441,29 @@ class HistoryPreviewDialog(QDialog):
         start, end = self.start_date.date().toPyDate(), self.end_date.date().toPyDate()
         valid = bool(scope and scope.first <= start <= end <= scope.last and (end - start).days <= 365)
         self.preview_button.setEnabled(not busy and self.checked is not None and valid)
+        self.export_button.setEnabled(
+            not busy
+            and self.acknowledged.isChecked()
+            and self.view is not None
+            and self._shown_context is not None
+            and self._shown_context == self._context()
+        )
+        exporting = self._busy() and self._operation == "export" and not self._closed
+        self.cancel_export_button.setVisible(exporting)
+        self.cancel_export_button.setEnabled(exporting and not self._export_cancel.is_set())
         self.progress.setVisible(self._busy() and not self._closed)
 
     def _submit(self, operation, function, *args, **kwargs):
         if self._busy() or self._closed:
             return
-        self._clear_rows()
+        if operation != "export":
+            self._clear_rows()
+        else:
+            self._export_cancel.clear()
+            self.draft_path.clear()
+            self.draft_path.hide()
         self._operation, self._submitted_generation = operation, self._generation
-        self._set_status("checking" if operation == "check" else "reading")
+        self._set_status({"check": "checking", "preview": "reading", "export": "exporting"}[operation])
         self.future = self.pool.submit(function, *args, **kwargs)
         self._update_enabled()
         self.timer.start()
@@ -420,6 +477,7 @@ class HistoryPreviewDialog(QDialog):
 
     def preview(self):
         if self.preview_button.isEnabled():
+            self._preview_request = self._context()
             self._submit(
                 "preview",
                 model.open_preview,
@@ -428,6 +486,86 @@ class HistoryPreviewDialog(QDialog):
                 self.start_date.date().toPyDate(),
                 self.end_date.date().toPyDate(),
             )
+
+    def _context(self):
+        return (
+            self.checked,
+            self.accounts.currentData(),
+            self.start_date.date().toPyDate(),
+            self.end_date.date().toPyDate(),
+        )
+
+    def export_draft(self):
+        if not self.export_button.isEnabled():
+            return
+        context, expected_view = self._shown_context, self.view
+        self._choosing_export = True
+        self._update_enabled()
+        try:
+            parent = QFileDialog.getExistingDirectory(
+                self, tr("เลือกโฟลเดอร์เก็บชุดร่างใหม่", "Choose a parent folder for the new draft")
+            )
+            if not parent or self._closed:
+                return
+            name, accepted = QInputDialog.getText(
+                self,
+                tr("ชื่อชุดร่างใหม่", "New draft folder"),
+                tr(
+                    "ชื่อโฟลเดอร์ใหม่ · มี draft.xlsx และหลักฐาน · ไม่แก้ยอดจริง",
+                    "New folder name · draft.xlsx and evidence · no usage changes",
+                ),
+                text="reconciliation-draft",
+            )
+            if not accepted or self._closed:
+                return
+            if context != self._context() or self.view is not expected_view:
+                self._set_status("draft_reload")
+                return
+            if relative_name(name) != name or "/" in name or len(name) > 120:
+                raise PreviewBlocked("invalid_staging_destination")
+            destination = Path(parent) / name
+        except (OSError, ValueError):
+            self._set_status("draft_failed", code="invalid_staging_destination")
+            return
+        finally:
+            self._choosing_export = False
+            if not self._closed:
+                self._update_enabled()
+        checked, scope, start, end = context
+        chosen = [
+            {
+                "slot": scope.slot,
+                "serial": scope.serial,
+                "kind": scope.kind,
+                "subject_id": scope.subject_id,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            }
+        ]
+        self._export_destination = destination
+        # Lazy import keeps the workbook library and file work off the Qt thread.
+        self._submit(
+            "export",
+            self._export_review,
+            checked,
+            chosen,
+            destination,
+            expected_view=expected_view,
+            cancelled=self._export_cancel,
+        )
+
+    @staticmethod
+    def _export_review(*args, **kwargs):
+        from services.historical_reconciliation_draft import export
+
+        return export(*args, **kwargs)
+
+    def cancel_export(self):
+        if self._busy() and self._operation == "export":
+            self._export_cancel.set()
+            self.future.cancel()
+            self._set_status("export_cancelling")
+            self._update_enabled()
 
     def collect(self):
         if self._closed or self.future is None or not self.future.done():
@@ -447,21 +585,64 @@ class HistoryPreviewDialog(QDialog):
                 self._set_status(
                     "checked" if result.scopes else "empty", version=result.version, count=len(result.scopes)
                 )
-            else:
+            elif self._operation == "preview":
                 if not isinstance(result, model.HistoryView):
                     raise PreviewBlocked("invalid_preview_model")
                 self.view = result
+                self._shown_context = self._preview_request
                 self._render_rows()
                 self._set_status(
                     "opened", count=len(result.rows), held=sum(r.status == "insufficient" for r in result.rows)
                 )
+            else:
+                if (
+                    type(result) is not dict
+                    or result.get("review_only") is not True
+                    or any(
+                        result.get(k) is not False
+                        for k in (
+                            "apply_allowed",
+                            "approval_evidence",
+                            "installed_origin_verified",
+                            "monetary_recalculation",
+                        )
+                    )
+                ):
+                    raise PreviewBlocked("invalid_preview_model")
+                self.draft_path.setText(str(self._export_destination / "draft.xlsx"))
+                self.draft_path.show()
+                self._set_status(
+                    "exported",
+                    changes=sum(g["changes"] for g in result["groups"]),
+                    excluded=sum(g["excluded"] for g in result["groups"]),
+                    matched=sum(g["matched"] for g in result["groups"]),
+                )
+        except CancelledError:
+            self._set_status("export_cancelled")
         except Exception as error:
-            code = str(error) if isinstance(error, PreviewBlocked) else "copy_or_record_unavailable"
+            code = (
+                str(error)
+                if isinstance(error, PreviewBlocked)
+                else ("draft_export_unavailable" if self._operation == "export" else "copy_or_record_unavailable")
+            )
+            if self._operation == "export" and code not in {
+                "source_changed",
+                "source_changed_since_review",
+                "draft_source_changed_recreate_required",
+                "draft_preview_changed_reload_required",
+                "source_stability_unproven",
+            }:
+                self._set_status("draft_failed", code=code if code in REASONS else "draft_export_unavailable")
+                self._update_enabled()
+                return
             self.checked = None
             self.printers.clear()
             self.accounts.clear()
             self._clear_rows()
-            self._set_status("blocked", code=code if code in REASONS else "copy_or_record_unavailable")
+            if self._operation == "export":
+                self._set_status("draft_reload")
+            else:
+                self._set_status("blocked", code=code if code in REASONS else "copy_or_record_unavailable")
         self._update_enabled()
 
     def _populate_printers(self):
@@ -492,6 +673,9 @@ class HistoryPreviewDialog(QDialog):
         self._scope_changed()
 
     def _scope_changed(self, *_):
+        self._generation += 1
+        if self._operation == "export" and self._busy():
+            self._export_cancel.set()
         self._clear_rows()
         scope = self.accounts.currentData()
         if scope:
@@ -508,6 +692,9 @@ class HistoryPreviewDialog(QDialog):
         self._update_enabled()
 
     def _dates_changed(self, *_):
+        self._generation += 1
+        if self._operation == "export" and self._busy():
+            self._export_cancel.set()
         self._clear_rows()
         self._set_status(
             "ready"
@@ -526,6 +713,21 @@ class HistoryPreviewDialog(QDialog):
             "choose": ("เลือกสำเนาและตรวจแหล่งที่มาก่อนเปิดตัวอย่าง", "Choose and check a copy before opening a preview"),
             "checking": ("กำลังตรวจสำเนาและขอบเขตหลักฐาน…", "Checking the copy and evidence scope…"),
             "reading": ("กำลังอ่านหลักฐานย้อนหลัง…", "Reading historical evidence…"),
+            "exporting": (
+                "กำลังสร้างร่าง Excel ตรวจทาน · ไม่แก้ยอดจริง…",
+                "Creating a review-only Excel draft · no usage changes…",
+            ),
+            "export_cancelling": ("กำลังยกเลิก รอขั้นตอนปัจจุบันจบ…", "Cancelling; waiting for the current step…"),
+            "export_cancelled": ("ยกเลิกส่งออกแล้ว ยังไม่เผยแพร่ชุดร่าง", "Export cancelled; no draft package was published"),
+            "exported": (
+                "ส่งออกร่างแล้ว · ผลต่าง {changes} · ตัดออก {excluded} · ตรงแล้ว {matched} · ไม่แก้ยอดจริง",
+                "Draft exported · Changes {changes} · Excluded {excluded} · Matched {matched} · No usage changes",
+            ),
+            "draft_reload": (
+                "สำเนาหรือพรีวิวเปลี่ยน ต้องตรวจสำเนาและเปิดตัวอย่างใหม่ก่อนส่งออก",
+                "The copy or preview changed. Check the copy and reopen the preview before exporting",
+            ),
+            "draft_failed": ("ส่งออกร่างไม่ได้ · {reason}", "Draft export unavailable · {reason}"),
             "checked": (
                 "ตรวจสำเนาแล้ว · รุ่น {version} · {count} ขอบเขต · เลือกเครื่อง/บัญชีและวันที่",
                 "Copy checked · Version {version} · {count} scopes · Select printer/account and dates",
@@ -543,7 +745,7 @@ class HistoryPreviewDialog(QDialog):
             "blocked": ("เปิดตัวอย่างไม่ได้ · {reason}", "Preview unavailable · {reason}"),
         }
         values = dict(self._status_args)
-        if self._status_key == "blocked":
+        if self._status_key in {"blocked", "draft_failed"}:
             values["reason"] = reason_text(values.pop("code"))
         self.status.setText(tr(*messages[self._status_key]).format(**values))
 
@@ -570,6 +772,26 @@ class HistoryPreviewDialog(QDialog):
         if self.table.rowCount():
             self.table.selectRow(min(selected, self.table.rowCount() - 1))
         self._show_evidence()
+        self._render_export_scope()
+
+    def _render_export_scope(self):
+        if self._shown_context is None:
+            self.export_scope.clear()
+            return
+        _, scope, start, end = self._shown_context
+        label = tr(*KINDS[scope.kind]) + (f" · {scope.subject_id}" if scope.subject_id else "")
+        self.export_scope.setText(
+            tr(
+                "ร่างตามพรีวิว: Slot {slot} · {serial} · {account} · {start}–{end} · ตรวจทานเท่านั้น",
+                "Draft follows preview: Slot {slot} · {serial} · {account} · {start}–{end} · Review only",
+            ).format(
+                slot=scope.slot + 1,
+                serial=scope.serial,
+                account=label,
+                start=start.strftime("%d/%m/%Y"),
+                end=end.strftime("%d/%m/%Y"),
+            )
+        )
 
     def _show_evidence(self):
         row = self.table.currentRow()
@@ -608,6 +830,7 @@ class HistoryPreviewDialog(QDialog):
         if not self._closed:
             self._closed = True
             self._generation += 1
+            self._export_cancel.set()
             self.timer.stop()
             if self.future:
                 self.future.cancel()

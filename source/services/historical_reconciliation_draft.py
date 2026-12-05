@@ -6,6 +6,7 @@ replacement. Canonical scope groups never have a cross-machine/account total.
 """
 
 from dataclasses import dataclass
+from concurrent.futures import CancelledError
 from datetime import date
 from io import BytesIO
 import hashlib
@@ -128,8 +129,12 @@ def binding(checked):
 
 
 def current(checked, expected):
-    fresh = model.inspect_copy(checked.source, acknowledged=True)
-    if fresh != checked or binding(fresh) != expected:
+    try:
+        fresh = model.inspect_copy(checked.source, acknowledged=True)
+        valid = fresh == checked and binding(fresh) == expected
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        valid = False
+    if not valid:
         raise PreviewBlocked("draft_source_changed_recreate_required")
 
 
@@ -137,13 +142,26 @@ def integer(value):
     return type(value) in (int, float) and 0 <= value <= 2**53 - 1 and int(value) == value
 
 
-def build(checked, chosen):
+def checkpoint(cancelled):
+    if cancelled is not None and cancelled.is_set():
+        raise CancelledError()
+
+
+def build(checked, chosen, *, cancelled=None, expected_view=None):
+    checkpoint(cancelled)
     chosen = selections(chosen)
-    fingerprint = binding(checked)
+    if expected_view is not None and (len(chosen) != 1 or not isinstance(expected_view, model.HistoryView)):
+        raise PreviewBlocked("draft_preview_changed_reload_required")
+    try:
+        fingerprint = binding(checked)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        raise PreviewBlocked("draft_source_changed_recreate_required") from None
     current(checked, fingerprint)
+    checkpoint(cancelled)
     items, groups = [], []
     evidence_bytes = 0
     for selection in chosen:
+        checkpoint(cancelled)
         scope = next(
             (
                 s
@@ -155,7 +173,15 @@ def build(checked, chosen):
         )
         if scope is None:
             raise PreviewBlocked("draft_scope_not_in_checked_copy")
-        view = model.open_preview(checked, scope, selection.start, selection.end)
+        if not scope.first <= selection.start <= selection.end <= scope.last:
+            raise PreviewBlocked("invalid_historical_selection")
+        try:
+            view = model.open_preview(checked, scope, selection.start, selection.end)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            raise PreviewBlocked("draft_source_changed_recreate_required") from None
+        checkpoint(cancelled)
+        if expected_view is not None and view != expected_view:
+            raise PreviewBlocked("draft_preview_changed_reload_required")
         group = {
             "selection": selection.record(),
             "canonical_field": "counter.total.total" if scope.kind == "device" else f"counter.{scope.kind}.total.total",
@@ -170,6 +196,7 @@ def build(checked, chosen):
         }
         group_key = digest(group["selection"])
         for row in view.rows:
+            checkpoint(cancelled)
             evidence_bytes += len(row.evidence_text.encode("utf8"))
             if evidence_bytes > 8 * 1024**2:
                 raise PreviewBlocked("draft_evidence_limit")
@@ -241,6 +268,7 @@ def build(checked, chosen):
                 group["candidate_delta_total"] += delta
         groups.append({"key": group_key, **group})
     current(checked, fingerprint)
+    checkpoint(cancelled)
     body = {
         "format": FORMAT,
         "review_only": True,
@@ -261,7 +289,8 @@ def build(checked, chosen):
     return {**body, "draft_sha256": digest(body)}
 
 
-def workbook_bytes(document):
+def workbook_bytes(document, *, cancelled=None):
+    checkpoint(cancelled)
     book = openpyxl.Workbook()
     book.remove(book.active)
 
@@ -272,6 +301,7 @@ def workbook_bytes(document):
         ws.append([])
         ws.append(headers)
         for values in rows:
+            checkpoint(cancelled)
             for value in values:
                 if isinstance(value, str) and any(
                     not (
@@ -285,6 +315,7 @@ def workbook_bytes(document):
                     raise PreviewBlocked("draft_text_not_exportable")
             ws.append(values)
         for row in ws:
+            checkpoint(cancelled)
             for cell in row:
                 cell.font = Font(name="Prompt", size=11)
                 if isinstance(cell.value, str):
@@ -383,8 +414,10 @@ def workbook_bytes(document):
         evidence.extend([row["key"], i // 30000 + 1, text[i : i + 30000]] for i in range(0, len(text), 30000))
     sheet("Evidence", ["Item key", "Part", "Inert evidence JSON / not commands"], evidence)
     raw = BytesIO()
+    checkpoint(cancelled)
     book.save(raw)
     book.close()
+    checkpoint(cancelled)
     # Normalize generated ZIP/core-property timestamps; never parse an input XLSX.
     normalized = BytesIO()
     with (
@@ -392,6 +425,7 @@ def workbook_bytes(document):
         zipfile.ZipFile(normalized, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as dest,
     ):
         for name in sorted(source.namelist()):
+            checkpoint(cancelled)
             value = source.read(name)
             if name == "docProps/core.xml":
                 tree = ET.fromstring(value)
@@ -405,10 +439,13 @@ def workbook_bytes(document):
     return normalized.getvalue()
 
 
-def export(checked, chosen, destination):
+def export(checked, chosen, destination, *, cancelled=None, expected_view=None):
+    checkpoint(cancelled)
     destination = _new_destination(destination, (checked.source.root, ROOT))
-    document = build(checked, chosen)
-    content = {"draft.json": encoded(document), "draft.xlsx": workbook_bytes(document)}
+    document = build(checked, chosen, cancelled=cancelled, expected_view=expected_view)
+    workbook = workbook_bytes(document) if cancelled is None else workbook_bytes(document, cancelled=cancelled)
+    checkpoint(cancelled)
+    content = {"draft.json": encoded(document), "draft.xlsx": workbook}
     content["SHA256SUMS"] = "".join(
         hashlib.sha256(value).hexdigest() + "  " + name + "\n" for name, value in content.items()
     ).encode()
@@ -416,11 +453,15 @@ def export(checked, chosen, destination):
         work = Path(temp) / "package"
         work.mkdir()
         for name, value in content.items():
+            checkpoint(cancelled)
             with (work / name).open("xb") as f:
                 f.write(value)
                 f.flush()
                 os.fsync(f.fileno())
         current(checked, document["fingerprint"])
+        # Cancellation is cooperative until publication. Once publication wins,
+        # return success; never remove a completed package on a late request.
+        checkpoint(cancelled)
         publish_new_directory(work, destination)
     return document
 

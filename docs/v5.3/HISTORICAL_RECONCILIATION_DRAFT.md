@@ -1,10 +1,12 @@
 # Historical reconciliation draft — review only
 
 This slice exports a private review package from the same checked-copy model used
-by Reports > Review historical usage / ตรวจและอ่านยอดย้อนหลัง. The shortest path
-is an operator CLI; the existing Reports dialog and live report/Excel exporters
-are unchanged. There is no additional UI, apply, approval, signature or billing
-adapter. No source/effective DB, Collector, schema/version or report is changed.
+by Reports > Review historical usage / ตรวจและอ่านยอดย้อนหลัง. The existing dialog
+now offers a background **Export review draft** action; see the
+[native workflow](HISTORICAL_DRAFT_EXPORT_UI.md). The operator CLI remains supported,
+and live report/Excel exporters are unchanged. There is no apply, approval,
+signature or billing adapter. No source/effective DB, Collector, schema/version or
+report is changed.
 
 Only the existing preview's admitted disposable, sanitized exact-source fixtures
 for 5.2.4/5.2.12/5.2.17 are supported. Installed-origin evidence remains unverified.
