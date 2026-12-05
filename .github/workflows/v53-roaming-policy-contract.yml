@@ -1,0 +1,61 @@
+name: V5.3 dormant Roaming signed policy validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-roaming-policy-contract]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-policy:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify dormant-only policy and closed runtime gates
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','a5762623f6f4e4aae21fea1830e51687f4ef5897','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==['source/services/roaming_policy.py'],p"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change' }
+          python -c "import sys; sys.path.insert(0,'source'); from services.collector_activation import collection_permitted; from services.roaming_admission import protected_scopes,verified_receipt; from services.attribution_status import verified_interval_witnesses; assert collection_permitted() is False and protected_scopes()==() and verified_receipt(None,None,None) is None and verified_interval_witnesses(None)==(); print('Schema, registration and meter writers unchanged; all production providers remain closed')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check source/services/roaming_policy.py source/tests/test_roaming_policy.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Roaming policy lint failed' }
+      - name: Exercise ephemeral signatures, revocation freshness, enrollment and legacy admission
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir roaming-policy-ci --files test_roaming_policy.py test_protected_peer_ingress.py test_roaming_ingress_contract_lab.py test_registration_policy.py test_registration_envelope.py test_v5_2_runtime.py test_peer_delivery.py test_web_catchup.py
+          if ($LASTEXITCODE -ne 0) { throw 'Roaming policy regressions failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('roaming-policy-ci/results.json').read_text()); assert d['collected']==167 and d['counts']['passed']==167 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'dormant_signed_policy_contract_proven':True,'real_boot_before_signin_proven':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete Roaming policy evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> roaming-policy-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content roaming-policy-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content roaming-policy-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-roaming-policy-contract-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            roaming-policy-ci/*.json
+            roaming-policy-ci/*.xml
+            roaming-policy-ci/*.log

@@ -300,9 +300,10 @@
         "test_support_diagnostics.py",
         "test_web_catchup.py",
         "test_web_observation_archive.py",
-        "test_roaming_interval_witness_lab.py"
+        "test_roaming_interval_witness_lab.py",
+        "test_roaming_policy.py"
       ],
-      "expected_collected": 489
+      "expected_collected": 543
     },
     {
       "index": 7,
