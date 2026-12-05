@@ -197,7 +197,7 @@ def verify_authority_policy(policy_raw, status_raw, *, expected=None, trusted_ke
     This pure function does not establish the provenance of context/keys/time,
     consume a challenge, persist a rollback floor, fetch revocations or authorize
     any caller. Those protected deployment components do not exist here yet.
-    No production code calls this function or trusts its returned dataclass.
+    No activated runtime calls this function or trusts its returned dataclass.
     """
     try:
         return _verify(policy_raw, status_raw, expected=expected, trusted_keys=trusted_keys, now=now, challenge=challenge)

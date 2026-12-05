@@ -1,0 +1,63 @@
+name: V5.3 composite policy and commit proof validation
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-policy-commit-composite]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-composite:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify dormant composite scope and closed runtime gates
+        run: |
+          python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','3debc143f832a2b7b872d5c499a98cb55fbf1fe1','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert set(p)=={'source/services/roaming_commit_proof.py','source/services/roaming_policy.py'},p"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected production change' }
+          python -c "from pathlib import Path; import subprocess; p=subprocess.check_output(['git','show','3debc143f832a2b7b872d5c499a98cb55fbf1fe1:source/services/roaming_policy.py'],text=True); assert Path('source/services/roaming_policy.py').read_text()==p.replace('No production code calls this function or trusts its returned dataclass.','No activated runtime calls this function or trusts its returned dataclass.')"
+          if ($LASTEXITCODE -ne 0) { throw 'Policy verifier behavior changed' }
+          python -c "import sys; sys.path.insert(0,'source'); from services.collector_activation import collection_permitted; from services.roaming_admission import protected_scopes,verified_receipt; from services.attribution_status import verified_interval_witnesses; assert collection_permitted() is False and protected_scopes()==() and verified_receipt(None,None,None) is None and verified_interval_witnesses(None)==(); print('Schema, registration and meter writers unchanged; all production providers remain closed')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
+          python -m ruff check source/services/roaming_commit_proof.py tools/lab/roaming_policy_broker.py source/tests/test_policy_commit_composite.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Roaming policy lint failed' }
+      - name: Exercise real peer transactions, revocation before commit, Report and Excel
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir composite-ci --files test_policy_commit_composite.py test_roaming_policy.py test_protected_peer_ingress.py test_roaming_ingress_contract_lab.py test_roaming_collector_adapter_lab.py test_peer_delivery.py test_web_catchup.py
+          if ($LASTEXITCODE -ne 0) { throw 'Roaming policy regressions failed' }
+          python -c "import json; from pathlib import Path; d=json.loads(Path('composite-ci/results.json').read_text()); assert d['collected']==142 and d['counts']['passed']==142 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'synthetic_composite_ingress_proven':True,'real_boot_before_signin_proven':False,'installed_acceptance_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete Roaming policy evidence' }
+          python -B -m unittest discover -s tests/acceptance -v *> composite-ci/acceptance.log
+          if ($LASTEXITCODE -ne 0) { Get-Content composite-ci/acceptance.log; throw 'Acceptance contracts failed' }
+          Get-Content composite-ci/acceptance.log | Select-Object -Last 5
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-policy-commit-composite-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            composite-ci/*.json
+            composite-ci/*.xml
+            composite-ci/*.log

@@ -2,7 +2,7 @@
 
 Parent: `a5762623f6f4e4aae21fea1830e51687f4ef5897`. This is a proposed wire
 contract with a pure read-only verifier, not enrolled trust or runtime admission.
-Schema 35, app version and defaults do not change. No production caller imports
+Schema 35, app version and defaults do not change. No active runtime loader imports
 it. Existing standalone collection/history semantics remain unchanged; a
 registered installation is not automatically a Roaming installation.
 

@@ -301,9 +301,10 @@
         "test_web_catchup.py",
         "test_web_observation_archive.py",
         "test_roaming_interval_witness_lab.py",
-        "test_roaming_policy.py"
+        "test_roaming_policy.py",
+        "test_policy_commit_composite.py"
       ],
-      "expected_collected": 543
+      "expected_collected": 583
     },
     {
       "index": 7,
