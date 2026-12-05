@@ -97,6 +97,7 @@
         "test_desktop_shortcuts.py",
         "test_emergency_grant_issuer.py",
         "test_historical_upgrade_baselines.py",
+        "test_history_preview_ui.py",
         "test_import_v5_layout.py",
         "test_initial_slot_baselines.py",
         "test_monthly_history.py",
@@ -121,7 +122,7 @@
         "test_v528_numeric_subject_names.py",
         "test_web_api.py"
       ],
-      "expected_collected": 345
+      "expected_collected": 384
     },
     {
       "index": 3,

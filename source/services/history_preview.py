@@ -22,6 +22,12 @@ LABELS = {"matched": "ตรงแล้ว", "recomputable": "คำนวณ�
 KINDS = {"device", "user", "track", "account", "public"}
 
 
+def inventory_digest(items):
+    """Bind a preview to the checked file paths, sizes and bytes, not HTML."""
+    encoded = json.dumps(items, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def obj(value):
     result = json.loads(value or "{}")
     if not isinstance(result, dict):
@@ -306,7 +312,8 @@ def historical_preview(source_root, database, provenance, output, *, slot, seria
     report = preview_import(source_root, database, provenance, output, sanitized_copy=sanitized_copy, _inspect_snapshot=inspect)
     history = report.get("inspection", {"rows": [], "apply_allowed": False})
     history.update(status=report["status"], issues=report["issues"], source_unchanged=report["source_unchanged"],
-                   snapshot=report.get("snapshot"), provenance=report.get("provenance"))
+                   snapshot=report.get("snapshot"), provenance=report.get("provenance"),
+                   inventory_sha256=inventory_digest(report["inventory"]) if report["status"] == "preview_complete" else None)
     folder = Path(output)
     (folder / "history.json").write_text(json.dumps(history, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
     esc = lambda value: html.escape("—" if value is None else str(value))

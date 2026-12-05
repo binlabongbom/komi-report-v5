@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLayout,
+    QMenu,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -26,6 +27,7 @@ from PyQt6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -353,6 +355,7 @@ class CloudReportsWidget(QWidget):
     export_range_requested = pyqtSignal(object)
     period_changed = pyqtSignal(object)
     reading_status_requested = pyqtSignal()
+    history_preview_requested = pyqtSignal()
 
     def __init__(self, parent=None, *, staged: bool = False) -> None:
         super().__init__(parent)
@@ -451,6 +454,19 @@ class CloudReportsWidget(QWidget):
         self.refresh_button.setAccessibleName("รีเฟรชข้อมูลรายงาน")
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         heading.addWidget(self.refresh_button, 0, 3)
+        self.report_tools_button = QToolButton()
+        self.report_tools_button.setText('⋯')
+        self.report_tools_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.report_tools_button.setProperty('i18n_data', True)
+        self.report_tools_button.setFixedWidth(40)
+        self.report_tools_button.setAccessibleName(tr('เพิ่มเติม', 'More'))
+        self.report_tools_button.setToolTip(tr('เพิ่มเติม', 'More'))
+        self.report_tools_menu = QMenu(self.report_tools_button)
+        self.history_preview_action = self.report_tools_menu.addAction(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage'))
+        self.history_preview_action.triggered.connect(self.history_preview_requested.emit)
+        self.report_tools_menu.aboutToShow.connect(lambda: self.history_preview_action.setText(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage')))
+        self.report_tools_button.setMenu(self.report_tools_menu)
+        heading.addWidget(self.report_tools_button, 0, 4)
         root.addWidget(self.header)
 
         self.error_label = QLabel("")
@@ -660,6 +676,9 @@ class CloudReportsWidget(QWidget):
         if self._report_language == language:
             return
         self._report_language = language
+        self.history_preview_action.setText(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage'))
+        self.report_tools_button.setAccessibleName(tr('เพิ่มเติม', 'More'))
+        self.report_tools_button.setToolTip(tr('เพิ่มเติม', 'More'))
         self.loading_label.setText(tr(*self._loading_message))
         self.loading_indicator.setAccessibleName(tr("กำลังโหลดรายงาน", "Loading reports"))
         self.retry_button.setText(tr("ลองอีกครั้ง", "Retry"))
@@ -805,17 +824,18 @@ class CloudReportsWidget(QWidget):
         width = max(1, self.width() - margins.left() - margins.right())
         self._set_density(width < 1100 or self.height() < 760)
         compact_header = width < 520
-        self.header_status.setFixedWidth(min(280, max(120, width - 216)))
+        self.header_status.setFixedWidth(min(280, max(120, width - 256)))
         if getattr(self, "_compact_header", None) != compact_header:
             grid = self._header_grid
-            widgets = (self._header_title, self.header_status, self.export_button, self.refresh_button)
+            widgets = (self._header_title, self.header_status, self.export_button, self.refresh_button, self.report_tools_button)
             for widget in widgets:
                 grid.removeWidget(widget)
             if compact_header:
-                grid.addWidget(self._header_title, 0, 0, 1, 4)
+                grid.addWidget(self._header_title, 0, 0, 1, 5)
                 grid.addWidget(self.header_status, 1, 1)
                 grid.addWidget(self.export_button, 1, 2)
                 grid.addWidget(self.refresh_button, 1, 3)
+                grid.addWidget(self.report_tools_button, 1, 4)
             else:
                 for column, widget in enumerate(widgets):
                     grid.addWidget(widget, 0, column)

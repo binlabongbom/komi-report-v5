@@ -168,6 +168,8 @@ class PageHistoryV5(PageHistory):
         self.report_center.export_range_requested.connect(self._export_report_center_excel)
         self.report_center.period_changed.connect(self._staged_period_changed if self._staged else self._refresh_report_center)
         self.report_center.reading_status_requested.connect(self.reading_status_requested)
+        self._history_preview_dialog = None
+        self.report_center.history_preview_requested.connect(self._open_history_preview)
         self._report_refresh_busy = False
         self._report_refresh_pending = False
         self._report_refresh_timer = QTimer(self)
@@ -179,6 +181,18 @@ class PageHistoryV5(PageHistory):
         # Cloud Reports owns scrolling within each tab so its header, tab bar
         # and period controls remain visible and hidden pages cannot expand it.
         self.layout().addWidget(self.report_center, 1)
+
+    def _open_history_preview(self) -> None:
+        if self._history_preview_dialog is None:
+            from ui.history_preview import HistoryPreviewDialog
+            self._history_preview_dialog = HistoryPreviewDialog(self)
+            self._history_preview_dialog.finished.connect(self._history_preview_finished)
+        self._history_preview_dialog.show()
+        self._history_preview_dialog.raise_()
+        self._history_preview_dialog.activateWindow()
+
+    def _history_preview_finished(self, _result) -> None:
+        self._history_preview_dialog = None
 
     def _init_background_reports(self) -> None:
         self._snapshot_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="komi-report")
@@ -200,6 +214,9 @@ class PageHistoryV5(PageHistory):
             app.aboutToQuit.connect(self.shutdown_report_loading)
 
     def shutdown_report_loading(self) -> None:
+        dialog = getattr(self, '_history_preview_dialog', None)
+        if dialog is not None:
+            dialog.close()
         controller = getattr(self, '_export_controller', None)
         if controller is not None:
             controller.shutdown()
