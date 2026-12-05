@@ -20,10 +20,10 @@ def upgrade(root):
         return 2
     import database
 
-    if Path(database.get_db_path()).absolute() != target or os.environ.get("KOMI_APP_HOME") != str(root / "runtime"):
+    if Path(database.get_db_path()).absolute() != target or os.environ.get("KOMI_V53_APP_HOME") != str(root / "runtime"):
         return 2
     before = _json(root / "source-projection.json")
-    database.init_db()  # Existing startup/migration path in this child only.
+    database.init_db(_inactive_copy_sha256=request.get("database_sha256"))
     verify_retention(before, projection(target, before))
     if schema_contract() != (expected, definitions):
         return 2

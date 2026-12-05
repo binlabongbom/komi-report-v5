@@ -54,17 +54,17 @@ def test_custom_selection_cannot_escape_the_test_directory_or_include_release_bu
 
 
 def test_runner_overrides_production_paths_before_collection(tmp_path, monkeypatch):
-    monkeypatch.setenv("KOMI_DB_PATH", "production.sqlite3")
-    monkeypatch.setenv("KOMI_APP_HOME", "production-home")
+    monkeypatch.setenv("KOMI_V53_DB_PATH", "production.sqlite3")
+    monkeypatch.setenv("KOMI_V53_APP_HOME", "production-home")
     monkeypatch.setenv("KOMI_V46_DATABASE", "production-legacy.sqlite3")
     monkeypatch.setenv("KOMI_UNEXPECTED_OVERRIDE", "production-value")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k only_one_case")
     monkeypatch.setenv("PYTEST_PLUGINS", "untrusted_developer_plugin")
     env = runner.isolated_environment(tmp_path / "synthetic")
-    assert "KOMI_DB_PATH" not in env
-    config = tomllib.loads(Path(env["KOMI_RUNTIME_CONFIG"]).read_text(encoding="utf8"))
+    assert "KOMI_V53_DB_PATH" not in env
+    config = tomllib.loads(Path(env["KOMI_V53_RUNTIME_CONFIG"]).read_text(encoding="utf8"))
     assert Path(config["runtime"]["db_path"]).parent == tmp_path / "synthetic"
-    assert Path(env["KOMI_APP_HOME"]) == tmp_path / "synthetic"
+    assert Path(env["KOMI_V53_APP_HOME"]) == tmp_path / "synthetic"
     assert env["KOMI_DISCOVERY_DISABLED"] == "1"
     assert env["KOMI_CI_NETWORK"] == "loopback"
     assert env["KOMI_PROJECT_ROOT"] == str(ROOT)
@@ -75,7 +75,7 @@ def test_runner_overrides_production_paths_before_collection(tmp_path, monkeypat
         assert Path(env[name]).is_dir()
     for name in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "KOMI_UNEXPECTED_OVERRIDE"):
         assert name not in env
-    assert os.environ["KOMI_DB_PATH"] == "production.sqlite3"
+    assert os.environ["KOMI_V53_DB_PATH"] == "production.sqlite3"
     assert os.environ["PYTEST_ADDOPTS"] == "-k only_one_case"
 
 

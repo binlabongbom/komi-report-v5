@@ -20,8 +20,12 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
     touching the OS. Real registration remains available only at an explicit
     setup/save action, never as an app-start side effect.
     """
+    if enabled and apply:
+        from services.collector_activation import collection_permitted
+        if not collection_permitted():
+            return None
     if sys.platform == "darwin":
-        path = Path.home() / "Library" / "LaunchAgents" / "com.komiminolta.komireportv5.plist"
+        path = Path.home() / "Library" / "LaunchAgents" / "com.komiminolta.komireportv53.plist"
         if not enabled and apply:
             path.unlink(missing_ok=True)
             return path
@@ -29,7 +33,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "Label": "com.komiminolta.komireportv5",
+            "Label": "com.komiminolta.komireportv53",
             "ProgramArguments": launch_command(),
             "RunAtLoad": True,
             "KeepAlive": False,
@@ -41,7 +45,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
         appdata = os.environ.get("APPDATA")
         if not appdata:
             return None
-        path = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "KOMI Report V5.cmd"
+        path = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "KOMI Report V5.3.cmd"
         if not enabled and apply:
             path.unlink(missing_ok=True)
             return path
@@ -51,7 +55,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
         command = " ".join(f'"{part}"' for part in launch_command())
         path.write_text(f"@echo off\r\nstart \"\" {command}\r\n", encoding="utf-8")
         return path
-    path = Path.home() / ".config" / "autostart" / "komi-report-v5.desktop"
+    path = Path.home() / ".config" / "autostart" / "komi-report-v53.desktop"
     if not enabled and apply:
         path.unlink(missing_ok=True)
         return path
@@ -60,7 +64,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     command = " ".join(shlex.quote(part) for part in launch_command())
     path.write_text(
-        "[Desktop Entry]\nType=Application\nName=KOMI Report V5\n"
+        "[Desktop Entry]\nType=Application\nName=KOMI Report V5.3\n"
         f"Exec={command}\nX-GNOME-Autostart-enabled=true\n",
         encoding="utf-8",
     )

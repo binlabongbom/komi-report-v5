@@ -26,7 +26,7 @@ def test_source_only_layout_contains_fixed_worker_and_can_import_without_checkou
     assert not (runtime / "tools/build_windows_rc.py").exists()
     script = runtime / "tools/db_recovery.py"
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env["KOMI_DB_PATH"] = str(database.get_db_path())
+    env["KOMI_V53_DB_PATH"] = str(database.get_db_path())
 
     def run(*args):
         result = subprocess.run(

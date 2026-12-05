@@ -40,7 +40,7 @@ class SessionRegistrationSecretStore:
 class KeyringRegistrationSecretStore:
     """Use a dedicated keyring service, separate from printer credentials."""
 
-    SERVICE_NAME = "KOMI Report V5 Registration Credentials"
+    SERVICE_NAME = "KOMI Report V5.3 Registration Credentials"
 
     def __init__(self) -> None:
         if sys.platform != "darwin" and not sys.platform.startswith("win"):
@@ -70,7 +70,7 @@ class KeyringRegistrationSecretStore:
 
     def _target(self, reference: str):
         if reference.startswith("komi-report-v5:emergency:"):
-            return self._device_keyring, "KOMI Report V5 Device Authorizations"
+            return self._device_keyring, "KOMI Report V5.3 Device Authorizations"
         return self._keyring, self.SERVICE_NAME
 
     def save(self, reference: str, secret: str) -> None:

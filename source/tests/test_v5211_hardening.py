@@ -99,7 +99,7 @@ def test_edition_cannot_be_changed_by_environment(monkeypatch):
 @pytest.fixture
 def peer_state(tmp_path, monkeypatch):
     path = tmp_path / "authorization.json"
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(path))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(path))
     return path
 
 

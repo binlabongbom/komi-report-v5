@@ -426,7 +426,7 @@ class SecondaryPeerDiscoveryWorker(QObject):
 
     finished = pyqtSignal(object, str)
 
-    def __init__(self, hosts: list[str] | None = None, *, port: int = 3000) -> None:
+    def __init__(self, hosts: list[str] | None = None, *, port: int = 3083) -> None:
         super().__init__()
         self.hosts = hosts
         self.port = port

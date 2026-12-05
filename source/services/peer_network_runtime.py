@@ -20,7 +20,7 @@ from services.peer_network import PeerNetworkNode
 from services.peer_transport_factory import PeerTransportFactory, PeerRecoveryRequired, local_membership
 
 log = logging.getLogger(__name__)
-DEFAULT_PEER_PORT = 37853
+DEFAULT_PEER_PORT = 37864
 
 
 class PeerNetworkRuntime(QObject):

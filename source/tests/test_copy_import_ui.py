@@ -523,9 +523,19 @@ def test_migration_backup_retention_and_publication_are_the_verified_existing_pa
     current = (root / "source/services/copy_import.py").read_text(encoding="utf8")
 
     def functions(text):
+        tree = ast.parse(text)
+        # The single additional worker field binds the already copied bytes.
+        # All migration, backup, retention and publication statements stay exact.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for i in reversed(range(len(node.keys))):
+                    if isinstance(node.keys[i], ast.Constant) and node.keys[i].value == "database_sha256":
+                        assert ast.unparse(node.values[i]) == "hashlib.sha256((work / 'data/database.sqlite3').read_bytes()).hexdigest()"
+                        del node.keys[i]
+                        del node.values[i]
         return {
             f.name: ast.dump(f, include_attributes=False)
-            for f in ast.parse(text).body
+            for f in tree.body
             if isinstance(f, ast.FunctionDef)
         }
 

@@ -222,7 +222,7 @@ def test_discovery_payload_contains_no_device_identity(monkeypatch):
 @pytest.mark.parametrize("history", [False, True])
 def test_secondary_fetches_snapshot_with_one_time_primary_approval(monkeypatch, history):
     candidate = secondary_setup.SecondaryPeerCandidate(
-        base_url="https://192.0.2.20:3000",
+        base_url="https://192.0.2.20:3083",
         company_name="บริษัท ทดสอบ จำกัด",
         printer_count=1,
         version=secondary_setup.PACKAGE_VERSION,

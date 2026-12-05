@@ -99,7 +99,7 @@ def test_windows_vault_uses_distinct_machine_local_service_for_device_authorizat
     store.save(device, "synthetic-device")
     assert store._keyring.values == {(store.SERVICE_NAME, old): ("enterprise", "synthetic-online")}
     assert store._device_keyring.values == {
-        ("KOMI Report V5 Device Authorizations", device): ("local machine", "synthetic-device")
+        ("KOMI Report V5.3 Device Authorizations", device): ("local machine", "synthetic-device")
     }
     assert store.load(device) == "synthetic-device"
     store.delete(device)

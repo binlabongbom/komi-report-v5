@@ -1,0 +1,18 @@
+"""Stable 5.3 coexistence identity; never a registration or writer authority."""
+
+DISPLAY_NAME = "KOMI Report V5.3"
+WEB_DISPLAY_NAME = "KOMI Report V5.3 Web"
+APP_USER_MODEL_ID = "KonicaMinolta.KOMIReport.V53"
+INSTALLER_APP_ID = "2977c0a7-1f44-57cc-92e7-f7412719fb67"
+DATA_DIRECTORY = "KOMI Report V5.3"
+DATABASE_NAME = "KOMI_Report_V5_3.db"
+SLUG = "komi-report-v53"
+ENV_PREFIX = "KOMI_V53_"
+API_PORT = 8873
+WEB_PORT = 3083
+INTERNAL_WEB_PORT = 3084
+DISCOVERY_PORT = 37863
+PEER_PORT = 37864
+DISCOVERY_CONTRACT = "komi-discovery/5.3/v1"
+UPDATE_PRODUCT = DISPLAY_NAME
+UPDATE_JOURNAL_SUFFIX = ".updates-v53"

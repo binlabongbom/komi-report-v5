@@ -498,7 +498,7 @@ async def lifespan(_app: FastAPI):
     configure_logging()
     init_db()
     responder = None
-    if os.environ.get("KOMI_DISCOVERY_DISABLED") != "1" and os.environ.get("KOMI_WEB_PORT"):
+    if os.environ.get("KOMI_DISCOVERY_DISABLED") != "1" and os.environ.get("KOMI_V53_WEB_PORT"):
         from database import _open
         from services.lan_discovery import DiscoveryResponder
         from services.secondary_setup import _active_ipv4_subnets
@@ -506,7 +506,7 @@ async def lifespan(_app: FastAPI):
             ready = bool(get_cfg("company_name", "") and conn.execute(
                 "SELECT 1 FROM devices WHERE enabled=1 LIMIT 1").fetchone())
         responder = DiscoveryResponder(lambda: [network for _, network in _active_ipv4_subnets()],
-            https_port=lambda: os.environ["KOMI_WEB_PORT"], ready=lambda: ready)
+            https_port=lambda: os.environ["KOMI_V53_WEB_PORT"], ready=lambda: ready)
         responder.start()
     try:
         yield

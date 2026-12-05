@@ -28,7 +28,7 @@ def test_macos_shortcuts_are_app_bundles_pointing_to_shared_launchers(tmp_path):
     desktop = tmp_path / "Desktop"
     result = desktop_shortcuts.create_desktop_shortcuts(root, desktop=desktop, platform_name="darwin")
 
-    assert [path.name for path in result.created_paths] == ["KOMI Report V5.app", "KOMI Report Web.app"]
+    assert [path.name for path in result.created_paths] == ["KOMI Report V5.3.app", "KOMI Report V5.3 Web.app"]
     executable = result.created_paths[0] / "Contents" / "MacOS" / "launch"
     assert str(root / "Open KOMI Report V5.command") in executable.read_text(encoding="utf-8")
     with (result.created_paths[0] / "Contents" / "Info.plist").open("rb") as handle:
@@ -62,7 +62,7 @@ def test_windows_shortcuts_use_canonical_cmd_launchers(tmp_path, monkeypatch):
         root, desktop=tmp_path / "Desktop", platform_name="win32"
     )
 
-    assert [path.name for path in result.created_paths] == ["KOMI Report V5.lnk", "KOMI Report Web.lnk"]
+    assert [path.name for path in result.created_paths] == ["KOMI Report V5.3.lnk", "KOMI Report V5.3 Web.lnk"]
     assert calls[0][1] == root / "START_KOMI_REPORT.cmd"
     assert calls[1][1] == root / "START_KOMI_REPORT.cmd"
     assert calls[1][4] == "web"

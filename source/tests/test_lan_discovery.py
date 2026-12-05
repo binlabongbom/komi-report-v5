@@ -146,7 +146,7 @@ def test_api_owns_and_stops_responder_with_its_lifespan(monkeypatch):
             calls.append("stop")
     monkeypatch.setattr(lan, "DiscoveryResponder", FakeResponder)
     monkeypatch.delenv("KOMI_DISCOVERY_DISABLED", raising=False)
-    monkeypatch.setenv("KOMI_WEB_PORT", "3443")
+    monkeypatch.setenv("KOMI_V53_WEB_PORT", "3443")
     async def run():
         async with web_api.lifespan(web_api.app):
             assert calls == ["start"]

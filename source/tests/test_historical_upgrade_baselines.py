@@ -45,7 +45,10 @@ def historical(request, tmp_path):
     meta = baseline.generate(root, request.param)
     original = database.get_db_path()
     copied = tmp_path / "current-copy"
-    shutil.copytree(root / "data", copied)
+    # Test-only restoration of an old-format snapshot into a newly owned 5.3 DB.
+    from services.side_by_side import require_owned_database
+    require_owned_database(copied / "baseline.sqlite3", create=True)
+    shutil.copytree(root / "data", copied, dirs_exist_ok=True)
     database.set_db_path(copied / "baseline.sqlite3")
     original_bytes = (root / "data/baseline.sqlite3").read_bytes()
     try:
@@ -166,10 +169,10 @@ def test_recovery_restores_actual_old_schema_and_latest_old_rows(historical, tmp
     fixture = historical
     old_schema = schema(fixture.db)
     candidate = Fixture(tmp_path)
-    candidate.manager.current = fixture.version
+    candidate.manager.current = "5.3.0"  # Runtime target, independent of old data provenance.
     session = Maintenance(candidate)
-    session.previous = fixture.version
-    session.program.write_text(fixture.version)
+    session.previous = "5.3.0"
+    session.program.write_text(session.previous)
     candidate.manager.maintenance = session.session
     with database._open() as conn:
         conn.execute("INSERT INTO settings VALUES('baseline.latest','3')")
@@ -199,7 +202,7 @@ def test_recovery_restores_actual_old_schema_and_latest_old_rows(historical, tmp
         candidate.manager.recover()
     assert schema(fixture.db) == old_schema
     preserved(fixture)
-    assert session.program.read_text() == fixture.version
+    assert session.program.read_text() == "5.3.0"
     with database._open(commit=False) as conn:
         assert conn.execute("SELECT value FROM settings WHERE key='baseline.latest'").fetchone()[0] == "10"
 

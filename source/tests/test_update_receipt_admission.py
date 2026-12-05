@@ -291,7 +291,7 @@ def test_admitted_package_preserves_latest_ten_pages_on_failure_and_expired_reco
         manager.recover()
     assert rows(manager.database) == ["10"]
     assert schema(manager.database) == before_schema
-    assert session.program.read_text() == "5.2.18" and session.install_calls == 1 and not session.blocked
+    assert session.program.read_text() == "5.3.0" and session.install_calls == 1 and not session.blocked
 
 
 def test_receipt_is_rechecked_after_maintenance_admission_before_final_backup(receiver):

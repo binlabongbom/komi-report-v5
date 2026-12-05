@@ -101,6 +101,8 @@ class LabAgent(background_agent.BackgroundAgent):
 
 
 if __name__ == "__main__":
+    from services import collector_activation
+    collector_activation.collection_permitted = lambda: True  # Explicit fake authority in isolated child.
     path, owner_sid, phase = sys.argv[1:]
     rounds = iter(ROUNDS[phase])
     current = next(rounds)

@@ -31,8 +31,8 @@ from services.web_port import validate_web_port
 from services.sync_schedule import dump_schedule_windows, load_schedule_windows
 from services.billing_periods import effective_billing_day
 
-SECONDARY_SETUP_CONTRACT = "komi-secondary-setup/v1"
-DEFAULT_WEB_PORT = 3000
+SECONDARY_SETUP_CONTRACT = "komi-secondary-setup/5.3/v1"
+DEFAULT_WEB_PORT = 3083
 MAX_RESPONSE_BYTES = 128 * 1024
 PEER_SYNC_TOKEN_HEADER = "X-KOMI-Peer-Sync-Token"
 MAX_AUTO_DISCOVERY_HOSTS = 4096

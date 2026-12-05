@@ -21,14 +21,14 @@ def test_health_never_exposes_credentials(monkeypatch):
 
 def test_peer_discovery_is_minimal_and_snapshot_is_allow_listed(monkeypatch):
     discovery = {
-        "contract": "komi-secondary-setup/v1",
+        "contract": "komi-secondary-setup/5.3/v1",
         "ready": True,
         "company_name": "บริษัท ทดสอบ จำกัด",
         "printer_count": 1,
         "version": "5.2.5",
     }
     snapshot = {
-        "contract": "komi-secondary-setup/v1",
+        "contract": "komi-secondary-setup/5.3/v1",
         "generated_at": "2026-08-26T10:00:00+07:00",
         "organization": {
             "company_name": "บริษัท ทดสอบ จำกัด",
@@ -71,7 +71,7 @@ def test_peer_discovery_is_minimal_and_snapshot_is_allow_listed(monkeypatch):
     state_path = __import__("pathlib").Path(
         __import__("tempfile").mkdtemp()
     ) / "peer-sync.json"
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(state_path))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(state_path))
     client = TestClient(web_api.app)
 
     assert client.get("/api/v1/peer/discovery").json() == discovery

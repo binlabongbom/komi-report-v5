@@ -156,7 +156,7 @@ def test_cannot_lock_reports_without_setting_a_password(tmp_path):
 
 def test_setting_staff_code_keeps_reports_open_with_partial_runtime_settings(tmp_path):
     env = tmp_path / ".env.local"
-    env.write_text("KOMI_WEB_PORT=3443\n", encoding="utf-8")
+    env.write_text("KOMI_V53_WEB_PORT=3443\n", encoding="utf-8")
     status = set_web_access_code(env, "Configured-Password-2026")
     assert status.configured and status.report_passwordless
     assert _read_values(env)[REPORT_PASSWORDLESS_KEY] == "1"

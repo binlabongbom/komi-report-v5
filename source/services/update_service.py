@@ -33,7 +33,7 @@ from tools.db_recovery import backup_database, inspect_database, restore_databas
 # Set only by a reviewed release that provisions its own approval authority.
 # User preferences, environment variables and downloaded manifests cannot set it.
 TRUSTED_POLICY_SHA256 = None
-PRODUCT = "KOMI Report V5"
+PRODUCT = "KOMI Report V5.3"
 TARGET = "windows-x64"
 ADMISSION_DOMAIN = b"KOMI Update Admission v1\0"
 
@@ -231,6 +231,10 @@ def _approved(raw, policy, current, now):
         if not isinstance(envelope, dict) or set(envelope) != {"release", "signature"}:
             raise UpdateBlocked("invalid_manifest")
         release = envelope["release"]
+        if not isinstance(release, dict):
+            raise UpdateBlocked("invalid_manifest")
+        if _version(current)[:2] != (5, 3) or _version(release.get("version"))[:2] != (5, 3):
+            raise UpdateBlocked("foreign_update_release_line")
         message = _canonical_release(release)
         signature = base64.b64decode(envelope["signature"], validate=True)
         Ed25519PublicKey.from_public_bytes(policy.approval_key).verify(signature, b"KOMI Approved Update v1\0" + message)
@@ -307,7 +311,7 @@ class UpdateManager:
     def __init__(self, database, policy, *, current=APP_VERSION, publisher_check=_authenticode,
                  clock=lambda: datetime.now(timezone.utc), maintenance=None):
         self.database = _local_path(database)
-        self.root = self.database.parent / (self.database.name + ".updates")
+        self.root = self.database.parent / (self.database.name + ".updates-v53")
         self.ready = self.root / "prepared"
         self.policy = policy
         self.current = current
@@ -319,6 +323,16 @@ class UpdateManager:
     def _locked(self):
         if self.policy is None:
             raise UpdateBlocked("policy_unavailable")
+        from services.side_by_side import require_owned_database, plain_path, NamespaceBlocked
+        try:
+            require_owned_database(self.database)
+            for path in (self.root, self.ready, self.root / "transaction.lock"):
+                plain_path(path)
+        except NamespaceBlocked:
+            raise UpdateBlocked("foreign_or_unclaimed_update_database") from None
+        legacy = self.database.with_name(self.database.name + ".updates")
+        if legacy.exists() or legacy.is_symlink():
+            raise UpdateBlocked("foreign_update_journal_requires_review")
         self.root.mkdir(mode=0o700, exist_ok=True)
         lock = QLockFile(str(self.root / "transaction.lock"))
         lock.setStaleLockTime(0)
@@ -360,19 +374,16 @@ class UpdateManager:
             raise UpdateBlocked("policy_unavailable")
         rule = _receipt_policy(self.policy)
         documents = None
+        manifest = _local_path(self.policy.manifest)
+        raw = _small_file(_plain_file(manifest))
+        release = _approved(raw, self.policy, self.current, self.clock())
         if rule is not None:
             # Reject unadmitted input before creating a transaction directory,
             # preview backup or opening the application database.
-            raw = _small_file(_plain_file(self.policy.manifest))
-            release = _approved(raw, self.policy, self.current, self.clock())
             documents = _receipt_documents(self.policy)
             _admitted(raw, release, documents, self.policy, self.current, self.clock())
             self._check_file(_plain_file(self.policy.manifest.parent / _filename(release)), release)
         with self._locked():
-            manifest = _local_path(self.policy.manifest)
-            if documents is None:
-                raw = _small_file(manifest)
-                release = _approved(raw, self.policy, self.current, self.clock())
             approval_hash = hashlib.sha256(_canonical_release(release)).hexdigest()
             declined = self.root / "withdrawn-approval.json"
             if (automatic and declined.is_file()
@@ -563,7 +574,7 @@ class UpdateManager:
             raise UpdateBlocked("backup_identity_invalid")
         self._check_database_handles()
         previous = session.verified_rollback_version()
-        if _version(previous) >= _version(state.get("target")) or state.get("previous") != previous:
+        if _version(previous)[:2] != (5, 3) or _version(state.get("target"))[:2] != (5, 3) or _version(previous) >= _version(state.get("target")) or state.get("previous") != previous:
             raise UpdateBlocked("rollback_source_untrusted")
         snapshot = self.ready / "recovery" / state["backup_id"] / "database.sqlite3"
         if inspect_database(snapshot)["sha256"] != state["backup_sha256"]:

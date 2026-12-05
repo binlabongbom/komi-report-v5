@@ -27,6 +27,8 @@ def fixture_ledger_edit(conn, sql):
 
 def clone(tmp_path, name):
     target = tmp_path / (name + '.sqlite3')
+    from services.side_by_side import require_owned_database
+    require_owned_database(target, create=True)  # New synthetic 5.3 receiver before snapshot seeding.
     with closing(sqlite3.connect(get_db_path())) as src, closing(sqlite3.connect(target)) as dest:
         src.backup(dest)
     # Local database row IDs are deliberately different across computers.

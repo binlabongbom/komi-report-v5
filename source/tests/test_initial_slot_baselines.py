@@ -90,7 +90,7 @@ def test_new_member_receives_initial_baselines_without_source_review(tmp_path, m
     record(0); record(1)
     source_path = database.get_db_path()
     access = local_membership(vault=SessionRegistrationSecretStore())
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE', str(tmp_path / 'pairing.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE', str(tmp_path / 'pairing.json'))
     ensure_pairing_default('INITIAL-SOURCE', continuous=True)
     token = new_claim_token()
     claim_pairing_window(token, '127.0.0.2')

@@ -818,7 +818,7 @@ class PageSettings(QWidget):
 
     @staticmethod
     def _runtime_config_path() -> Path:
-        return Path(os.environ.get("KOMI_RUNTIME_CONFIG", RUNTIME_SETTINGS.config_path))
+        return Path(os.environ.get("KOMI_V53_RUNTIME_CONFIG", RUNTIME_SETTINGS.config_path))
 
     def _next_start_database_path(self) -> Path:
         config_path = self._runtime_config_path()
@@ -895,7 +895,8 @@ class PageSettings(QWidget):
             return
         destination = self._database_filename(p)
         try:
-            result = backup_database(active, destination)
+            copy_database_for_first_run(destination)
+            result = inspect_database(destination)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "สำรองไม่สำเร็จ", with_diagnostic(str(error), error, "สำรองไม่สำเร็จ"))
             return
@@ -930,7 +931,7 @@ class PageSettings(QWidget):
         destination = self._database_filename(target)
         try:
             inspect_database(Path(source))
-            backup_database(Path(source), destination)
+            copy_database_for_first_run(destination, snapshot_source=Path(source))
             self._persist_next_database(destination)
         except (OSError, ValueError) as error:
             QMessageBox.warning(

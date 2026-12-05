@@ -4,8 +4,8 @@ from pathlib import Path
 
 from services.web_access import read_web_runtime_values
 
-DEFAULT_WEB_PORT = 3000
-WEB_PORT_KEY = "KOMI_WEB_PORT"
+DEFAULT_WEB_PORT = 3083
+WEB_PORT_KEY = "KOMI_V53_WEB_PORT"
 
 
 def validate_web_port(value: str | int) -> int:
@@ -13,8 +13,8 @@ def validate_web_port(value: str | int) -> int:
     if not text.isascii() or not text.isdecimal():
         raise ValueError("Web port ต้องเป็นตัวเลข 1024–65535")
     port = int(text)
-    if not 1024 <= port <= 65535 or port in {3001, 8766}:
-        raise ValueError("Web port ต้องอยู่ระหว่าง 1024–65535 และไม่ใช่ 3001 หรือ 8766")
+    if not 1024 <= port <= 65535 or port in {3000, 3001, 8766, 3084, 8873}:
+        raise ValueError("Web port ต้องอยู่ระหว่าง 1024–65535 และไม่ใช่ พอร์ตของ V5 เดิมหรือพอร์ตภายใน V5.3")
     return port
 
 

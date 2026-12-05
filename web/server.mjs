@@ -9,7 +9,7 @@ const root = process.cwd();
 loadEnvConfig(root);
 
 const host = process.env.KOMI_WEB_HOST ?? "0.0.0.0";
-const port = Number(process.env.KOMI_WEB_PORT ?? "3000");
+const port = Number(process.env.KOMI_V53_WEB_PORT ?? "3083");
 const certificatePath = process.env.KOMI_TLS_CERT_FILE ?? "";
 const privateKeyPath = process.env.KOMI_TLS_KEY_FILE ?? "";
 if (!certificatePath || !privateKeyPath) {

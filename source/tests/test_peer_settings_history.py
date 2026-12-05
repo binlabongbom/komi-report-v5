@@ -133,7 +133,7 @@ def test_history_endpoint_keeps_single_use_authorization(monkeypatch, tmp_path):
     DeviceConfigRepository().replace_all([DeviceConfig(0, "Printer", "192.0.2.10")])
     service = SharedSettingsService()
     expected_head = service.commit(service.preview({"billing_day": 15}, reason="newer committed edit"))
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
     # This legacy snapshot is stale. A v2 history read must use the DB transaction.
     monkeypatch.setattr(web_api, "primary_setup_snapshot", _valid_snapshot)
     monkeypatch.setattr(web_api, "get_cfg", lambda key, default="": "pc-a" if key == "installation_id" else default)

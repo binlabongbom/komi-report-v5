@@ -114,7 +114,7 @@ class CompanyStep(QWidget):
         manual_primary_row.addWidget(QLabel("Port"))
         self.secondary_primary_port = QSpinBox()
         self.secondary_primary_port.setRange(1024, 65535)
-        self.secondary_primary_port.setValue(3000)
+        self.secondary_primary_port.setValue(3083)
         self.secondary_primary_port.setMaximumWidth(100)
         self.secondary_primary_port.setAccessibleName("Port ของเครื่อง Primary")
         self.secondary_primary_port.valueChanged.connect(self.primary_port_changed)

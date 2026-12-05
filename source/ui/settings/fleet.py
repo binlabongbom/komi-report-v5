@@ -1376,7 +1376,7 @@ class PageFleetSettings(QWidget):
                 return
         try:
             set_web_report_passwordless(env_path, passwordless)
-            update_web_runtime_values(env_path, {"KOMI_WEB_PORT": str(port)})
+            update_web_runtime_values(env_path, {"KOMI_V53_WEB_PORT": str(port)})
         except (OSError, ValueError) as error:
             QMessageBox.warning(
                 self,

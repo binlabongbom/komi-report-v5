@@ -111,7 +111,7 @@ def test_api_page_uses_authorization_and_preserves_document_hashes(monkeypatch, 
     from services.setup_settings import SetupSettingsService
     from services.device_config import DeviceConfigRepository
     SetupSettingsService(DeviceConfigRepository()).commit(make_preview(SetupSettingsService(DeviceConfigRepository())))
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setattr(web_api, "get_cfg", lambda key, default="": "pc-a" if key == "installation_id" else default)
     client = TestClient(web_api.app)
     path = "/api/v2/peer/settings-history/page"
@@ -144,7 +144,7 @@ def test_client_receives_all_pages_with_one_approval_despite_lost_first_reply(mo
         for index in range(70):
             payload["settings"]["billing_day"] = index % 31 + 1
             root = sender._append(conn, payload, [root], "synthetic")
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setattr(web_api, "get_cfg", lambda key, default="": "pc-a" if key == "installation_id" else default)
     auth.open_pairing_window("pc-a")
     api, client = TestClient(web_api.app), SecondaryPeerClient()
@@ -161,7 +161,7 @@ def test_client_receives_all_pages_with_one_approval_despite_lost_first_reply(mo
         return response.status_code, response.json(), "a" * 64, []
     monkeypatch.setattr(client, "_request", request)
     receiver = journal(tmp_path / "receiver.db")
-    candidate = SecondaryPeerCandidate("https://192.0.2.20:3000", "Synthetic", 1, "test", "a" * 64)
+    candidate = SecondaryPeerCandidate("https://192.0.2.20:3083", "Synthetic", 1, "test", "a" * 64)
     pages = 0
     for page in client.iter_settings_history_pages(candidate):
         outcome = receiver.receive_page(page)

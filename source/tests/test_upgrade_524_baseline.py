@@ -38,7 +38,10 @@ def historical_524(tmp_path):
     assert baseline.imported_snapshot(root / "data") == meta["imported_files"]
     original = database.get_db_path()
     copied = tmp_path / "current-copy"
-    shutil.copytree(root / "data", copied)
+    # Test-only restoration of an old-format snapshot into a newly owned 5.3 DB.
+    from services.side_by_side import require_owned_database
+    require_owned_database(copied / "baseline.sqlite3", create=True)
+    shutil.copytree(root / "data", copied, dirs_exist_ok=True)
     original_bytes = (root / "data/baseline.sqlite3").read_bytes()
     database.set_db_path(copied / "baseline.sqlite3")
     fixture = SimpleNamespace(root=root, meta=meta, version="5.2.4", copied=copied,

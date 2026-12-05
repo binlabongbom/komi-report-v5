@@ -30,6 +30,8 @@ def contents(path):
 def old_database(tmp_path):
     previous = database.get_db_path()
     path = tmp_path / "synthetic-v7.sqlite3"
+    from services.side_by_side import require_owned_database
+    require_owned_database(path, create=True)  # Owned 5.3 namespace containing disposable old-format data.
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.executescript("""
             CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);

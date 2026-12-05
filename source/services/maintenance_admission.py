@@ -23,7 +23,14 @@ def _unique_fields(pairs):
 
 def require_writer_admission(database):
     path = Path(database)
-    root = path.with_name(path.name + ".updates")
+    legacy_root = path.with_name(path.name + ".updates")
+    try:
+        legacy_root.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise MaintenancePending("foreign_update_journal_requires_review")
+    root = path.with_name(path.name + ".updates-v53")
     prepared = root / "prepared"
     try:
         for directory in (root, prepared):

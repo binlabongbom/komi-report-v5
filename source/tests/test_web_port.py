@@ -14,7 +14,7 @@ def test_web_port_rejects_invalid_and_internal_ports(value):
 
 def test_web_port_defaults_and_reads_persisted_custom_port(tmp_path):
     path = tmp_path / ".env.local"
-    assert read_web_port(path) == 3000
-    update_web_runtime_values(path, {"KOMI_WEB_PORT": "3443"})
+    assert read_web_port(path) == 3083
+    update_web_runtime_values(path, {"KOMI_V53_WEB_PORT": "3443"})
     assert read_web_port(path) == 3443
     assert validate_web_port(" 65535 ") == 65535

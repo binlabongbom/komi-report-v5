@@ -31,7 +31,7 @@ def test_launchers_execute_the_canonical_onedrive_source():
 
     assert 'set "SOURCE_ROOT=%PROJECT_ROOT%\\source"' in windows
     assert '"%SOURCE_ROOT%\\app.py"' in windows
-    assert "%LOCALAPPDATA%\\KOMI Report V5\\runtime-windows" in windows
+    assert "%LOCALAPPDATA%\\KOMI Report V5.3\\runtime-windows" in windows
     assert 'pushd "%~dp0"' in windows
     assert '"%SOURCE_ROOT%\\tools\\setup_lab.py"' in windows
     assert 'call "%~dp0START_KOMI_REPORT.cmd" lab' in _text("START_KOMI_SETUP_LAB.cmd")

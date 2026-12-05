@@ -1513,7 +1513,13 @@ if __name__ == "__main__":
         refresh_existing_autostart()
     except OSError:
         log.exception("cannot refresh existing background-agent registration")
-    instance_guard = SingleInstanceGuard(Path(get_db_path()).with_suffix(".instance.lock"))
+    from services.side_by_side import NamespaceBlocked, require_owned_database
+    try:
+        require_owned_database(get_db_path(), create=True)
+    except NamespaceBlocked as error:
+        QMessageBox.information(None, "KOMI Report V5.3", str(error))
+        sys.exit(3)
+    instance_guard = SingleInstanceGuard(Path(get_db_path()).with_suffix(".v53.instance.lock"))
     if not instance_guard.acquire(command="open-web" if "--open-web" in sys.argv else "activate"):
         log.warning("another KOMI Report V5 instance is already running")
         sys.exit(0)

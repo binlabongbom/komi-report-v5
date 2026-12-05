@@ -119,7 +119,7 @@ set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONUTF8=1"
 set "KOMI_PROJECT_ROOT=%~dp0"
 set "PATH=%~dp0node-runtime;%PATH%"
-set "KOMI_WEB_RUNTIME=%LOCALAPPDATA%\KOMI Report V5\web-runtime"
+set "KOMI_WEB_RUNTIME=%LOCALAPPDATA%\KOMI Report V5.3\web-runtime"
 
 if not exist "runtime\pythonw.exe" (
   echo [ERROR] The bundled Python x64 runtime is missing.

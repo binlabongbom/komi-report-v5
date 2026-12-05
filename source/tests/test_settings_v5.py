@@ -254,7 +254,7 @@ def test_fleet_settings_groups_fields_and_live_schedule(tmp_path, monkeypatch, f
         assert "SERIAL-1" not in page.device_summary.text()
         assert "192.0.2.10" not in page.device_summary.text()
         assert "SERIAL-1" in page.device_summary.toolTip()
-        assert "192.0.2.1:3000" in page.web_service_url.text()
+        assert "192.0.2.1:3083" in page.web_service_url.text()
         assert "127.0.0.1:3000" not in page.web_service_url.text()
         assert "ฐานข้อมูลที่กำลังใช้งาน:" in page.active_database_path.text()
         assert str(database.get_db_path()) in page.active_database_path.text()
@@ -1032,7 +1032,7 @@ def test_web_occupied_port_is_rejected_before_any_settings_change(tmp_path, monk
             page.web_report_require_password.setChecked(True)
             page._save_web()
         assert warnings
-        assert fleet_page.read_web_port(fake_web_service.runtime_root / ".env.local") == 3000
+        assert fleet_page.read_web_port(fake_web_service.runtime_root / ".env.local") == 3083
         assert fleet_page.web_access_status(fake_web_service.runtime_root / ".env.local").report_passwordless
         assert fake_web_service.restarted == 0
         page.close()
@@ -1044,7 +1044,7 @@ def test_web_occupied_port_is_rejected_before_any_settings_change(tmp_path, monk
 def test_secondary_always_open_selector_restores_and_can_revoke(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     original = _database(tmp_path)
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(tmp_path / "peer.json"))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(tmp_path / "peer.json"))
     try:
         database.set_cfg("installation_id", "test-primary")
         page = PageFleetSettings()

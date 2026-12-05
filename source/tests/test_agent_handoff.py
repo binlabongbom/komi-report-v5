@@ -20,7 +20,8 @@ import os
 from pathlib import Path
 from PyQt6.QtCore import QCoreApplication, QTimer
 from PyQt6.QtWidgets import QSystemTrayIcon
-from services import background_agent
+from services import background_agent, collector_activation
+collector_activation.collection_permitted = lambda: True  # Explicit child fake; production has no enable flag.
 QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
 def start(self):
     Path(os.environ['TEST_STARTED']).write_text('started')

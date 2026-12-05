@@ -22,7 +22,9 @@ except ModuleNotFoundError:  # pragma: no cover - guarded by project metadata
     tomllib = None  # type: ignore[assignment]
 
 
-APP_DIRECTORY_NAME = "KOMI Report V5"
+from product_namespace import API_PORT, DATA_DIRECTORY, DATABASE_NAME, ENV_PREFIX
+
+APP_DIRECTORY_NAME = DATA_DIRECTORY
 CONFIG_FILE_NAME = "runtime.toml"
 
 
@@ -56,7 +58,7 @@ def _value(
     toml: Mapping[str, object],
     default: str,
 ) -> str:
-    env_value = env.get(f"KOMI_{name}")
+    env_value = env.get(f"{ENV_PREFIX}{name}")
     if env_value is not None and env_value.strip():
         return env_value.strip()
     toml_value = toml.get(name.lower())
@@ -87,8 +89,10 @@ def load_runtime_settings(
     env = os.environ if environ is None else environ
     default_home = Path.home() / APP_DIRECTORY_NAME
     selected_config = config_path or Path(
-        env.get("KOMI_RUNTIME_CONFIG", default_home / CONFIG_FILE_NAME)
+        env.get(ENV_PREFIX + "RUNTIME_CONFIG", default_home / CONFIG_FILE_NAME)
     )
+    from services.side_by_side import plain_path
+    selected_config = plain_path(selected_config)
     toml = _toml_values(selected_config)
     app_home = Path(_value("APP_HOME", env=env, toml=toml, default=str(default_home))).expanduser()
     db_path = Path(
@@ -96,19 +100,20 @@ def load_runtime_settings(
             "DB_PATH",
             env=env,
             toml=toml,
-            default=str(app_home / "KOMI_Report_V5.db"),
+            default=str(app_home / DATABASE_NAME),
         )
     ).expanduser()
     log_dir = Path(
         _value("LOG_DIR", env=env, toml=toml, default=str(app_home / "logs"))
     ).expanduser()
+    app_home, db_path, log_dir = (plain_path(p) for p in (app_home, db_path, log_dir))
     return RuntimeSettings(
         app_home=app_home,
         db_path=db_path,
         log_dir=log_dir,
         api_host=_value("API_HOST", env=env, toml=toml, default="127.0.0.1"),
         api_port=_positive_int(
-            _value("API_PORT", env=env, toml=toml, default="8766"), fallback=8766
+            _value("API_PORT", env=env, toml=toml, default=str(API_PORT)), fallback=API_PORT
         ),
         config_path=selected_config,
     )
@@ -119,8 +124,12 @@ RUNTIME_SETTINGS = load_runtime_settings()
 
 def save_runtime_database_path(path: Path, *, config_path: Path | None = None) -> Path:
     """Persist the database selected during first-run setup without losing other TOML keys."""
-    destination = Path(path).expanduser().resolve(strict=False)
+    from services.side_by_side import plain_path, require_owned_database
+    destination = plain_path(Path(path).expanduser())
     selected_config = Path(config_path or RUNTIME_SETTINGS.config_path)
+    plain_path(selected_config)
+    if destination.exists():
+        require_owned_database(destination)
     selected_config.parent.mkdir(parents=True, exist_ok=True)
     try:
         current = selected_config.read_text(encoding="utf-8")

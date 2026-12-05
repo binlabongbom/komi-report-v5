@@ -211,18 +211,18 @@ def test_native_payload_allows_locked_dependency_code_examples_only(tmp_path):
 def test_installer_is_per_user_stable_and_preserves_user_data():
     script = INNO_SCRIPT.read_text(encoding="utf-8")
 
-    assert "AppId={{9C32D937-21A5-4A3A-90AE-F0662E60F24A}" in script
+    assert "AppId={{2977c0a7-1f44-57cc-92e7-f7412719fb67}" in script
     assert "PrivilegesRequired=lowest" in script
-    assert "DefaultDirName={localappdata}\\Programs\\KOMI Report V5" in script
-    assert "UsePreviousAppDir=yes" in script
+    assert "DefaultDirName={localappdata}\\Programs\\KOMI Report V5.3\n" in script
+    assert "UsePreviousAppDir=no" in script
     assert 'Filename: "{sys}\\wscript.exe"' in script
     assert 'Parameters: """{app}\\{#AppLauncher}"""' in script
-    assert '#define AppUserModelId "KonicaMinolta.KOMIReport.V5"' in script
-    assert script.count('AppUserModelID: "{#AppUserModelId}"') == 6
+    assert '#define AppUserModelId "KonicaMinolta.KOMIReport.V53"' in script
+    assert script.count('AppUserModelID: "{#AppUserModelId}"') == 4
     assert 'Filename: "{app}\\runtime\\pythonw.exe"; Parameters: """{app}\\source\\app.py"" --open-web"' in script
-    assert "Check: ExistingWebShortcut" in script
-    assert "Check: ExistingDesktopShortcut" in script
-    assert "function ExistingDesktopShortcut(): Boolean;" in script
+    assert "Check: ExistingWebShortcut" not in script
+    assert "Check: ExistingDesktopShortcut" not in script
+    assert "function ExistingDesktopShortcut(): Boolean;" not in script
     assert "[UninstallDelete]" not in script
     assert "KOMI Report V5\\KOMI_Report_V5.db" not in script
 

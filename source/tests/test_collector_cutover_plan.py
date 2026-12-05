@@ -169,7 +169,7 @@ def cli(source, target, *args):
             "--sanitized-copy",
         ],
         cwd=source.root,
-        env=dict(os.environ, KOMI_DB_PATH=str(database.get_db_path())),
+        env=dict(os.environ, KOMI_V53_DB_PATH=str(database.get_db_path())),
         capture_output=True,
         text=True,
         encoding="utf8",

@@ -47,7 +47,7 @@ def cli(*args):
     result = subprocess.run(
         [sys.executable, str(ROOT / "source/tools/db_recovery.py"), *map(str, args)],
         cwd=ROOT,
-        env=dict(os.environ, KOMI_DB_PATH=str(database.get_db_path())),
+        env=dict(os.environ, KOMI_V53_DB_PATH=str(database.get_db_path())),
         capture_output=True,
         text=True,
         encoding="utf8",
@@ -396,7 +396,7 @@ c.stage_copy(plan, target, confirmed=True)
     result = subprocess.run(
         [sys.executable, "-c", script, str(ROOT / "source"), str(old), str(target), phase],
         cwd=ROOT,
-        env=dict(os.environ, KOMI_DB_PATH=str(database.get_db_path())),
+        env=dict(os.environ, KOMI_V53_DB_PATH=str(database.get_db_path())),
         capture_output=True,
         timeout=60,
     )
@@ -505,7 +505,7 @@ def test_worker_environment_excludes_credentials_and_dynamic_python_paths(tmp_pa
         monkeypatch.setenv(name, "SYNTHETIC_SENTINEL")
     env = copies._worker_environment(tmp_path)
     assert "SYNTHETIC_SENTINEL" not in env.values()
-    assert env["KOMI_DB_PATH"] == str(tmp_path / "data/database.sqlite3") and env["KOMI_DISCOVERY_DISABLED"] == "1"
+    assert env["KOMI_V53_DB_PATH"] == str(tmp_path / "data/database.sqlite3") and env["KOMI_DISCOVERY_DISABLED"] == "1"
     assert env.get("HOME") == os.environ.get("HOME")
 
 

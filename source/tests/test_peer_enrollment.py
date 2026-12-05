@@ -12,7 +12,7 @@ from test_reader_jobs import fixture
 
 
 def source(tmp_path, monkeypatch):
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE', str(tmp_path / 'approval.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE', str(tmp_path / 'approval.json'))
     fixture()
     database.set_cfg('company_name', 'Synthetic company')
     database.set_cfg('installation_id', 'SOURCE')
@@ -74,7 +74,7 @@ def test_explicit_copy_only_permission_cannot_grant_continuous_membership(tmp_pa
 def test_persistent_default_migrates_timed_policy_and_survives_restart(tmp_path, monkeypatch):
     from services import peer_sync_authorization as policy
     import json
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE',str(tmp_path/'policy.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE',str(tmp_path/'policy.json'))
     policy.open_pairing_window('SOURCE',continuous=True,now=1)
     assert policy.ensure_pairing_default('SOURCE',continuous=True,now=10000)
     assert policy.pairing_window_status(now=100000).always_open
@@ -100,7 +100,7 @@ def test_new_source_bootstraps_on_join_without_approval_button(tmp_path,monkeypa
     fixture()
     database.set_cfg('company_name','Synthetic company')
     database.set_cfg('installation_id','AUTO-SOURCE')
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE',str(tmp_path/'auto.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE',str(tmp_path/'auto.json'))
     access = local_membership(vault=SessionRegistrationSecretStore())
     assert access.group() is None
     assert ensure_pairing_default('AUTO-SOURCE',continuous=True)

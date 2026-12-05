@@ -346,7 +346,7 @@ def test_secondary_snapshot_populates_setup_and_requires_fresh_device_verificati
             certificate_sha256="a" * 64,
         )
         snapshot = {
-            "contract": "komi-secondary-setup/v1",
+            "contract": "komi-secondary-setup/5.3/v1",
             "generated_at": "2026-08-26T10:00:00+07:00",
             "organization": {
                 "company_name": "บริษัท เครื่องหลัก จำกัด",
@@ -2064,7 +2064,7 @@ def test_setup_wizard_does_not_scan_before_user_enters_device_step(tmp_path):
 def test_setup_wizard_creates_and_persists_selected_database_path(tmp_path):
     original_path = _wizard_database(tmp_path)
     app = QApplication.instance() or QApplication([])
-    target = tmp_path / "customer-data" / "KOMI_Report_V5.db"
+    target = tmp_path / "customer-data" / "KOMI_Report_V5_3.db"
     runtime_config = tmp_path / "runtime.toml"
     try:
         wizard = SetupWizardV5(runtime_config_path=str(runtime_config))

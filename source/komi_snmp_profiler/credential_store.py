@@ -60,7 +60,7 @@ class SessionCredentialStore:
 class KeyringCredentialStore:
     """Persist credentials in macOS Keychain or Windows Credential Manager."""
 
-    SERVICE_NAME = "KOMI Report V5 Printer Credentials"
+    SERVICE_NAME = "KOMI Report V5.3 Printer Credentials"
 
     def __init__(self) -> None:
         if sys.platform != "darwin" and not sys.platform.startswith("win"):

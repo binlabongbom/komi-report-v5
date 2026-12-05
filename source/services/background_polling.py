@@ -31,6 +31,7 @@ from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import SubjectDailyCacheStore
 from services.sync_schedule import load_schedule_windows
 from services.web_observations import WebObservationStore
+from services import collector_activation
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +120,8 @@ class BackgroundPollingCoordinator(QObject):
 
     def bind_verified_settings(self, *, authorize, authorize_epoch):
         """Called on the Qt owner thread by the verified membership adapter."""
+        if not collector_activation.collection_permitted():
+            raise RuntimeError(collector_activation.HOLD_REASON)
         from services.peer_settings_runtime import PeerSettingsRuntime
         if self.peer_settings is not None:
             self.peer_settings.stop()
@@ -134,6 +137,8 @@ class BackgroundPollingCoordinator(QObject):
         bind leaves the local collector intact and does not attach half a set
         of sessions. Desktop and Agent both use this same owner boundary.
         """
+        if not collector_activation.collection_permitted():
+            raise RuntimeError(collector_activation.HOLD_REASON)
         from pathlib import Path
         from services.peer_network import PeerNetworkNode
         if not isinstance(node, PeerNetworkNode):
@@ -166,6 +171,9 @@ class BackgroundPollingCoordinator(QObject):
         return bound
 
     def start(self) -> None:
+        if not collector_activation.collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         if self._stopped:
             raise RuntimeError("background polling cannot start after shutdown")
         if self._started:
@@ -181,6 +189,9 @@ class BackgroundPollingCoordinator(QObject):
 
     def _activate_scheduler(self) -> None:
         """Initialize once, then start scheduling after start or resume."""
+        if not collector_activation.collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         self.reload_policy()
         if not self._scheduler_initialized:
             repaired = self.cache.repair_pending_ledger()
@@ -243,6 +254,9 @@ class BackgroundPollingCoordinator(QObject):
 
     def resume(self) -> None:
         """Resume an already-started scheduler after a temporary pause."""
+        if not collector_activation.collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         if self._stopped:
             raise RuntimeError("background polling cannot resume after shutdown")
         with self._lock:
@@ -289,11 +303,13 @@ class BackgroundPollingCoordinator(QObject):
         return remaining
 
     def network_recovered(self):
+        if not collector_activation.collection_permitted():
+            return
         self.peer_network_runtime.network_recovered()
         self.peer_history.network_recovered()
 
     def tick(self) -> None:
-        if self._stopped or self.is_paused:
+        if not collector_activation.collection_permitted() or self._stopped or self.is_paused:
             return
         now = self.clock()
         self._finalize_before(now.date())
@@ -325,7 +341,7 @@ class BackgroundPollingCoordinator(QObject):
         )
 
     def poll_now(self, slot: int | None = None) -> None:
-        if self._stopped or self.is_paused:
+        if not collector_activation.collection_permitted() or self._stopped or self.is_paused:
             return
         for device in self.repository.list(enabled_only=True):
             if slot is None or device.slot == slot:
@@ -476,6 +492,8 @@ class BackgroundPollingCoordinator(QObject):
             )
 
     def _submit(self, device: DeviceConfig, *, force_web: bool) -> None:
+        if not collector_activation.collection_permitted():
+            return
         with self._rollover_lock:
             with self._lock:
                 if self._stopped or self._paused_reason:

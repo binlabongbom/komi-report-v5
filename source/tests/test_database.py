@@ -96,6 +96,8 @@ class DatabaseTests(unittest.TestCase):
 
     def test_init_db_refuses_future_schema_without_mutating_it(self):
         future_path = Path(self.tmp.name) / "future.sqlite3"
+        from services.side_by_side import require_owned_database
+        require_owned_database(future_path, create=True)
         with closing(sqlite3.connect(future_path)) as connection:
             connection.execute("CREATE TABLE future_data(value TEXT)")
             connection.execute("INSERT INTO future_data VALUES ('keep-me')")
@@ -115,6 +117,8 @@ class DatabaseTests(unittest.TestCase):
 
     def test_init_db_rolls_back_all_schema_edits_when_migration_fails(self):
         old_path = Path(self.tmp.name) / "old.sqlite3"
+        from services.side_by_side import require_owned_database
+        require_owned_database(old_path, create=True)
         with closing(sqlite3.connect(database.get_db_path())) as source, closing(
             sqlite3.connect(old_path)
         ) as connection:
@@ -138,7 +142,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_first_run_database_copy_is_verified_and_never_overwrites(self):
         database.set_cfg("company_name", "Original Company")
-        destination = Path(self.tmp.name) / "customer-data" / "KOMI_Report_V5.db"
+        destination = Path(self.tmp.name) / "customer-data" / "KOMI_Report_V5_3.db"
 
         copied = database.copy_database_for_first_run(destination)
 

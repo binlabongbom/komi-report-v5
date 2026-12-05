@@ -38,7 +38,7 @@ def test_packaged_api_config_supports_pythonw_without_console_streams(monkeypatc
 
     assert config.log_config is None
     assert config.host == "127.0.0.1"
-    assert config.port == 8766
+    assert config.port == 8873
 
 
 class _Process:
@@ -88,16 +88,16 @@ def test_manager_starts_worker_from_shared_project_and_stops_with_desktop(tmp_pa
     assert stopped.state == "stopped"
 
 
-def test_status_detects_already_running_external_service(tmp_path, monkeypatch):
+def test_status_refuses_unowned_running_external_service(tmp_path, monkeypatch):
     monkeypatch.setattr(web_service, "app_data_home", lambda: tmp_path)
-    monkeypatch.setattr(web_service, "_port_open", lambda port: port in {3000, 8766})
+    monkeypatch.setattr(web_service, "_port_open", lambda port: port in {3083, 8873})
     monkeypatch.setattr(web_service, "_lan_ip", lambda: "192.0.2.20")
 
     status = web_service.WebServiceManager(tmp_path / "project").status()
 
-    assert status.state == "external"
-    assert status.local_url == "https://127.0.0.1:3000"
-    assert status.lan_url == "https://192.0.2.20:3000"
+    assert status.state == "failed"
+    assert status.local_url == "https://127.0.0.1:3083"
+    assert status.lan_url == "https://192.0.2.20:3083"
 
 
 def test_manager_restarts_owned_worker(tmp_path, monkeypatch):
@@ -220,7 +220,7 @@ def test_https_proxy_requires_tls12_and_forwards_remote_identity(tmp_path, monke
         private_key=tmp_path / "key.pem",
     )
     try:
-        assert server.server_address[1] == 3000
+        assert server.server_address[1] == 3083
         assert isinstance(server.socket, object)
     finally:
         server.server_close()
@@ -254,19 +254,19 @@ def test_packaged_restart_reloads_access_and_port_after_worker_releases_lock(tmp
             finished.set()
 
     monkeypatch.setattr(manager, "_run_packaged_service", worker)
-    update_web_runtime_values(env, {"KOMI_WEB_REPORT_PASSWORDLESS": "0", "KOMI_WEB_PORT": "3000"})
+    update_web_runtime_values(env, {"KOMI_WEB_REPORT_PASSWORDLESS": "0", "KOMI_V53_WEB_PORT": "3083"})
     manager.start()
     assert started.wait(2)
     old_worker = manager._packaged_thread
-    update_web_runtime_values(env, {"KOMI_WEB_REPORT_PASSWORDLESS": "1", "KOMI_WEB_PORT": "3443"})
-    assert manager.status().local_url.endswith(":3000")
+    update_web_runtime_values(env, {"KOMI_WEB_REPORT_PASSWORDLESS": "1", "KOMI_V53_WEB_PORT": "3443"})
+    assert manager.status().local_url.endswith(":3083")
     started.clear()
     try:
         manager.restart()
         assert finished.is_set()
         assert not old_worker.is_alive()
         assert started.wait(2)
-        assert observed == [("0", 3000), ("1", 3443)]
+        assert observed == [("0", 3083), ("1", 3443)]
         assert manager.status().local_url.endswith(":3443")
     finally:
         manager.stop()
@@ -301,4 +301,4 @@ def test_packaged_startup_wait_observes_stop_request(tmp_path, monkeypatch):
     manager = web_service.WebServiceManager(tmp_path / "project")
     manager._packaged_stop.set()
     with pytest.raises(InterruptedError):
-        manager._wait_for_port(3001, timeout=30)
+        manager._wait_for_port(3084, timeout=30)

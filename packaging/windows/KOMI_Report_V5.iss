@@ -18,24 +18,23 @@
 #endif
 
 #define AppVersion "5.3.0"
-#define AppName "KOMI Report V5"
+#define AppName "KOMI Report V5.3"
 #define AppPublisher "Wongsakorn Uphonram"
 #define AppLauncher "START_KOMI_REPORT.vbs"
-#define AppUserModelId "KonicaMinolta.KOMIReport.V5"
+#define AppUserModelId "KonicaMinolta.KOMIReport.V53"
 
 [Setup]
-AppId={{9C32D937-21A5-4A3A-90AE-F0662E60F24A}
+AppId={{2977c0a7-1f44-57cc-92e7-f7412719fb67}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion} — {#EditionLabel}
 AppPublisher={#AppPublisher}
-; Upgrade shutdown runs in PrepareToInstall after the chosen {app} is known.
-; AppMutex would block Setup at startup, before that scoped shutdown can run.
-DefaultDirName={localappdata}\Programs\KOMI Report V5
-DefaultGroupName=KOMI Report V5
+; Separate per-user installation; no running process or legacy install is changed.
+DefaultDirName={localappdata}\Programs\KOMI Report V5.3
+DefaultGroupName=KOMI Report V5.3
 DisableProgramGroupPage=yes
+DisableDirPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
@@ -48,12 +47,12 @@ UninstallDisplayIcon={app}\source\Logo.ico
 LicenseFile=..\..\LICENSE
 VersionInfoVersion=5.3.0.0
 VersionInfoDescription={#VersionInfoDescription}
-VersionInfoProductName=KOMI Report V5
+VersionInfoProductName=KOMI Report V5.3
 VersionInfoProductVersion=5.3.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoCopyright=Copyright (c) 2026 Wongsakorn Uphonram. All Rights Reserved.
-UsePreviousAppDir=yes
-CloseApplications=yes
+UsePreviousAppDir=no
+CloseApplications=no
 RestartApplications=no
 ChangesEnvironment=no
 SetupLogging=yes
@@ -63,53 +62,31 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "installer_shutdown.ps1"; Flags: dontcopy
 
 [Icons]
-Name: "{autoprograms}\KOMI Report V5"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"
-Name: "{autoprograms}\KOMI Report Web"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\source\app.py"" --open-web"; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"
-Name: "{autodesktop}\KOMI Report V5"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
-Name: "{autodesktop}\KOMI Report Web"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\source\app.py"" --open-web"; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
-; Upgrade migration: rewrite an existing customer shortcut even when the
-; checked-once desktop task is not offered again. A fresh install that opted
-; out still receives no Desktop shortcut.
-Name: "{autodesktop}\KOMI Report V5"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Check: ExistingDesktopShortcut
-Name: "{autodesktop}\KOMI Report Web"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\source\app.py"" --open-web"; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Check: ExistingWebShortcut
+Name: "{autoprograms}\KOMI Report V5.3"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"
+Name: "{autoprograms}\KOMI Report V5.3 Web"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\source\app.py"" --open-web"; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"
+Name: "{autodesktop}\KOMI Report V5.3"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
+Name: "{autodesktop}\KOMI Report V5.3 Web"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\source\app.py"" --open-web"; WorkingDir: "{app}"; IconFilename: "{app}\source\Logo.ico"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: checkedonce
 
-[Run]
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\{#AppLauncher}"""; WorkingDir: "{app}"; Description: "Launch KOMI Report V5"; Flags: nowait postinstall skipifsilent
-
+; No post-install launch, Auto-start/task registration, process/service stop,
+; legacy uninstaller, data adoption, move, deletion or credential migration.
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  ExitCode: Integer;
-  Command: String;
+  Target: String;
 begin
   Result := '';
-  ExtractTemporaryFile('installer_shutdown.ps1');
-  Command := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-    ExpandConstant('{tmp}\installer_shutdown.ps1') + '" -InstallDir "' +
-    ExpandConstant('{app}') + '"';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      Command, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
-    Result := 'Could not stop the installed KOMI processes. Close KOMI Report and retry Setup.'
-  else if ExitCode <> 0 then
-    Result := 'KOMI Report is still running from this installation. Close it and retry Setup.';
+  Target := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if CompareText(Target, ExpandConstant('{localappdata}\Programs\KOMI Report V5.3')) <> 0 then
+    Result := 'Only the separate per-user KOMI Report V5.3 program folder is supported.'
+  else if DirExists(Target) then
+    Result := 'The destination already exists. This separate-install recipe never overwrites or stops an existing installation. Keep the existing installation and request a reviewed update path.';
 end;
 
-function ExistingDesktopShortcut(): Boolean;
-begin
-  Result := FileExists(ExpandConstant('{autodesktop}\KOMI Report V5.lnk'));
-end;
-
-function ExistingWebShortcut(): Boolean;
-begin
-  Result := FileExists(ExpandConstant('{autodesktop}\KOMI Report Web.lnk'));
-end;
-
-// User database, backups, logs, Web security material and OS-vault entries are
-// intentionally outside {app}. Uninstall removes program files only. Data
-// cleanup is a separate, explicit support action after a verified backup.
+// Uninstall contains no custom cleanup. Only this AppId's program files,
+// shortcuts and uninstall registration belong to 5.3. All data/backups/vaults
+// remain outside {app}; no old task/service/registry entry is changed.

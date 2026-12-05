@@ -15,8 +15,8 @@ import time
 
 from services.web_port import validate_web_port
 
-DISCOVERY_PORT = 37852
-CONTRACT = "komi-discovery/v1"
+DISCOVERY_PORT = 37863
+CONTRACT = "komi-discovery/5.3/v1"
 MAX_DATAGRAM = 512
 log = logging.getLogger(__name__)
 

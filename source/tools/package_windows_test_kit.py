@@ -40,6 +40,7 @@ PYTHON_EMBED_URL = (
 )
 
 ROOT_FILES = (
+    "product_namespace.py",
     "app.py",
     "config.py",
     "database.py",

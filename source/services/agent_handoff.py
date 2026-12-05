@@ -42,7 +42,7 @@ class AgentHandoff(QObject):
             return
         self.deadline = monotonic() + 30
         environment = os.environ.copy()
-        environment["KOMI_DB_PATH"] = str(Path(get_db_path()).resolve())
+        environment["KOMI_V53_DB_PATH"] = str(Path(get_db_path()).resolve())
         try:
             self.process = subprocess.Popen(
                 [*launch_command(), "--tray", "--handoff", str(self.directory)],

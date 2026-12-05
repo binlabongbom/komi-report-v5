@@ -29,8 +29,8 @@ from services.web_access import (  # noqa: E402
 )
 from tools.prepare_web_runtime import prepare  # noqa: E402
 
-_WEB_PORT = 3000
-_API_PORT = 8766
+_WEB_PORT = 3083
+_API_PORT = 8873
 
 
 def _free_port() -> int:
@@ -145,10 +145,10 @@ def run(project_root: Path) -> dict[str, object]:
         set_web_access_code(env_path, access_code)
         update_web_runtime_values(
             env_path,
-            {"KOMI_WEB_SESSION_SECONDS": "2", "KOMI_WEB_PORT": str(_WEB_PORT)},
+            {"KOMI_WEB_SESSION_SECONDS": "2", "KOMI_V53_WEB_PORT": str(_WEB_PORT)},
         )
         environment = os.environ.copy()
-        environment["KOMI_DB_PATH"] = str(Path(temporary) / "live-check.db")
+        environment["KOMI_V53_DB_PATH"] = str(Path(temporary) / "live-check.db")
         with (Path(temporary) / "api.log").open("wb") as api_log, (
             Path(temporary) / "web.log"
         ).open("wb") as web_log:

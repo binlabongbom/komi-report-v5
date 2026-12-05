@@ -68,7 +68,7 @@ def _packaged_api_config(app: object):
     return uvicorn.Config(
         app,
         host="127.0.0.1",
-        port=8766,
+        port=8873,
         access_log=False,
         log_level="warning",
         log_config=None,
@@ -86,12 +86,12 @@ class WebServiceStatus:
 
 def app_data_home() -> Path:
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "KOMI Report V5"
+        return Path.home() / "Library" / "Application Support" / "KOMI Report V5.3"
     if sys.platform.startswith("win"):
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-        return root / "KOMI Report V5"
+        return root / "KOMI Report V5.3"
     root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return root / "komi-report-v5"
+    return root / "komi-report-v53"
 
 
 def _port_open(port: int) -> bool:
@@ -131,6 +131,8 @@ class WebServiceManager:
             current = self.status()
             if current.state in {"starting", "running", "external"}:
                 return current
+            if _port_open(8873) or _port_open(read_web_port(self.runtime_root / ".env.local")):
+                return self.status(detail="Port already occupied; no external service is adopted or stopped")
             self._active_port = read_web_port(self.runtime_root / ".env.local")
             frozen = bool(getattr(sys, "frozen", False))
             bundle_root = Path(
@@ -258,10 +260,13 @@ class WebServiceManager:
             )
             port = self._active_port if process_running and self._active_port else read_web_port(self.runtime_root / ".env.local")
             web_ready = _port_open(port)
-            api_ready = _port_open(8766)
-            if web_ready and api_ready:
-                state: WebServiceState = "running" if process_running else "external"
+            api_ready = _port_open(8873)
+            if web_ready and api_ready and process_running:
+                state: WebServiceState = "running"
                 default_detail = "Web service พร้อมใช้งาน"
+            elif (web_ready or api_ready) and not process_running:
+                state = "failed"
+                default_detail = "Port already occupied; no external service is adopted or stopped"
             elif process_running:
                 state = "starting"
                 default_detail = "กำลังเตรียม Web runtime หรือรอ service พร้อม"
@@ -339,13 +344,13 @@ class WebServiceManager:
                 daemon=True,
             )
             api_thread.start()
-            self._wait_for_port(8766, timeout=20)
+            self._wait_for_port(8873, timeout=20)
 
             environment = os.environ.copy()
             environment.update(read_web_runtime_values(env_path))
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
             environment["HOSTNAME"] = "127.0.0.1"
-            environment["PORT"] = "3001"
+            environment["PORT"] = "3084"
             log_handle = self.log_path.open("ab")
             try:
                 node_process = subprocess.Popen(
@@ -363,7 +368,7 @@ class WebServiceManager:
                 )
             finally:
                 log_handle.close()
-            self._wait_for_port(3001, timeout=30, process=node_process)
+            self._wait_for_port(3084, timeout=30, process=node_process)
 
             proxy_server = self._https_proxy_server(
                 certificate=material.certificate_path,
@@ -444,7 +449,7 @@ class WebServiceManager:
 
     @staticmethod
     def _https_proxy_server(
-        *, certificate: Path, private_key: Path, port: int = 3000
+        *, certificate: Path, private_key: Path, port: int = 3083
     ) -> http.server.ThreadingHTTPServer:
         """Expose the standalone Next server through TLS without build tooling."""
 
@@ -458,7 +463,7 @@ class WebServiceManager:
                     self.headers,
                     remote_address=str(self.client_address[0]),
                 )
-                upstream = http.client.HTTPConnection("127.0.0.1", 3001, timeout=30)
+                upstream = http.client.HTTPConnection("127.0.0.1", 3084, timeout=30)
                 try:
                     upstream.request(self.command, self.path, body=body, headers=headers)
                     response = upstream.getresponse()

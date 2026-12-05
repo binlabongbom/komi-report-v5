@@ -32,7 +32,7 @@ from services import update_service as updates
 APP_SOURCE = "8bf8d776713e514112c1fca09371433435677d8a"
 KIT_SOURCE = "6a856c6d0be89c1f5315a4e31a8192cf786de3dc"
 APP_CI, KIT_CI = 47409278038, 47417924365
-CURRENT, TARGET = "5.2.18", "5.3.1"
+CURRENT, TARGET = "5.3.0", "5.3.1"
 MARKER = {"kind": "KOMI offline synthetic test-ring workspace", "real_authority": False}
 PREFIX = b"KOMI INERT SYNTHETIC UPDATE FIXTURE v1\n"
 PROVENANCE_DOMAIN = b"KOMI Offline Test Ring Provenance v1\0"

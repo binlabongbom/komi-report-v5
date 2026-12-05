@@ -1,7 +1,7 @@
 """Fail-closed runtime policy for Registration and Privacy.
 
 Customer builds use the approved built-in production policy below.  An
-external ``KOMI_REGISTRATION_POLICY_FILE`` remains available for controlled
+external ``KOMI_V53_REGISTRATION_POLICY_FILE`` remains available for controlled
 staging/UAT overrides, but neither form contains a bootstrap value or bearer
 token.
 """
@@ -195,7 +195,7 @@ def load_registration_policy(environ: dict[str, str] | None = None) -> Registrat
     values = environ if environ is not None else os.environ
     if values.get("KOMI_REGISTRATION_DISABLED", "").strip() == "1":
         return None
-    raw_path = values.get("KOMI_REGISTRATION_POLICY_FILE", "").strip()
+    raw_path = values.get("KOMI_V53_REGISTRATION_POLICY_FILE", "").strip()
     if APP_VERSION.startswith(("5.2.", RELEASE_LINE + ".")) and not raw_path:
         # The current release retains V5.2's public-client contract; a version
         # bump must not reactivate the legacy shared/bootstrap policy.

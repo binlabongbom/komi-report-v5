@@ -299,10 +299,10 @@ def _worker_environment(work):
         PYTHONUTF8="1",
         PYTHONDONTWRITEBYTECODE="1",
         QT_QPA_PLATFORM="offscreen",
-        KOMI_APP_HOME=str(work / "runtime"),
-        KOMI_DB_PATH=str(work / "data/database.sqlite3"),
-        KOMI_RUNTIME_CONFIG=str(work / "runtime/absent.toml"),
-        KOMI_LOG_DIR=str(work / "runtime/logs"),
+        KOMI_V53_APP_HOME=str(work / "runtime"),
+        KOMI_V53_DB_PATH=str(work / "data/database.sqlite3"),
+        KOMI_V53_RUNTIME_CONFIG=str(work / "runtime/absent.toml"),
+        KOMI_V53_LOG_DIR=str(work / "runtime/logs"),
         KOMI_DISCOVERY_DISABLED="1",
         KOMI_V46_DATABASE=str(work / "runtime/absent-legacy.sqlite3"),
     )
@@ -409,6 +409,7 @@ def stage_copy(plan: ImportPlan, destination, *, confirmed=False):
             work / "upgrade-request.json",
             {
                 "kind": "fixed_copy_upgrade",
+                "database_sha256": hashlib.sha256((work / "data/database.sqlite3").read_bytes()).hexdigest(),
                 "nonce": nonce,
                 "target_schema": plan.target_schema,
                 "schema_definitions": plan.schema_definitions,

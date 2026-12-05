@@ -352,7 +352,7 @@ def test_failed_stop_install_or_isolated_health_restores_prior_service_pattern_a
     result = scenario.coordinator.apply(scenario.review, confirmed=True)
     assert result.status == ("aborted" if fault == "stop" else "rolled_back")
     assert _database_digest(scenario.manager.database) == before
-    assert scenario.runtime.session.program.read_text() == "5.2.18"
+    assert scenario.runtime.session.program.read_text() == "5.3.0"
     assert scenario.runtime.running == {"collector": True, "web": False} and not scenario.runtime.hold
     assert scenario.coordinator.apply(scenario.review, confirmed=True).cached
     assert scenario.runtime.session.install_calls == (0 if fault == "stop" else 1)

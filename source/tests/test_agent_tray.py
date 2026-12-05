@@ -73,7 +73,7 @@ def test_desktop_launch_preserves_database_and_uses_no_shell(monkeypatch, tmp_pa
     agent_tray.launch_desktop()
     args, kwargs = calls[0]
     assert args[0][-1].endswith("app.py")
-    assert kwargs["env"]["KOMI_DB_PATH"] == str(database.resolve())
+    assert kwargs["env"]["KOMI_V53_DB_PATH"] == str(database.resolve())
     assert not kwargs.get("shell", False)
     if os.name == "nt":
         assert kwargs["creationflags"] == agent_tray.subprocess.CREATE_NO_WINDOW
@@ -84,7 +84,7 @@ def test_agent_tray_import_does_not_load_desktop_or_charts(tmp_path):
         [sys.executable, "-c", "import sys; import services.background_agent; import ui.agent_tray; "
          "assert not {'app', 'pages', 'v5_pages', 'PyQt6.QtCharts', 'matplotlib.pyplot'}.intersection(sys.modules)"],
         cwd=str(Path(__file__).resolve().parents[1]),
-        env={**os.environ, "KOMI_DB_PATH": str(tmp_path / "isolated.sqlite3")},
+        env={**os.environ, "KOMI_V53_DB_PATH": str(tmp_path / "isolated.sqlite3")},
         capture_output=True, text=True, timeout=30,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )

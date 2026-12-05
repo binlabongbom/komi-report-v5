@@ -12,6 +12,18 @@ _qt_app_keepalive = None
 
 
 @pytest.fixture(autouse=True)
+def synthetic_collector_admission(monkeypatch):
+    """Legacy meter tests model an already admitted synthetic runtime.
+
+    Production has no authority loader and remains closed. Boundary tests
+    override this fixture locally and child-process scenarios inject their
+    own fake explicitly; no environment/DB flag opens the production gate.
+    """
+    from services import collector_activation
+    monkeypatch.setattr(collector_activation, "collection_permitted", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def isolated_ui_language():
     """Each synthetic database starts in Thai; do not leak a prior UI locale."""
     from i18n import set_language

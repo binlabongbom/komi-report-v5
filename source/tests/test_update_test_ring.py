@@ -95,7 +95,7 @@ def test_signed_receipt_pins_raw_approval_provenance_and_artifact_bytes(workspac
 
 
 @pytest.mark.parametrize("field,value", [
-    ("decision", "pending"), ("source_commit", "b" * 40), ("version", "5.2.18"),
+    ("decision", "pending"), ("source_commit", "b" * 40), ("version", "5.3.0"),
     ("version", "5.03.1"), ("expires_at", "2026-12-31T23:59:59Z"),
     ("expires_at", "2027-01-02T00:00:00Z"), ("bytes", True), ("sha256", "0" * 64),
     ("url", "PRIVATE_SENTINEL"),
@@ -358,5 +358,5 @@ def test_existing_apply_recovery_retains_ten_pages_after_handoff(workspace, fail
         restarted.recover()
     assert rows(manager.database) == ["10"]
     assert schema(manager.database) == before_schema
-    assert session.program.read_text() == "5.2.18"
+    assert session.program.read_text() == "5.3.0"
     assert session.install_calls == 1 and not session.blocked

@@ -39,17 +39,17 @@ def _identity(path: Path) -> str:
 
 def agent_server_name(database_path: Path | None = None) -> str:
     path = database_path or Path(get_db_path())
-    return f"komi-report-v5-agent-{_identity(path)}"
+    return f"komi-report-v53-agent-{_identity(path)}"
 
 
 def agent_lock_path(database_path: Path | None = None) -> Path:
     path = database_path or Path(get_db_path())
-    return path.with_suffix(".background-agent.lock")
+    return path.with_suffix(".v53.background-agent.lock")
 
 
 def desktop_lock_path(database_path: Path | None = None) -> Path:
     path = database_path or Path(get_db_path())
-    return path.with_suffix(".instance.lock")
+    return path.with_suffix(".v53.instance.lock")
 
 
 def stop_running_background_agent(database_path: Path | None = None, *, timeout_ms: int = 10_000) -> bool:
@@ -226,6 +226,10 @@ class BackgroundAgent(QObject):
 
 
 def main(*, initialize_database: bool = True) -> int:
+    from services.collector_activation import collection_permitted, HOLD_REASON
+    if not collection_permitted():
+        log.warning(HOLD_REASON)
+        return 3
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -240,7 +244,7 @@ def main(*, initialize_database: bool = True) -> int:
             return 2
     else:
         application = QCoreApplication(sys.argv)
-    application.setApplicationName("KOMI Report V5 Background Agent")
+    application.setApplicationName("KOMI Report V5.3 Background Agent")
     handoff = None
     if "--handoff" in sys.argv:
         position = sys.argv.index("--handoff")

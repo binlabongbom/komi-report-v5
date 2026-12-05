@@ -73,6 +73,11 @@ def preflight(path: Path, owner_sid: str) -> Path:
     """
     if current_user_sid() != owner_sid:
         raise BootPreflightError("account_mismatch")
+    from services.side_by_side import require_owned_database, NamespaceBlocked
+    try:
+        require_owned_database(path)
+    except NamespaceBlocked:
+        raise BootPreflightError("foreign_or_unclaimed_collector_database") from None
     path = local_database(path)
     from runtime_config import load_runtime_settings
     configured = load_runtime_settings().db_path
@@ -116,10 +121,12 @@ def task_xml(path: Path, owner_sid: str, *, executable: Path | None = None) -> s
     root = ET.Element("Task", {"xmlns": TASK_NAMESPACE, "version": "1.4"})
     info = element(root, "RegistrationInfo")
     element(info, "Description", "KOMI opt-in boot collector; same desktop account and local database")
-    element(info, "URI", f"\\KOMI Report V5\\Boot Collector {digest}")
+    element(info, "URI", f"\\KOMI Report V5.3\\Boot Collector {digest}")
     triggers = element(root, "Triggers")
     boot = element(triggers, "BootTrigger")
-    element(boot, "Enabled", "true")
+    from services.collector_activation import collection_permitted
+    enabled = "true" if collection_permitted() else "false"
+    element(boot, "Enabled", enabled)
     element(boot, "Delay", "PT30S")
     principals = element(root, "Principals")
     principal = element(principals, "Principal", id="CollectorOwner")
@@ -131,7 +138,7 @@ def task_xml(path: Path, owner_sid: str, *, executable: Path | None = None) -> s
         ("MultipleInstancesPolicy", "IgnoreNew"),
         ("DisallowStartIfOnBatteries", "false"), ("StopIfGoingOnBatteries", "false"),
         ("StartWhenAvailable", "true"), ("RunOnlyIfNetworkAvailable", "false"),
-        ("Enabled", "true"), ("ExecutionTimeLimit", "PT0S"),
+        ("Enabled", enabled), ("ExecutionTimeLimit", "PT0S"),
     ):
         element(settings, name, value)
     restart = element(settings, "RestartOnFailure")
@@ -158,6 +165,10 @@ def main(argv=None) -> int:
     parser.add_argument("--owner-sid")
     args = parser.parse_args(argv)
     try:
+        if args.run:
+            from services.collector_activation import collection_permitted, HOLD_REASON
+            if not collection_permitted():
+                raise BootPreflightError(HOLD_REASON)
         owner_sid = args.owner_sid or current_user_sid()
         if args.run and args.owner_sid is None:
             raise BootPreflightError("owner_sid_required")

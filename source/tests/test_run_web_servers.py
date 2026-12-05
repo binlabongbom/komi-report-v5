@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from tools import run_web_servers
 
 
@@ -20,27 +22,26 @@ def test_parent_liveness_check_does_not_terminate_a_running_process():
         child.wait(timeout=5)
 
 
-def test_web_shortcut_opens_existing_service_without_starting_duplicate(tmp_path, monkeypatch):
+def test_web_shortcut_refuses_unowned_service_without_starting_duplicate(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(run_web_servers, "_lan_ip", lambda: "192.0.2.20")
-    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port in {3000, 8766})
-    monkeypatch.setattr(run_web_servers, "_https_open", lambda _host, port: port == 3000)
+    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port in {3083, 8873})
+    monkeypatch.setattr(run_web_servers, "_https_open", lambda _host, port: port == 3083)
     monkeypatch.setattr(run_web_servers.webbrowser, "open", opened.append)
 
-    result = run_web_servers.run(tmp_path / "source", tmp_path / "runtime")
-
-    assert result == 0
-    assert opened == ["https://192.0.2.20:3000"]
+    with pytest.raises(RuntimeError):
+        run_web_servers.run(tmp_path / "source", tmp_path / "runtime")
+    assert opened == []
 
 
 def test_web_shortcut_refuses_half_running_service(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port == 3000)
+    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port == 3083)
     monkeypatch.setattr(run_web_servers, "_https_open", lambda _host, _port: False)
 
     try:
         run_web_servers.run(tmp_path / "source", tmp_path / "runtime")
     except RuntimeError as error:
-        assert "เพียงบางส่วน" in str(error)
+        assert "ถูกใช้งาน" in str(error)
     else:
         raise AssertionError("partial service must not start a duplicate")
 
@@ -70,12 +71,13 @@ def test_web_shortcut_uses_persisted_custom_https_port(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(run_web_servers, "_lan_ip", lambda: "192.0.2.20")
     runtime = tmp_path / "runtime"
-    update_web_runtime_values(runtime / ".env.local", {"KOMI_WEB_PORT": "3443"})
-    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port in {3443, 8766})
+    update_web_runtime_values(runtime / ".env.local", {"KOMI_V53_WEB_PORT": "3443"})
+    monkeypatch.setattr(run_web_servers, "_port_open", lambda _host, port: port in {3443, 8873})
     monkeypatch.setattr(run_web_servers, "_https_open", lambda _host, port: port == 3443)
     monkeypatch.setattr(run_web_servers.webbrowser, "open", opened.append)
-    assert run_web_servers.run(tmp_path / "source", runtime) == 0
-    assert opened == ["https://192.0.2.20:3443"]
+    with pytest.raises(RuntimeError):
+        run_web_servers.run(tmp_path / "source", runtime)
+    assert opened == []
 
 
 def test_source_worker_passes_runtime_access_and_custom_port_to_next(tmp_path, monkeypatch):
@@ -85,7 +87,7 @@ def test_source_worker_passes_runtime_access_and_custom_port_to_next(tmp_path, m
     (runtime / ".next").mkdir(parents=True)
     (runtime / ".next" / "BUILD_ID").write_text("build")
     update_web_runtime_values(runtime / ".env.local", {
-        "KOMI_WEB_PORT": "3443", "KOMI_WEB_REPORT_PASSWORDLESS": "1",
+        "KOMI_V53_WEB_PORT": "3443", "KOMI_WEB_REPORT_PASSWORDLESS": "1",
     })
     monkeypatch.setattr(run_web_servers, "_port_open", lambda *_args: False)
     monkeypatch.setattr(run_web_servers.shutil, "which", lambda name: name)
@@ -110,6 +112,6 @@ def test_source_worker_passes_runtime_access_and_custom_port_to_next(tmp_path, m
     monkeypatch.setattr(run_web_servers.subprocess, "Popen", popen)
     monkeypatch.setattr(run_web_servers, "_wait_for_https", lambda _host, port, _process: ready_ports.append(port))
     assert run_web_servers.run(tmp_path / "source", runtime, open_browser=False, parent_pid=123) == 0
-    assert calls[1][1]["KOMI_WEB_PORT"] == "3443"
+    assert calls[1][1]["KOMI_V53_WEB_PORT"] == "3443"
     assert calls[1][1]["KOMI_WEB_REPORT_PASSWORDLESS"] == "1"
     assert ready_ports == [3443]

@@ -23,7 +23,7 @@ def launch_desktop() -> None:
     if not getattr(sys, "frozen", False):
         command.append(str(root / "app.py"))
     environment = os.environ.copy()
-    environment["KOMI_DB_PATH"] = str(Path(get_db_path()).resolve())
+    environment["KOMI_V53_DB_PATH"] = str(Path(get_db_path()).resolve())
     subprocess.Popen(
         command, cwd=str(root), env=environment,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

@@ -577,7 +577,7 @@ def test_windows_portable_build_removes_macos_metadata(tmp_path, monkeypatch):
     environment = os.environ.copy()
     environment.update(
         {
-            "KOMI_APP_HOME": str(tmp_path / "runtime-home"),
+            "KOMI_V53_APP_HOME": str(tmp_path / "runtime-home"),
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPATH": str(kit_root),
             "QT_QPA_PLATFORM": "offscreen",

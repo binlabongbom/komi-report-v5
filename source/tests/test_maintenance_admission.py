@@ -12,7 +12,7 @@ from services.maintenance_admission import MaintenancePending, require_writer_ad
 def test_prepared_is_the_only_live_transaction_that_admits_a_writer(tmp_path):
     db = tmp_path / "test.sqlite"
     require_writer_admission(db)
-    ready = tmp_path / "test.sqlite.updates/prepared"
+    ready = tmp_path / "test.sqlite.updates-v53/prepared"
     ready.mkdir(parents=True)
     markers = [None, b"{", b"{}", b'{"status":"prepared"}', b" " * 16385]
     markers.extend(json.dumps({"status": status}).encode() for status in
@@ -33,10 +33,10 @@ def test_prepared_is_the_only_live_transaction_that_admits_a_writer(tmp_path):
 
 def test_fresh_agent_process_refuses_interrupted_database_before_init(tmp_path):
     db = tmp_path / "collector.sqlite"
-    ready = tmp_path / "collector.sqlite.updates/prepared"
+    ready = tmp_path / "collector.sqlite.updates-v53/prepared"
     ready.mkdir(parents=True)
     (ready / "state.json").write_text('{"status":"applying"}', encoding="utf-8")
-    env = dict(os.environ, KOMI_DB_PATH=str(db), KOMI_APP_HOME=str(tmp_path), KOMI_DISCOVERY_DISABLED="1",
+    env = dict(os.environ, KOMI_V53_DB_PATH=str(db), KOMI_V53_APP_HOME=str(tmp_path), KOMI_DISCOVERY_DISABLED="1",
                QT_QPA_PLATFORM="offscreen")
     source = Path(__file__).resolve().parents[1]
     result = subprocess.run([sys.executable, "-B", "-m", "services.background_agent"], cwd=source,

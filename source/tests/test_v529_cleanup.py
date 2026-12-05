@@ -25,8 +25,8 @@ def test_packaging_removes_only_reviewed_dependency_suites(tmp_path):
 def test_startup_defers_plotting_but_reports_can_load_it(tmp_path):
     source = Path(__file__).parents[1]
     env = dict(os.environ, PYTHONPATH=str(source), QT_QPA_PLATFORM='offscreen',
-               KOMI_APP_HOME=str(tmp_path), KOMI_RUNTIME_CONFIG=str(tmp_path / 'runtime.toml'),
-               KOMI_DB_PATH=str(tmp_path / 'qa.db'), KOMI_LOG_DIR=str(tmp_path / 'logs'))
+               KOMI_V53_APP_HOME=str(tmp_path), KOMI_V53_RUNTIME_CONFIG=str(tmp_path / 'runtime.toml'),
+               KOMI_V53_DB_PATH=str(tmp_path / 'qa.db'), KOMI_V53_LOG_DIR=str(tmp_path / 'logs'))
     result = subprocess.run([sys.executable, '-c', '''
 import os, sys
 sys.path.insert(0, os.getcwd())

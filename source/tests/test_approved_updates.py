@@ -57,7 +57,7 @@ class Fixture:
         put(self.db, "original")
         publisher_pin = hashlib.sha256(self.publisher.public_key().public_bytes_raw()).hexdigest()
         self.policy = updates.UpdatePolicy(self.signer.public_key().public_bytes_raw(), publisher_pin, self.manifest)
-        self.manager = updates.UpdateManager(self.db, self.policy, current="5.2.18",
+        self.manager = updates.UpdateManager(self.db, self.policy, current="5.3.0",
                                              publisher_check=self.check_publisher, clock=self.now)
 
     @staticmethod
@@ -91,7 +91,7 @@ def candidate(tmp_path, isolated_database):
 
 @pytest.mark.parametrize(("field", "value"), [
     ("decision", "pending"), ("platform", "other"), ("product", "another product"),
-    ("expires_at", "2026-12-01T00:00:00Z"), ("version", "5.2.18"), ("version", "5.02.18"),
+    ("expires_at", "2026-12-01T00:00:00Z"), ("version", "5.3.0"), ("version", "5.02.18"),
     ("version", "../escape"), ("sha256", "0" * 64), ("bytes", True), ("bytes", 1),
     ("url", "not-accepted"),
 ])
@@ -161,7 +161,7 @@ class Maintenance:
     def __init__(self, fixture):
         self.db = fixture.db
         self.program = fixture.db.parent / "installed-version.txt"
-        self.previous = "5.2.18"
+        self.previous = "5.3.0"
         self.program.write_text(self.previous)
         self.quiet = True
         self.held = False
@@ -247,11 +247,11 @@ def test_apply_and_recovery_through_same_manager_preserve_rows_since_prepare(can
             assert session.blocked
             assert rows(candidate.db) == ["original", "printed-after-prepare", "install-change"]
             session.quiet = True
-            restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.2.18",
+            restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.3.0",
                                               publisher_check=candidate.check_publisher, clock=candidate.now,
                                               maintenance=session.session)
             restarted.recover()
-        assert session.program.read_text() == "5.2.18"
+        assert session.program.read_text() == "5.3.0"
         assert rows(candidate.db) == ["original", "printed-after-prepare"]
     assert not manager.ready.exists() and not session.blocked
     assert session.install_calls == 1
@@ -516,7 +516,7 @@ def test_preinstall_verification_failure_cannot_restore_over_newer_committed_met
     monkeypatch.setattr(session, "block_restart_until_recovery", reject_after_backup)
     with pytest.raises(updates.UpdateBlocked, match="admission_changed"):
         manager.apply()
-    assert session.install_calls == 0 and session.program.read_text() == "5.2.18"
+    assert session.install_calls == 0 and session.program.read_text() == "5.3.0"
     assert rows(candidate.db) == ["original", "printed-during-final-check"]
     assert not session.blocked and not manager.ready.exists()
 
@@ -537,7 +537,7 @@ def test_crash_before_installer_entry_recovers_without_restoring_database(candid
     put(candidate.db, "printed-before-install")
     manager.recover()
     assert rows(candidate.db) == ["original", "printed-before-install"]
-    assert session.program.read_text() == "5.2.18" and not session.blocked
+    assert session.program.read_text() == "5.3.0" and not session.blocked
 
 
 @pytest.mark.parametrize("interrupt", ["failed-install", "during-final-backup", "after-applying"])
@@ -649,7 +649,7 @@ def test_real_recovery_entry_preserves_ten_pages_after_final_collector_commit(ca
     with pytest.raises(RuntimeError if failure == "failed" else KeyboardInterrupt):
         manager.apply()
     if failure == "crash":
-        restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.2.18",
+        restarted = updates.UpdateManager(candidate.db, candidate.policy, current="5.3.0",
             publisher_check=candidate.check_publisher, clock=candidate.now, maintenance=session.session)
         restarted.recover()
     assert total() == 10

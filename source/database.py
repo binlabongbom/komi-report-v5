@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -217,7 +216,8 @@ def _ensure_first_run_setting_defaults(connection: sqlite3.Connection) -> None:
 def set_db_path(path: Path):
     """เปลี่ยน path ของ database (ต้องเรียกก่อน init_db)"""
     global _db_path, _cfg_cache
-    _db_path = Path(path)
+    from services.side_by_side import plain_path
+    _db_path = plain_path(path)
     _cfg_cache = None
     _clear_read_caches()
 
@@ -271,14 +271,15 @@ def report_read_components():
     return _report_read_components.get()
 
 
-def copy_database_for_first_run(destination: Path) -> Path:
+def copy_database_for_first_run(destination: Path, *, snapshot_source: Path | None = None) -> Path:
     """Create a verified SQLite copy at a new first-run destination.
 
     The active database remains untouched. Existing destination files are
     rejected so choosing a creation path can never overwrite customer data.
     """
-    source = Path(_db_path).expanduser().resolve(strict=False)
-    target = Path(destination).expanduser().resolve(strict=False)
+    from services.side_by_side import plain_path, require_owned_database, publish_new_database
+    source = require_owned_database(Path(snapshot_source or _db_path).expanduser())
+    target = plain_path(Path(destination).expanduser())
     if source == target:
         return target
     if not source.is_file():
@@ -304,8 +305,7 @@ def copy_database_for_first_run(destination: Path) -> Path:
                 raise sqlite3.DatabaseError("Database copy failed integrity check")
         from tools.db_recovery import copy_referenced_archives
         copy_referenced_archives(temporary_path, source.parent, target.parent)
-        os.link(temporary_path, target)
-        temporary_path.unlink()
+        publish_new_database(temporary_path, target)
     except Exception:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
@@ -394,7 +394,7 @@ def _date_to_iso(date_str: str) -> str:
     return ""
 
 
-def init_db():
+def init_db(*, _inactive_copy_sha256=None):
     """
     [V4.5] สร้าง/อัปเกรด database — ใช้ transaction + PRAGMA user_version
     รองรับ: DB ใหม่ (สร้างเปล่า) และ DB เก่า v1.x → v4.x (migration อัตโนมัติ)
@@ -402,9 +402,15 @@ def init_db():
     """
     from services.maintenance_admission import require_writer_admission
     require_writer_admission(_db_path)
+    from services.side_by_side import require_inactive_copy, require_owned_database
+    if _inactive_copy_sha256 is None:
+        require_owned_database(_db_path, create=True)
+    else:
+        require_inactive_copy(_db_path, digest=_inactive_copy_sha256)
+    new_empty_namespace = Path(_db_path).stat().st_size == 0
     before_version = schema_version(_db_path)
     require_supported_schema_version(before_version)
-    backup_path = backup_before_migration(_db_path, from_version=before_version)
+    backup_path = None if new_empty_namespace else backup_before_migration(_db_path, from_version=before_version)
     if backup_path:
         log.info("database backup created before migration: %s", backup_path)
     with _open() as c:

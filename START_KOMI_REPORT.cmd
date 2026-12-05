@@ -9,7 +9,7 @@ pushd "%~dp0" >nul || (
 
 set "PROJECT_ROOT=%CD%"
 set "SOURCE_ROOT=%PROJECT_ROOT%\source"
-set "RUNTIME_ROOT=%LOCALAPPDATA%\KOMI Report V5\runtime-windows"
+set "RUNTIME_ROOT=%LOCALAPPDATA%\KOMI Report V5.3\runtime-windows"
 set "PYTHON_BIN=%RUNTIME_ROOT%\Scripts\python.exe"
 set "STAMP_FILE=%RUNTIME_ROOT%\.komi-dependencies.sha256"
 set "LAUNCH_MODE=%~1"

@@ -21,7 +21,7 @@ SID = "S-1-5-21-100-200-300-1001"
 @pytest.fixture
 def configured(monkeypatch):
     path = Path(database.get_db_path())
-    monkeypatch.setenv("KOMI_DB_PATH", str(path))
+    monkeypatch.setenv("KOMI_V53_DB_PATH", str(path))
     monkeypatch.setattr(boot, "current_user_sid", lambda: SID)
     repository = DeviceConfigRepository()
     repository.replace_all([DeviceConfig(0, "Lab", "192.0.2.10", password=secrets.token_urlsafe(20))])
@@ -49,7 +49,7 @@ def test_preflight_is_read_only_and_exports_password_logon_task(configured, tmp_
     arguments = value("t:Actions/t:Exec/t:Arguments")
     assert "--run" in arguments and "--tray" not in arguments
     assert str(configured) in arguments and SID in arguments
-    assert "KOMI_DB_PATH" not in output.read_text(encoding="utf-16")
+    assert "KOMI_V53_DB_PATH" not in output.read_text(encoding="utf-16")
     assert not task.findall(".//t:Password", ns)
     original = output.read_bytes()
     assert boot.main(["--export-task", str(output), "--database", str(configured)]) == 3
@@ -59,7 +59,7 @@ def test_preflight_is_read_only_and_exports_password_logon_task(configured, tmp_
 
 
 @pytest.mark.parametrize("scenario,code", [
-    ("account", "account_mismatch"), ("missing", "existing_database_required"),
+    ("account", "account_mismatch"), ("missing", "foreign_or_unclaimed_collector_database"),
     ("profile", "desktop_database_mismatch"), ("schema", "desktop_schema_upgrade_required"),
     ("empty", "configured_device_required"), ("reference", "printer_credential_unavailable"),
     ("vault", "printer_credential_unavailable"), ("legacy", "desktop_vault_migration_required"),
@@ -75,7 +75,7 @@ def test_cli_blocks_before_agent_start_and_never_creates_database(
     elif scenario == "missing":
         path = tmp_path / "absent.db"
     elif scenario == "profile":
-        monkeypatch.setenv("KOMI_DB_PATH", str(tmp_path / "another.db"))
+        monkeypatch.setenv("KOMI_V53_DB_PATH", str(tmp_path / "another.db"))
     else:
         with closing(sqlite3.connect(path)) as connection:
             if scenario == "schema":
@@ -133,7 +133,7 @@ def test_real_cli_entry_refuses_unsupported_os_without_creating_database(tmp_pat
         pytest.skip("Linux failure path only; Windows uses SID/vault checks")
     path = tmp_path / "never-created.db"
     child = subprocess.run(
-        [sys.executable, str(Path(boot.__file__)), "--run", "--database", str(path), "--owner-sid", SID],
+        [sys.executable, str(Path(boot.__file__)), "--check", "--database", str(path), "--owner-sid", SID],
         capture_output=True, text=True, timeout=15,
     )
     assert child.returncode == 3
@@ -156,7 +156,8 @@ def test_real_entries_respect_existing_owner_without_initializing(configured, en
     child_code = '''
 import sys
 from services import windows_boot_collector as boot
-from services import background_agent
+from services import background_agent, collector_activation
+collector_activation.collection_permitted = lambda: True  # Isolated synthetic admitted child.
 from komi_snmp_profiler import credential_store
 boot.current_user_sid = lambda: sys.argv[1]
 class Vault:
@@ -240,7 +241,7 @@ def test_native_windows_cli_reads_actual_account_vault_in_child(tmp_path):
         child = subprocess.run(
             [sys.executable, str(Path(boot.__file__)), "--check", "--database", str(path), "--owner-sid", owner],
             capture_output=True, text=True, timeout=20,
-            env={**os.environ, "KOMI_DB_PATH": str(path)},
+            env={**os.environ, "KOMI_V53_DB_PATH": str(path)},
         )
         assert child.returncode == 0, child.stderr
         assert json.loads(child.stdout) == {"status": "ready", "registered": False}
