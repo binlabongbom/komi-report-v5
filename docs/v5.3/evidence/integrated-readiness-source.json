@@ -262,5 +262,92 @@
     "windows_after": "Requires the complete exact-head run; no pass inferred from Cloud",
     "schema_changed": false,
     "contract_signature_or_license_changed": false
+  },
+  "ci_partitioning": {
+    "method": "Deterministic longest-observed-file-first bin packing; each test remains a fresh Qt process; only partition placement changes",
+    "observed_runs": {
+      "shard_0": 47494136116,
+      "shards_1_through_7": 47495965897
+    },
+    "scope": "Mixed same-runtime-family observations, not a repeated application benchmark; new partition duration is an estimate until exact-head CI completes",
+    "observed_groups": [
+      {
+        "shard": 0,
+        "job": 145593300060,
+        "cases": 652,
+        "observed_seconds_excluding_first_process_start": 2183.3291859999995
+      },
+      {
+        "shard": 1,
+        "job": 145599029102,
+        "cases": 399,
+        "observed_seconds_excluding_first_process_start": 643.6660670000006
+      },
+      {
+        "shard": 2,
+        "job": 145599029166,
+        "cases": 384,
+        "observed_seconds_excluding_first_process_start": 790.7702389999987
+      },
+      {
+        "shard": 3,
+        "job": 145599029090,
+        "cases": 345,
+        "observed_seconds_excluding_first_process_start": 457.1887500000001
+      },
+      {
+        "shard": 4,
+        "job": 145599029155,
+        "cases": 345,
+        "observed_seconds_excluding_first_process_start": 423.7443070000002
+      },
+      {
+        "shard": 5,
+        "job": 145599029097,
+        "cases": 349,
+        "observed_seconds_excluding_first_process_start": 529.6878229999998
+      },
+      {
+        "shard": 6,
+        "job": 145599029165,
+        "cases": 348,
+        "observed_seconds_excluding_first_process_start": 555.4626699999995
+      },
+      {
+        "shard": 7,
+        "job": 145599029149,
+        "cases": 388,
+        "observed_seconds_excluding_first_process_start": 551.1238489999997
+      }
+    ],
+    "observed_max_seconds": 2183.3291859999995,
+    "proposed_estimated_seconds": [
+      766.9508729999998,
+      766.893938,
+      766.740695,
+      766.9508360000001,
+      766.9537399999999,
+      766.8740019999997,
+      766.826657,
+      766.7821500000001
+    ],
+    "expected_collected": [
+      313,
+      364,
+      482,
+      463,
+      394,
+      399,
+      432,
+      363
+    ],
+    "desktop_files": 291,
+    "desktop_cases": 3210,
+    "exact_file_union_unchanged": true,
+    "exact_case_union_unchanged": true,
+    "canonical_nodeids_sha256": "496cb71e34b32d06cfd0c43232741fe00177c19dba2e9f2f97e54fc761e85d07",
+    "old_plan_sha256": "aca9cf3e26048e3830c0d1c6629a6926c8e5cf664a3ac7445fb2b22c5e30f9f7",
+    "new_plan_sha256": "66c3ab057ef7f925f9ce97a5120070e2e867f7a471142c436952fd168040bd19",
+    "installer_built": false
   }
 }

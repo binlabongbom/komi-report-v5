@@ -78,7 +78,7 @@ Missing evidence stays HOLD. Earlier CI is scoped historical evidence only.
 
 Use `.github/workflows/v53-integration-candidate.yml` on this review branch.
 The plan has **291 desktop files / 3,210 cases** in eight partitions
-(652, 399, 384, 345, 345, 349, 348, 388). The two existing registration-gate tests
+(313, 364, 482, 463, 394, 399, 432, 363). The two existing registration-gate tests
 now cover 5.2.17, 5.3.0 and 5.3.17, adding four cases to the original 3,206.
 `load_plan` requires every discoverable non-release file exactly once;
 the completeness job checks exact source HEAD, collection/execution equality,
@@ -151,6 +151,23 @@ synthetic boot fixture's signal-driven completion was cut off by its 8-second
 watchdog on one loaded Windows run; the bounded watchdog is now 60 seconds with
 a 90-second parent bound. All exact meter/daily/ledger assertions remain intact.
 Neither change alters production UI, polling, timing or counting behavior.
+
+## CI partition timing and unchanged coverage
+
+The initial successful 652-case partition took 2,183 measured seconds between
+case records, while the other seven observed partitions took 424-791 seconds.
+This left little margin under its 45-minute job limit. Repartition only the file
+placement by deterministic longest-observed-file-first assignment. The source
+proof retains run/job IDs, measured group durations, exact unchanged file/case
+union and its node-ID digest. All 291 files and 3,210 cases remain selected once,
+with the same fresh-process isolation and completeness checks. Runtime is
+unchanged from the registration-fix commit `7603a4ba`.
+
+The eight projected loads are approximately 767 seconds each. Those are estimates
+from mixed predecessor/current-family observations, not a repeated application
+benchmark or a passed future run. Retain actual exact-head Windows durations and
+results in the handoff before claiming an improvement. No test is skipped,
+weakened or retried by the repartition.
 
 ## Go/no-go before a private pilot installer
 
