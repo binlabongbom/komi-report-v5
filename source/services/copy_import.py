@@ -541,10 +541,10 @@ def inspect_staging(root, *, allow_pending=False):
     return receipt
 
 
-def _owner_source_root(owner):
+def _owner_source_root(owner, field="source_root"):
     # This local path is a deny-only protection boundary. Never read, execute,
     # restore or discover content by following a path from metadata.
-    value = owner.get("source_root")
+    value = owner.get(field)
     if not isinstance(value, str) or not Path(value).is_absolute() or ".." in Path(value).parts:
         raise PreviewBlocked("pending_ownership_unverified")
     return Path(value).resolve()
@@ -564,7 +564,9 @@ def inspect_pending(root):
         raise PreviewBlocked("pending_ownership_unverified")
     from database import get_db_path
 
-    protected = (Path(get_db_path()).resolve().parent, _owner_source_root(owner))
+    protected = [Path(get_db_path()).resolve().parent, _owner_source_root(owner)]
+    if "original_source_root" in owner:
+        protected.append(_owner_source_root(owner, "original_source_root"))
     if any(root.is_relative_to(p) or p.is_relative_to(root) for p in protected):
         raise PreviewBlocked("staging_destination_overlaps_protected_data")
     names = {"owner.json", "receipt.json", "source-projection.json", "source-inventory.json", "upgrade-request.json"}
@@ -628,7 +630,17 @@ def recover_source_copy(staged, destination, *, confirmed=False):
     receipt_digest = read_file(staged / "receipt.json")["sha256"]
     owner = _json(staged / "owner.json", 65536)
     source_root = _owner_source_root(owner)
-    destination = _new_destination(destination, (staged, source_root))
+    # A recovered copy's source_root is its immediate input package. Preserve
+    # the original selected source as a separate deny-only boundary, too.
+    # Older recovered packages did not retain it; do not guess from filesystem
+    # paths or follow another package's metadata to reconstruct that evidence.
+    if receipt["kind"] == "komi_inactive_source_recovery":
+        if "original_source_root" not in owner:
+            raise PreviewBlocked("recovery_original_source_boundary_unverified")
+        original_source = _owner_source_root(owner, "original_source_root")
+    else:
+        original_source = source_root
+    destination = _new_destination(destination, (staged, source_root, original_source))
     nonce = uuid4().hex
     work = destination.parent / (PREFIX + nonce)
     work.mkdir(mode=0o700)
@@ -638,7 +650,8 @@ def recover_source_copy(staged, destination, *, confirmed=False):
         lease = operation_lock(work)
         _write_json(
             work / "owner.json",
-            {"kind": "komi_inactive_copy_staging", "nonce": nonce, "state": "preparing", "source_root": str(staged)},
+            {"kind": "komi_inactive_copy_staging", "nonce": nonce, "state": "preparing",
+             "source_root": str(staged), "original_source_root": str(original_source)},
         )
         backup_database(staged / "recovery/source.sqlite3", work / "data/database.sqlite3")
         backup_database(staged / "recovery/source.sqlite3", work / "recovery/source.sqlite3")
@@ -667,7 +680,7 @@ def recover_source_copy(staged, destination, *, confirmed=False):
         inspect_staging(work, allow_pending=True)
         if file_inventory(staged) != stage_state or read_file(staged / "receipt.json")["sha256"] != receipt_digest:
             raise PreviewBlocked("staged_source_changed_during_recovery")
-        _new_destination(destination, (staged, source_root))
+        _new_destination(destination, (staged, source_root, original_source))
         publish_new_directory(work, destination)
         return recovered
     finally:

@@ -133,11 +133,7 @@ def test_public_review_import_inspect_recovery_and_second_run(old, tmp_path):
     assert fingerprint(old) == before and fingerprint(active.parent) == effective
 
 
-@pytest.mark.parametrize("old", VERSIONS, indirect=True)
-@pytest.mark.parametrize("language", ("th", "en"))
-def test_inactive_copy_opens_real_report_model_and_excel_without_switching_database(
-    old, tmp_path, language, monkeypatch
-):
+def assert_inactive_reports_and_excel(path, exported_path, language, monkeypatch):
     from i18n import set_language
     from services.daily_cache import DailyCacheStore
     from services.device_config import DeviceConfigRepository
@@ -148,11 +144,6 @@ def test_inactive_copy_opens_real_report_model_and_excel_without_switching_datab
     from ui.cloud_reports import CloudReportsWidget
     from PyQt6.QtWidgets import QApplication
 
-    active = Path(database.get_db_path())
-    source_before, active_before = fingerprint(old), active.read_bytes()
-    target = output(tmp_path)
-    copies.stage_copy(review(old), target, confirmed=True)
-    retained, path = fingerprint(target), target / "data/database.sqlite3"
     start, end = date(2026, 8, 31), date(2026, 9, 1)
 
     def forbidden(*args, **kwargs):
@@ -189,7 +180,7 @@ def test_inactive_copy_opens_real_report_model_and_excel_without_switching_datab
         assert widget.users_table.rowCount() == 2
         assert sorted(widget.users_table.item(r, 0).text() for r in range(2)) == sorted(baseline.NAMES)
         exported = export_report_selection(
-            output(tmp_path, "report.xlsx"),
+            exported_path,
             start,
             end,
             database_path=path,
@@ -215,8 +206,104 @@ def test_inactive_copy_opens_real_report_model_and_excel_without_switching_datab
         set_language("th")
         # Release only this test's activation trap before DB fixture teardown.
         monkeypatch.undo()
+
+
+@pytest.mark.parametrize("old", VERSIONS, indirect=True)
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_inactive_copy_opens_real_report_model_and_excel_without_switching_database(
+    old, tmp_path, language, monkeypatch
+):
+    active = Path(database.get_db_path())
+    source_before, active_before = fingerprint(old), active.read_bytes()
+    target = output(tmp_path)
+    copies.stage_copy(review(old), target, confirmed=True)
+    retained, path = fingerprint(target), target / "data/database.sqlite3"
+    assert_inactive_reports_and_excel(path, output(tmp_path, "report.xlsx"), language, monkeypatch)
     assert fingerprint(target) == retained and fingerprint(old) == source_before
     assert active.read_bytes() == active_before and database.get_db_path() == active
+
+
+@pytest.mark.parametrize("old", VERSIONS, indirect=True)
+def test_repeated_recovery_cannot_publish_inside_original_source_and_reports_reopen(old, tmp_path, monkeypatch):
+    # Model an operator-selected copy outside the effective DB directory. If it
+    # stayed under tmp_path, the unrelated active-DB guard would mask this bug.
+    external = output(tmp_path, "external-source")
+    old.rename(external)
+    old = external
+    assert not old.is_relative_to(Path(database.get_db_path()).parent)
+    original = copies.projection(old / "data/baseline.sqlite3")
+    source_before, active = fingerprint(old), Path(database.get_db_path())
+    active_before = active.read_bytes()
+    target, recovered, twice = (output(tmp_path, name) for name in ("staged", "recovered", "recovered-twice"))
+    copies.stage_copy(review(old), target, confirmed=True)
+    assert cli("recover-copy-stage", "--root", target, "--destination", recovered,
+               "--confirm-new-staging")[0] == 0
+    retained = fingerprint(recovered)
+
+    # Regression: a recovered package previously forgot the original protected
+    # root and could publish a new directory inside it on the second recovery.
+    nested = old / "must-not-publish"
+    code, denied = cli("recover-copy-stage", "--root", recovered, "--destination", nested,
+                       "--confirm-new-staging")
+    assert code == 2 and denied["issues"] == ["staging_destination_overlaps_protected_data"], denied
+    assert not nested.exists() and fingerprint(old) == source_before
+    assert fingerprint(recovered) == retained
+    code, result = cli("recover-copy-stage", "--root", recovered, "--destination", twice,
+                       "--confirm-new-staging")
+    assert code == 0 and result["target_schema"] == baseline.selection(result["source_version"])["expected_schema"]
+    for root in (recovered, twice):
+        assert copies.projection(root / "data/database.sqlite3") == original
+        assert copies.inspect_staging(root)["schema_upgrade_performed"] is False
+        for relative, item in json.loads((old / "baseline.json").read_text())["imported_files"].items():
+            assert hashlib.sha256((root / "data" / relative).read_bytes()).hexdigest() == item["sha256"]
+    sealed = {root: fingerprint(root) for root in (target, recovered, twice)}
+    for language in ("th", "en"):
+        for reopened in range(2):
+            assert cli("inspect-copy-stage", "--root", target)[0] == 0
+            assert_inactive_reports_and_excel(
+                target / "data/database.sqlite3", output(tmp_path, f"reopened-{language}-{reopened}.xlsx"),
+                language, monkeypatch,
+            )
+    assert all(fingerprint(root) == state for root, state in sealed.items())
+    assert fingerprint(old) == source_before and active.read_bytes() == active_before
+    assert database.get_db_path() == active
+    no_pending(target)
+
+
+@pytest.mark.parametrize("old", VERSIONS, indirect=True)
+def test_older_recovered_package_without_original_boundary_is_inspectable_but_not_recovered_again(old, tmp_path):
+    target, recovered = output(tmp_path), output(tmp_path, "recovered")
+    copies.stage_copy(review(old), target, confirmed=True)
+    copies.recover_source_copy(target, recovered, confirmed=True)
+    owner_path = recovered / "owner.json"
+    owner = json.loads(owner_path.read_text())
+    del owner["original_source_root"]  # Simulate the previously emitted local metadata.
+    owner_path.write_text(json.dumps(owner))
+    source_before, ready_before = fingerprint(old), fingerprint(recovered)
+    assert cli("inspect-copy-stage", "--root", recovered)[0] == 0
+    destination = output(tmp_path, "unverified-chain")
+    code, denied = cli("recover-copy-stage", "--root", recovered, "--destination", destination,
+                       "--confirm-new-staging")
+    assert code == 2 and denied["issues"] == ["recovery_original_source_boundary_unverified"]
+    assert not destination.exists() and fingerprint(recovered) == ready_before
+    assert fingerprint(old) == source_before
+    no_pending(destination)
+
+
+def test_pending_discard_respects_retained_original_source_boundary(old, tmp_path):
+    external = output(tmp_path, "external-source")
+    old.rename(external)
+    root = external / (copies.PREFIX + "d" * 32)
+    root.mkdir()
+    copies._write_json(root / "owner.json", {
+        "kind": "komi_inactive_copy_staging", "nonce": "d" * 32,
+        "source_root": str(output(tmp_path, "immediate-recovery-input")),
+        "original_source_root": str(external),
+    })
+    before = fingerprint(external)
+    code, denied = cli("discard-pending-copy", "--root", root, "--confirm-discard-owned")
+    assert code == 2 and denied["issues"] == ["staging_destination_overlaps_protected_data"]
+    assert root.is_dir() and fingerprint(external) == before
 
 
 @pytest.mark.parametrize("old", VERSIONS, indirect=True)

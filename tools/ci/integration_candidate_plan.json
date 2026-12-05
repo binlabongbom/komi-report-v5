@@ -83,7 +83,7 @@
         "test_v5_2_contract.py",
         "test_v5_2_legacy_transport_gate.py"
       ],
-      "expected_collected": 364
+      "expected_collected": 371
     },
     {
       "index": 2,

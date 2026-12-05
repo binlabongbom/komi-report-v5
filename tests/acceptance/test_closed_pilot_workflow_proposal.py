@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Git-blob inventory at remote 79af9465 / byte-equivalent local 90dcbb85.
+# Reviewed inventory: 980d4f44 plus repeated-recovery boundary fix/fixtures/CI.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '60f7ac486d1cd516a9e0b35d04106a946920bae7426e70ac20a4c6d74427f054'
+PROTECTED_INVENTORY_SHA256 = '84a81e0ca1b4b1561844b24544532d455c33c3cf64fce5d00d79cd1f20e7b9f6'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

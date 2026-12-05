@@ -2,7 +2,7 @@ name: V5.3 inactive copy import staging
 
 "on":
   push:
-    branches: [codex/komi-v5.3-copy-import-staging]
+    branches: [codex/komi-v5.3-copy-import-staging, codex/komi-v5.3-repeated-recovery-integrity]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - group: import-contracts
-            expected: 101
+            expected: 108
             files: test_copy_import_staging.py test_copy_import_payload.py test_integration_candidate.py test_prebuild_pilot_contracts.py
           - group: copy-upgrade-recovery
             expected: 75
@@ -44,7 +44,7 @@ jobs:
           python-version-file: .python-version
       - name: Preserve schema, activation, UI and packaging definitions
         run: |
-          git diff --exit-code 610a67fe892891910168983b9ca24532f04bea43 HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
+          git diff --exit-code 980d4f4447f1a4deecc522631f289fd3c38fccd9 HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/activation/UI/packaging change' }
       - name: Install locked test dependencies and check runtime code
         run: |
@@ -69,4 +69,10 @@ jobs:
           name: v53-copy-import-staging-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 14
           if-no-files-found: error
-          path: ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/
+          path: |
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/results.json
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/collection.json
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/collection.log
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/batch-*.json
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/batch-*.xml
+            ${{ runner.temp }}/komi-copy-stage-${{ matrix.group }}/batch-*.log
