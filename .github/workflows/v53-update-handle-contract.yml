@@ -35,7 +35,7 @@ jobs:
         run: |
           python -c "import subprocess; p=subprocess.check_output(['git','diff','--name-only','e69fdf426f35a176e92dcddea1ecb28a12ef5947','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==[],p; p=subprocess.check_output(['git','diff','--name-only','e69fdf426f35a176e92dcddea1ecb28a12ef5947','HEAD','--','tools/lab'],text=True).splitlines(); assert p==['tools/lab/update_file_pin.py'],p; print('App runtime and existing lab authority unchanged')"
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime scope' }
-          git diff --exit-code e69fdf426f35a176e92dcddea1ecb28a12ef5947 HEAD -- packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          git diff --exit-code e69fdf426f35a176e92dcddea1ecb28a12ef5947 HEAD -- packaging/windows web tools/issuer tools/updates .python-version .node-version LICENSE
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/build/trust or toolchain change' }
           python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None and protected_scopes()==(); print('Schema 35 and closed collector/update/authority defaults preserved')"
           if ($LASTEXITCODE -ne 0) { throw 'Production defaults changed' }
