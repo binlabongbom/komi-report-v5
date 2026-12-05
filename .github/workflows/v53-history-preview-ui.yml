@@ -20,7 +20,6 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       QT_QPA_PLATFORM: offscreen
       KOMI_DISCOVERY_DISABLED: '1'
-      V53_HISTORY_UI_EVIDENCE_DIR: ${{ runner.temp }}/komi-history-ui-screenshots
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -49,6 +48,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Preview tooling lint failed' }
       - name: Exercise Reports menu, copy admission, async, locale and existing regressions
         run: |
+          $env:V53_HISTORY_UI_EVIDENCE_DIR = "$env:RUNNER_TEMP/komi-history-ui-screenshots"
           python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-history-ui-ci" --files test_history_preview_ui.py test_history_preview.py test_import_preview.py test_prebuild_pilot_contracts.py test_upgrade_524_baseline.py test_integration_candidate.py test_archive_recovery.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_reports_responsive_layout.py test_report_loading_layout.py test_report_language_switch.py test_numeric_inputs.py test_i18n.py
           if ($LASTEXITCODE -ne 0) { throw 'Historical preview regression failed' }
       - name: Preserve synthetic metadata only
