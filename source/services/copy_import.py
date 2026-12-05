@@ -81,7 +81,12 @@ def source_state(source):
     )
 
 
-def preview_copy(source: CopySelection, *, acknowledged=False):
+def review_copy(source: CopySelection, *, acknowledged=False):
+    """Return the same admission plan plus native-UI inspection metadata.
+
+    A blocked preview can expose its checked inventory/issues, never a plan.
+    No manifest is reinterpreted by the UI, and no migration is run here.
+    """
     if acknowledged is not True:
         raise PreviewBlocked("sanitized_disposable_copy_required")
     before = source_state(source)
@@ -89,11 +94,14 @@ def preview_copy(source: CopySelection, *, acknowledged=False):
         report = preview_import(
             source.root, source.database, source.provenance, Path(temp) / "preview", sanitized_copy=acknowledged
         )
-    provenance = checked_header(report)
     if before != source_state(source):
         raise PreviewBlocked("source_changed")
+    try:
+        provenance = checked_header(report)
+    except PreviewBlocked:
+        return None, report
     version, definitions = schema_contract()
-    return ImportPlan(
+    plan = ImportPlan(
         source,
         inventory_digest(report["inventory"]),
         report["snapshot"]["sha256"],
@@ -103,6 +111,20 @@ def preview_copy(source: CopySelection, *, acknowledged=False):
         definitions,
         tuple(report["review_items"]),
     )
+    return plan, report
+
+
+def preview_copy(source: CopySelection, *, acknowledged=False):
+    plan, report = review_copy(source, acknowledged=acknowledged)
+    if plan is None:
+        checked_header(report)  # Preserve the existing fail-closed CLI contract.
+        raise PreviewBlocked("invalid_preview_model")
+    return plan
+
+
+def validate_staging_destination(plan: ImportPlan, destination):
+    """Read-only preflight for a user-selected new folder; stage rechecks it."""
+    return _new_destination(destination, (plan.source.root,))
 
 
 def plan_record(plan):

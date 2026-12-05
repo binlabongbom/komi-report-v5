@@ -13,6 +13,7 @@
         "test_common_dialogs.py",
         "test_copy_import_payload.py",
         "test_copy_import_staging.py",
+        "test_copy_import_ui.py",
         "test_counter_evidence_consistency.py",
         "test_frozen_report_prices.py",
         "test_import_preview.py",
@@ -42,7 +43,7 @@
         "test_v5_2_runtime.py",
         "test_web_port.py"
       ],
-      "expected_collected": 439
+      "expected_collected": 472
     },
     {
       "index": 1,

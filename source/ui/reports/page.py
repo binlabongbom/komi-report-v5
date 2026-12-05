@@ -169,7 +169,9 @@ class PageHistoryV5(PageHistory):
         self.report_center.period_changed.connect(self._staged_period_changed if self._staged else self._refresh_report_center)
         self.report_center.reading_status_requested.connect(self.reading_status_requested)
         self._history_preview_dialog = None
+        self._copy_import_dialog = None
         self.report_center.history_preview_requested.connect(self._open_history_preview)
+        self.report_center.copy_import_requested.connect(self._open_copy_import)
         self._report_refresh_busy = False
         self._report_refresh_pending = False
         self._report_refresh_timer = QTimer(self)
@@ -194,6 +196,18 @@ class PageHistoryV5(PageHistory):
     def _history_preview_finished(self, _result) -> None:
         self._history_preview_dialog = None
 
+    def _open_copy_import(self) -> None:
+        if self._copy_import_dialog is None:
+            from ui.copy_import import CopyImportDialog
+            self._copy_import_dialog = CopyImportDialog(self)
+            self._copy_import_dialog.finished.connect(self._copy_import_finished)
+        self._copy_import_dialog.show()
+        self._copy_import_dialog.raise_()
+        self._copy_import_dialog.activateWindow()
+
+    def _copy_import_finished(self, _result) -> None:
+        self._copy_import_dialog = None
+
     def _init_background_reports(self) -> None:
         self._snapshot_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="komi-report")
         self._snapshot_jobs = {}
@@ -214,6 +228,9 @@ class PageHistoryV5(PageHistory):
             app.aboutToQuit.connect(self.shutdown_report_loading)
 
     def shutdown_report_loading(self) -> None:
+        import_dialog = getattr(self, '_copy_import_dialog', None)
+        if import_dialog is not None:
+            import_dialog.close()
         dialog = getattr(self, '_history_preview_dialog', None)
         if dialog is not None:
             dialog.close()

@@ -356,6 +356,7 @@ class CloudReportsWidget(QWidget):
     period_changed = pyqtSignal(object)
     reading_status_requested = pyqtSignal()
     history_preview_requested = pyqtSignal()
+    copy_import_requested = pyqtSignal()
 
     def __init__(self, parent=None, *, staged: bool = False) -> None:
         super().__init__(parent)
@@ -464,6 +465,9 @@ class CloudReportsWidget(QWidget):
         self.report_tools_menu = QMenu(self.report_tools_button)
         self.history_preview_action = self.report_tools_menu.addAction(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage'))
         self.history_preview_action.triggered.connect(self.history_preview_requested.emit)
+        self.copy_import_action = self.report_tools_menu.addAction(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)'))
+        self.copy_import_action.triggered.connect(self.copy_import_requested.emit)
+        self.report_tools_menu.aboutToShow.connect(lambda: self.copy_import_action.setText(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)')))
         self.report_tools_menu.aboutToShow.connect(lambda: self.history_preview_action.setText(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage')))
         self.report_tools_button.setMenu(self.report_tools_menu)
         heading.addWidget(self.report_tools_button, 0, 4)
@@ -687,6 +691,7 @@ class CloudReportsWidget(QWidget):
             return
         self._report_language = language
         self.history_preview_action.setText(tr('ตรวจและอ่านยอดย้อนหลัง', 'Review historical usage'))
+        self.copy_import_action.setText(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)'))
         self.report_tools_button.setAccessibleName(tr('เพิ่มเติม', 'More'))
         self.report_tools_button.setToolTip(tr('เพิ่มเติม', 'More'))
         self.loading_label.setText(tr(*self._loading_message))

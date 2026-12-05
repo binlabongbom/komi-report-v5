@@ -1,0 +1,80 @@
+name: V5.3 administrator inactive import UI
+
+"on":
+  push:
+    branches: [codex/komi-v5.3-copy-import-ui]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  import-ui:
+    name: import UI (${{ matrix.group }})
+    runs-on: windows-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: native
+            expected: 72
+            files: test_copy_import_ui.py test_history_preview_ui.py
+          - group: service
+            expected: 100
+            files: test_copy_import_staging.py test_copy_import_payload.py test_import_preview.py test_integration_candidate.py
+          - group: reports
+            expected: 66
+            files: test_cloud_reports_ui.py test_cloud_reports_staged.py test_report_language_switch.py test_reports_responsive_layout.py test_report_loading_layout.py test_i18n.py
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Preserve database, native migration, update, startup and packaging contracts
+        run: |
+          git diff --exit-code 7336f60b8be8d81515beb534b787198c7418be35 HEAD -- source/database.py source/migrations.py source/komi_version.py source/app.py source/ui/settings source/ui/update_panel.py source/services/import_preview.py source/services/background_agent.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py source/tools/build_windows_rc.py source/tools/copy_import_worker.py source/tools/db_recovery.py packaging/windows web
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/migration/activation/packaging change' }
+          $allowed = @('source/ui/cloud_reports.py','source/ui/reports/page.py','source/ui/copy_import.py')
+          $changed = @(git diff --name-only 7336f60b8be8d81515beb534b787198c7418be35 HEAD -- source/ui)
+          if ($LASTEXITCODE -ne 0) { throw 'UI scope inspection failed' }
+          foreach ($path in $changed) { if ($path -notin $allowed) { throw 'Unexpected UI change' } }
+      - name: Install locked test dependencies and check runtime code
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
+          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
+          python -m ruff check source/tests/test_copy_import_ui.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'UI regression lint failed' }
+      - name: Test native import and related service/report regressions
+        run: |
+          $env:V53_COPY_IMPORT_UI_EVIDENCE_DIR = "$env:RUNNER_TEMP/komi-copy-ui-screenshots"
+          $files = '${{ matrix.files }}'.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+          $output = "$env:RUNNER_TEMP/komi-copy-ui-${{ matrix.group }}"
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir $output --files $files
+          if ($LASTEXITCODE -ne 0) { throw 'Copy import UI regression failed' }
+          $result = Get-Content -LiteralPath "$output/results.json" -Raw | ConvertFrom-Json
+          if (!$result.complete -or $result.collected -ne ${{ matrix.expected }} -or $result.counts.passed -ne ${{ matrix.expected }} -or $result.counts.failed -ne 0 -or $result.counts.error -ne 0 -or $result.counts.skipped -ne 0) { throw 'Incomplete or non-green shard coverage' }
+      - name: Retain synthetic test and native screenshot evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-copy-import-ui-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/komi-copy-ui-${{ matrix.group }}/
+            ${{ runner.temp }}/komi-copy-ui-screenshots/
+            outputs/report-loading-header/
