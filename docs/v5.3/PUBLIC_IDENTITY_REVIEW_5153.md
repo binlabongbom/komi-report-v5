@@ -67,6 +67,10 @@ tree remain pinned, source/runtime files must have no diff, and the plan hash is
 verified. This explicit tooling overlay is not a runtime change or an omitted
 test workaround. Existing missing/duplicate/release-inventory rejection tests
 remain part of the full suite. Final run/count/skip evidence belongs in handoff.
+The kit job restores the original plan after verifying the inventory and before
+metadata/source preflight, then requires a completely clean app checkout. The
+desktop and union jobs retain the complete CI inventory. No dirty-source guard
+or build permission is relaxed for the overlay.
 
 Validation uploads only synthetic text. No installer, installed UAT, publisher,
 production authority, current customer policy or real-device acceptance claim.
