@@ -55,6 +55,13 @@ case). Net increase is **7 cases**, with **8 focused cases** including the exist
 warning case. All reuse the current exact-source fixture generator; no new
 historical/source-version fixture or customer data is introduced.
 
+The first broad UI run exposed a stale pre-`e04b98f1` backend-AST baseline in an
+existing test. Its reference is updated to the exact reviewed backend blob
+`ee6eae30236ac4e414bb45643ea35b1a48e6f745`. The former worker-field normalization
+is removed, so the critical function bodies now compare without exceptions;
+the retained original-boundary/pending helpers are included too. This changes
+the test reference, not backend behavior or refusal rules.
+
 ```text
 QT_QPA_PLATFORM=offscreen source/.venv/bin/python -B -m pytest source/tests/test_copy_import_ui.py source/tests/test_history_preview_ui.py -k 'original_overlap_explains or real_legacy_recovery_refusal or missing_original_records_show or creation_keeps_service_optional' -q --tb=short
 ```

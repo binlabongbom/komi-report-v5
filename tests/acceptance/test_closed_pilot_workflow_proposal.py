@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
 # Reviewed inventory: e04b98f1 plus native admin recovery guidance/tests/CI.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '3810ab54661f7b9c71ee244a4b2e8a79c65419207c4191b40ee4a9449faf2ce3'
+PROTECTED_INVENTORY_SHA256 = '8a5ec1b5f4427c558b3343c622dc851905013e58ef74ce67323cefa67d8093a9'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
