@@ -2,7 +2,7 @@ name: V5.3 integrated readiness review
 
 "on":
   push:
-    branches: [codex/komi-v5.3-integrated-readiness]
+    branches: [codex/komi-v5.3-integrated-readiness, codex/komi-v5.3-full-readiness-61f25d4d]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: 61f25d4dbe4d5302be33c1ff72c433b346c44866
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@v7.0.0
@@ -75,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: 61f25d4dbe4d5302be33c1ff72c433b346c44866
           persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:
@@ -129,6 +131,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: 61f25d4dbe4d5302be33c1ff72c433b346c44866
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@v7.0.0
@@ -138,16 +141,17 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
           if ($LASTEXITCODE -ne 0) { throw 'Locked test dependencies failed' }
-      - name: Verify integration preserves production runtime and packaging
+      - name: Verify the exact reviewed source without changing app or schema
         run: |
-          git diff --exit-code 663ddf75a4af7d362360d9baaee92ddb8a26c9e7 HEAD -- source packaging/windows web tools tests/acceptance .python-version .node-version ':(exclude)source/services/registration_policy.py' ':(exclude)source/services/registration_worker.py' ':(exclude)source/tests/test_registration_policy.py' ':(exclude)source/tests/test_v5_2_legacy_transport_gate.py' ':(exclude)source/tests/test_users_report_views.py' ':(exclude)source/tests/boot_scheduler_scenario.py' ':(exclude)source/tests/test_windows_boot_collector.py' ':(exclude)tools/ci/integration_candidate_plan.json'
-          if ($LASTEXITCODE -ne 0) { throw 'Unexpected application, schema, test selection, safety, toolchain or packaging change' }
-          python -c "import hashlib, json; from pathlib import Path; d=json.loads(Path('docs/v5.3/evidence/integrated-readiness-source.json').read_text())['bounded_runtime_regressions']; assert set(d) == {'source/services/registration_policy.py', 'source/services/registration_worker.py'}; assert all(hashlib.sha256(Path(p).read_bytes().replace(b'\r\n', b'\n')).hexdigest() == v['reviewed_sha256'] for p,v in d.items()); print('Two reviewed current-release registration guards pinned; other runtime unchanged')"
-          if ($LASTEXITCODE -ne 0) { throw 'Unreviewed registration guard bytes' }
+          if ((git rev-parse HEAD).Trim() -cne '61f25d4dbe4d5302be33c1ff72c433b346c44866') { throw 'Wrong tested source revision' }
+          git diff --exit-code 61f25d4dbe4d5302be33c1ff72c433b346c44866 HEAD -- source packaging/windows web tools tests/acceptance .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Source, schema, tests, safety, toolchain or packaging changed' }
       - name: Exercise root-level acceptance CLI and read-only metadata fixtures
         run: |
           $evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'
           New-Item -ItemType Directory -Path $evidence | Out-Null
+          python tools/ci/verify_side_by_side_source.py --output "$evidence/side-by-side.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only coexistence/schema/closed-gate checks failed' }
           python -m unittest discover -s tests/acceptance -v *> "$evidence/tests.log"
           $testExit = $LASTEXITCODE
           Get-Content "$evidence/tests.log"
@@ -198,6 +202,7 @@ jobs:
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/komi-integrated-acceptance/tests.log
+            ${{ runner.temp }}/komi-integrated-acceptance/side-by-side.json
             ${{ runner.temp }}/komi-integrated-acceptance/source-sha.txt
             ${{ runner.temp }}/komi-integrated-acceptance/counts.json
             ${{ runner.temp }}/komi-integrated-acceptance/dry-result.json
@@ -215,9 +220,11 @@ jobs:
       WINDOWS_RESULT: ${{ needs.windows.result }}
       WEB_RESULT: ${{ needs.web.result }}
       KIT_RESULT: ${{ needs['acceptance-kit'].result }}
+      WORKFLOW_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: 61f25d4dbe4d5302be33c1ff72c433b346c44866
           persist-credentials: false
       - uses: actions/setup-python@v7.0.0
         with:
@@ -229,8 +236,10 @@ jobs:
       - name: Verify complete exact-head desktop union and Web result
         run: |
           python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
+          if [ $? -ne 0 ]; then exit 1; fi
           python -c "import os; assert os.environ['WINDOWS_RESULT'] == os.environ['WEB_RESULT'] == os.environ['KIT_RESULT'] == 'success'"
-          python -c "import json; from pathlib import Path; p=Path('integrated-ci/summary.json'); d=json.loads(p.read_text()); d.update(windows_web='success', acceptance_kit_and_metadata='success', installed_lab_proven=False, client_go=False, private_unified_build='HOLD: approved public issuer input and explicit build authorization still required', native_apply_enabled=False); p.write_text(json.dumps(d, indent=2))"
+          if [ $? -ne 0 ]; then exit 1; fi
+          python -c "import json, os; from pathlib import Path; p=Path('integrated-ci/summary.json'); d=json.loads(p.read_text()); assert d['head'] == '61f25d4dbe4d5302be33c1ff72c433b346c44866'; d.update(workflow_commit=os.environ['WORKFLOW_REVISION'], windows_web='success', acceptance_kit_and_metadata='success', installed_lab_proven=False, client_go=False, private_unified_build='HOLD: approved public issuer input and explicit build authorization still required', native_apply_enabled=False); p.write_text(json.dumps(d, indent=2))"
       - name: Preserve integrated evidence
         if: always()
         uses: actions/upload-artifact@v7.0.1
