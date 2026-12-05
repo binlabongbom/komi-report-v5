@@ -299,9 +299,10 @@
         "test_subject_name_preservation.py",
         "test_support_diagnostics.py",
         "test_web_catchup.py",
-        "test_web_observation_archive.py"
+        "test_web_observation_archive.py",
+        "test_roaming_interval_witness_lab.py"
       ],
-      "expected_collected": 464
+      "expected_collected": 489
     },
     {
       "index": 7,

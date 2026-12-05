@@ -34,7 +34,7 @@ def initialize(directory, *, witness_directory=None):
 
 
 @contextmanager
-def open_authority(directory, authorized, *, web_targets=None, witness_directory=None):
+def open_authority(directory, authorized, *, web_targets=None, witness_directory=None, interval_clock=None):
     # One active registered scope per company/device/epoch. Two settings/Slot
     # aliases must not obtain independent leases for the same physical history.
     identities = set()
@@ -48,7 +48,7 @@ def open_authority(directory, authorized, *, web_targets=None, witness_directory
     witness = RestoreWitness(directory, witness_directory)
     with locked(directory), locked(witness.directory) as owner:
         witness.owner = owner
-        store = _DurableAuthority(directory, authorized, web_targets or {}, witness)
+        store = _DurableAuthority(directory, authorized, web_targets or {}, witness, interval_clock)
         try:
             yield store
         finally:
@@ -58,11 +58,12 @@ def open_authority(directory, authorized, *, web_targets=None, witness_directory
 class _DurableAuthority:
     """One authority service with a serialized command loop."""
 
-    def __init__(self, directory, authorized, web_targets, witness):
+    def __init__(self, directory, authorized, web_targets, witness, interval_clock=None):
         self.web_targets = web_targets
         self.directory = directory
         self._state_lock = RLock()
         self.witness = witness
+        self.interval_clock = interval_clock  # Lab-only corroborated clock, never the wall clock.
         self.state = read_record(directory / "ledger.json")
         self.checkpoint = digest(self.state)
         self.witness.reopen(self.checkpoint)
@@ -121,6 +122,9 @@ class _DurableAuthority:
             if operation == "inspect":
                 return json.loads(canonical(self.state))
             raise PermissionError("invalid control action")
+        if operation.startswith('interval_'):
+            from roaming_interval_witness import handle
+            return handle(self, member, request)
         if operation == "page":
             scope, offset = request["scope"], request["after"]
             if (member, scope) not in self.leases.authorized or scope not in self.web_targets:
@@ -153,6 +157,15 @@ class _DurableAuthority:
             if jobs[key] is None:
                 jobs[key] = list(receipt)
                 self.state.setdefault("web_events", {}).setdefault(token.scope, []).append(event)
+                if 'interval_events' in self.state:
+                    from roaming_interval_witness import accepted
+                    try:
+                        accepted(self, member, token.scope, key, event)
+                    except Exception:
+                        # An uncertain in-memory append must never be served or
+                        # acknowledged; reopen the witnessed durable frontier.
+                        self.leases.journal.available = False
+                        raise
                 self.persist()
             return receipt
         if token.scope in self.web_targets:
