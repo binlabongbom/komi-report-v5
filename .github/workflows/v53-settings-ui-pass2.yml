@@ -1,0 +1,139 @@
+name: V5.3 Settings pass 2 exact 62d3e586
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-settings-ui-pass2
+    paths:
+    - .github/workflows/v53-settings-ui-pass2.yml
+permissions:
+  contents: read
+env:
+  APP_SOURCE_SHA: 62d3e586906aa9885e00d58303d984a5265215fc
+jobs:
+  windows-ui:
+    name: Windows Settings ${{ matrix.label }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+        - label: settings
+          files: test_settings_operator_presentation.py test_settings_navigation.py test_settings_v5.py test_sync_schedule.py
+            test_sync_log_page.py
+          cases: 73
+        - label: approval
+          files: test_update_transfer_status.py test_update_receipt_admission.py test_emergency_activation.py test_prebuild_pilot_contracts.py
+          cases: 128
+        - label: reports-backup
+          files: test_restore_coverage_ui.py test_next_database_launch.py test_mac_v528_validation.py test_everyday_collector_status.py
+          cases: 42
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.APP_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Install locked test dependencies only
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt
+        -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked test dependencies failed'' }
+
+        '
+    - name: Verify exact reviewed source and closed gates
+      run: 'python -c "import os,subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''69543b71f336ef727273ab9ccb914ee972c5376b'',''HEAD''],text=True).splitlines());
+        assert paths==set([''docs/v5.3/SETTINGS_UI_PASS2.md'', ''source/tests/test_settings_operator_presentation.py'', ''source/tests/test_settings_v5.py'',
+        ''source/tools/release_evidence.py'', ''source/ui/emergency_dialog.py'', ''source/ui/pages/activity.py'', ''source/ui/settings/fleet.py'',
+        ''source/ui/settings/legacy.py'', ''source/ui/settings/page.py'', ''source/ui/settings/sections/autostart.py'', ''source/ui/settings/sections/schedule.py'',
+        ''source/ui/styles/settings.py'', ''source/ui/update_panel.py'', ''tools/ci/integration_candidate_plan.json'']),paths"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Exact revision or scope differs'' }
+
+        git merge-base --is-ancestor 69543b71f336ef727273ab9ccb914ee972c5376b HEAD
+
+        if ($LASTEXITCODE -ne 0) { throw ''Pass 1 ancestry missing'' }
+
+        python -c "import sys; sys.path.insert(0,''source''); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation
+        import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission
+        import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and not collection_permitted() and configured_policy()
+        is None and protected_scopes()==(); print(''Schema and closed defaults preserved'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Closed defaults changed'' }
+
+        python -c "import ast,subprocess; from pathlib import Path; files={''source/ui/update_panel.py'':[''_Result'',''_Work'',''ReleaseChecks'',''start_automatic_checks''],''source/ui/emergency_dialog.py'':[''_ActivationWorker'']};
+        node=lambda t,n: next(x for x in ast.parse(t).body if isinstance(x,(ast.ClassDef,ast.FunctionDef)) and x.name==n);
+        assert all(ast.dump(node(subprocess.check_output([''git'',''show'',''69543b71f336ef727273ab9ccb914ee972c5376b:''+f],text=True),n))==ast.dump(node(Path(f).read_text(encoding=''utf8''),n))
+        for f,names in files.items() for n in names); print(''Protected workers unchanged'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Worker behavior changed'' }
+
+        python -c "import sys; sys.path.insert(0,''tools/ci''); from run_integration_candidate import load_plan; s=load_plan();
+        assert sum(x[''expected_collected''] for x in s)==3691 and sum(len(x[''files'']) for x in s)==317; print(''Complete
+        317-file inventory, 3691 planned cases'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Inventory differs'' }
+
+        python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+
+        if ($LASTEXITCODE -ne 0) { throw ''Runtime lint failed'' }
+
+        '
+    - name: Exercise assigned synthetic app paths
+      run: 'python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir settings-ci --files ${{ matrix.files }}
+
+        if ($LASTEXITCODE -ne 0) { throw ''Affected regression failed'' }
+
+        python -c "import json,os; from pathlib import Path; d=json.loads(Path(''settings-ci/results.json'').read_text());
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==${{ matrix.cases }} and d[''counts''][''passed'']==${{
+        matrix.cases }} and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Incomplete evidence'' }
+
+        '
+    - name: Repeat affected Settings interactions at Qt 125 percent
+      if: matrix.label == 'settings'
+      run: '$env:QT_SCALE_FACTOR = ''1.25''
+
+        python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir settings-scale-ci --files test_settings_operator_presentation.py
+
+        if ($LASTEXITCODE -ne 0) { throw ''Qt scale regression failed'' }
+
+        python -c "import json,os; from pathlib import Path; d=json.loads(Path(''settings-scale-ci/results.json'').read_text());
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==21 and d[''counts''][''passed'']==21
+        and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''native_DPI_proven'':False}))"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Incomplete scale evidence'' }
+
+        '
+    - name: Retain synthetic text evidence only
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-settings-pass2-${{ matrix.label }}-${{ github.run_id }}
+        retention-days: 14
+        if-no-files-found: error
+        path: 'settings-ci/*.json
+
+          settings-ci/*.xml
+
+          settings-ci/*.log
+
+          settings-scale-ci/*.json
+
+          settings-scale-ci/*.xml
+
+          settings-scale-ci/*.log'
