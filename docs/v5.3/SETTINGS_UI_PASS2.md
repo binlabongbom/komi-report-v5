@@ -26,3 +26,21 @@ Next-launch database cutover remains HOLD: a writer can advance the old database
 ## Screen inventory for the next bounded pass
 
 Reports/Users, normal collector result cards, history/import and export failure presentation retain Pass 1 behavior. This pass changes Automation, Database/Backup, update readiness and the Emergency request entry. Registration/privacy explanations, network permission statuses and advanced parser/maintenance tools remain queued for a separate UI pass; their underlying policy and actions are unchanged.
+
+## Recorded scoped evidence
+
+- Initial pass app `62d3e586906aa9885e00d58303d984a5265215fc`, CI controller `8ea4cd72710390b3c235c5b6aaca7bbc77995c18`: [Windows run 47630106263](https://github.com/binlabongbom/komi-report-v5/actions/runs/47630106263) succeeded: Settings 73, update/Emergency/closed-gate contracts 128, report/backup/navigation 42; **243 pass, zero skip**. A separate repeat of 21 Settings cases at Qt 125% also passed. These are affected suites, not the full desktop inventory.
+- A final review found the collapsed timeline still showed the former global SNMP interval and scheduled Web text for a deliberately empty schedule. Four Thai/English tests failed before correction. Both visible and optional interval columns now reuse one read-only presentation resolver over the existing polling policy. No scheduler/service code changed. Cloud: **33 pass, zero skip** across `test_settings_operator_presentation.py`, `test_sync_schedule.py`, `test_sync_log_page.py`.
+- Complete current inventory: **3,691 cases / 317 files, collection only**. No new full suite was started. Cloud compatibility run separately passed 169 cases, zero skip; its logs are not Windows/installed proof.
+
+Reproduce the final affected slice from the repository root:
+
+```text
+python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir settings-ci --files test_settings_operator_presentation.py test_sync_schedule.py test_sync_log_page.py
+```
+
+The validation workflow repeats `test_settings_operator_presentation.py` with `QT_SCALE_FACTOR=1.25`. It checks the exact source, bounded diff, schema/defaults, unchanged protected workers, complete inventory and runtime lint before running. It uploads synthetic text evidence only. Native DPI and installed acceptance remain unproven.
+
+Final app **`48bdda336a099c84bfce17dd65d90548e1aab09e`**, CI controller `890a66f047f6672cd18af629cd1e5d97ad5586c4`: [Windows follow-up 47630723465](https://github.com/binlabongbom/komi-report-v5/actions/runs/47630723465) **succeeded: 33 affected cases plus 21 repeated at Qt 125%, zero skipped**. This follows initial scoped run 47630106263; the only intervening runtime change is the read-only Automation presentation in `source/ui/pages/activity.py` (plus its tests and this document). The unchanged approval/report suites were not repeated. Neither run is a full or installed acceptance run.
+
+Final Cloud recapture passed both Thai/English navigation fixtures. Delivered Automation/Database/Update screenshot bytes matched the recapture after the detail correction. No fresh save/upload was needed. Emergency presentation is unchanged by that final correction.
