@@ -385,6 +385,9 @@ def main(argv=None):
         check = commands.add_parser("check")
         check.add_argument("--record", type=Path, required=True)
         check.add_argument("--output", type=Path, required=True)
+        reconcile = commands.add_parser("reconcile", help="Reconcile private annotated witnesses; never accept UAT")
+        reconcile.add_argument("--record", type=Path, required=True)
+        reconcile.add_argument("--output", type=Path, required=True)
         args = parser.parse_args(argv)
         if args.command == "init":
             init_workspace(args.workspace, args.mode)
@@ -394,6 +397,14 @@ def main(argv=None):
             result = {"status": "synthetic_fixture_created", "accepted": False}
         elif args.command == "inspect-fixture":
             result = inspect_fixture(args.workspace, args.database, args.source_release)
+            write_new(args.output, result)
+        elif args.command == "reconcile":
+            from offline_reconciliation import reconcile_record
+            annotation = load_json(args.record)
+            result = reconcile_record(annotation)
+            result["annotation_sha256"] = hashlib.sha256(json.dumps(
+                annotation, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")).hexdigest()
             write_new(args.output, result)
         else:
             result = evaluate(load_json(args.record))

@@ -7,7 +7,20 @@ completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic
 loopback and offscreen evidence, not an installed upgrade, reboot, deployed
 two-host handoff or physical print result.
 
-Most recent full-suite application source:
+Latest validated application source: `2226b08cef1c06896a124b200231e24f217eeedb`.
+[Windows execution run 47635776849](https://github.com/binlabongbom/komi-report-v5/actions/runs/47635776849)
+passed all execution jobs: 3701 desktop passed / 1 Linux-only skip, 29 passed
+subtests, 22 Web tests, 91 root acceptance and 16 metadata contracts. Its final
+aggregation job failed from a CI shell syntax error; that run remains failed.
+[Evidence-only verifier 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223)
+successfully checked the exact original artifacts and all 3702 desktop case IDs
+without rerunning tests. The original failure and controlled red reproduction
+are retained in [the investigation handoff](SETTINGS_UI_PASS2.md). The offline
+reconciliation addition below does not change application runtime and has only
+the scoped Cloud checks recorded below; these earlier Windows counts must not
+be presented as testing that addition.
+
+Previous full-suite application source:
 `5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105`.
 [Exact-source Windows integration 47615766213](https://github.com/binlabongbom/komi-report-v5/actions/runs/47615766213)
 completed successfully at CI-only revision
@@ -130,6 +143,102 @@ reviewer must inspect original evidence and authorize acceptance separately.
 Missing evidence never closes a gate, and changing only `mode` cannot promote a
 synthetic record. Exit 0 means the named tool operation completed, not product
 acceptance. Preserve the JSON status, not just the process exit code.
+
+## Offline witness reconciliation supplement
+
+Inventory before this addition: `windows_acceptance.py check` already covers
+the 15 cases, numerical handoff/replay, Bangkok day quotas and strict
+boot/commit/Sign-in order. `collect_windows_readiness.ps1` captures metadata,
+not print outcomes or a durable commit. `meter_pilot_matrix.py` creates planned
+tokens, not observations, and its older 50-page plan is **not authorization**.
+The same-DB and manual Exit sheets below already specify private source capture.
+The missing executable part was joining job tokens/scope and explicit rejects,
+and comparing independently captured durable records across reboot/replay.
+The supplement reuses the existing CLI, bounded JSON reader, timestamp parser,
+new-output-only writer and acceptance boundary; it never replaces the 15-case
+record or its physical page cap.
+
+First run the leak-free syntax example, from a normal local Python shell:
+
+```powershell
+python tools/acceptance/windows_acceptance.py reconcile --record docs/v5.3/templates/reconciliation-synthetic.json --output C:\KomiAcceptance\dry-001\reconciliation.json
+```
+
+Expected: `review_required`, exit 0; one `correlated_job_for_review`, one
+`correlated_reboot_for_review`, one `correlated_handoff_for_review`.
+Every witness is marked `origin=synthetic`. The three examples are separate
+syntax demonstrations, **not three claims about the same printed observation**.
+All results keep `accepted=false`, `five_day_count_eligible=false` and
+`five_day_count=0`. A repeated output path fails instead of overwriting; a new
+output for the same annotation has identical bytes. The canonical
+`annotation_sha256` fingerprints the parsed annotation, not the referenced
+artifacts, a raw file's whitespace, or the installed binary.
+
+For an authorized real window, prepare a separate private annotated JSON from
+the existing evidence sheet. Keep `mode=real`, exact reviewed
+`application_source_sha`, and `origin=operator` on **each** referenced witness;
+never relabel synthetic values. Empty `jobs`, `reboots` or `handoffs` lists leave
+that category unassessed; this supplement is not a campaign completeness check.
+Use the example's object shape, replacing all evidence from originals; omit or
+use `null` for unavailable witnesses/measurements. Do not fill missing identifiers
+from the expected account, inferred document title, filename or today's printer
+settings. An alias/token in an annotation is the reviewer's mapping to a real
+source; it is not something this tool discovers in a log. Retain the mapping and
+originals privately. No protected log access, privilege change, host connection,
+SQL read, artifact opening, commands from evidence or runtime start occurs here.
+
+Each witness needs its original artifact's SHA-256, offset-aware `at`, measured
+clock `uncertainty_ms`, and the exact same opaque device/account/type/epoch
+scope and job/observation token. Only Account Track is assessed here; Public,
+User and unknown epochs are not substituted. Unavailable clock bounds remain
+unknown. UTC and Bangkok timestamps are normalized in output; interval ordering
+uses the latest possible earlier event and earliest possible later event.
+
+| Input from actual originals | Result / operator action |
+| --- | --- |
+| One-page job: queue acceptance, matching printer-completed token and observed paper token; exclusive opening/closing account **Print** and device +1, Public and other accounts +0; matching selected report and Excel +1 | `correlated_job_for_review` — หลักฐานที่บันทึกสอดคล้องกัน ให้ผู้ตรวจเทียบต้นฉบับ / annotations correlate; inspect originals. A physical-only match with missing report/Excel remains incomplete |
+| Queue accepted/cleared but no confirmed sheet or job-specific printer outcome | `incomplete_or_ambiguous` — ยังยืนยันกระดาษไม่ได้ เก็บหลักฐานและหยุด / preserve; no confirmed sheet. Do not resend the unresolved AT1 job |
+| Explicit printer refusal with the same document token, account/device/epoch and ordered queue/printer witnesses | `explicit_rejection_for_review` — เครื่องปฏิเสธงานที่ระบุได้ / identified refusal; preserve, do not reprint. Missing counters stay unknown, not zero; a contradictory sheet or positive known counter blocks this classification |
+| Printer error with no document token or account, swapped account/device/epoch, reset, duplicate token or nonexclusive window | `incomplete_or_ambiguous` — หลักฐานยังจับคู่ไม่ได้ / cannot correlate. A generic error cannot be attributed to the expected account |
+| Blank/null AT counter versus integer zero | Blank stays `counter_unknown`; a verified opening 0 and closing 1 can satisfy +1. Strings, booleans and blanks never become measured zero |
+| Pre-shutdown P, first post-boot N and reopened consistent snapshots of the same DB; independently established post-commit/first-interactive-session witnesses | `correlated_reboot_for_review` only if P retains the same value once, N is new and once, reopen is identical, and `pre < boot < commit < first Sign-in <= reopen` despite uncertainty. Task success, sample/cache time or a later snapshot alone is not the required commit witness |
+| Two real host aliases: verified authoritative commit, retry returning the same authority/commit identity, explicit stale-old-writer refusal; unique commits 1, old-owner commits 0, report/Excel +1 | `correlated_handoff_for_review`. Different authority, scope, second commit or missing refusal stays incomplete; sender and Collector identity remain separate. Repeat the record for each direction using existing observations, never another print |
+
+The reboot `records` lists are **review-selected raw observation identities**,
+their occurrence count and preserved counter value. They are not daily cache
+rows. Use the P/N mapping described in the same-DB sheet; do not demand an
+append-only record from a mode that has none. The `post` timestamp is an
+independently witnessed completed commit, not the time somebody later opened
+the snapshot. Record the actual first interactive session across all entry
+paths; if that cannot be established, leave it incomplete. The approved console
+alternative below still requires independent commit evidence and clock bounds.
+
+Hash checks here validate syntax only. In particular, `authority_verified`,
+`post_commit_witness`, `consistent_snapshot`, exclusive-window and session
+coverage flags are explicit **operator annotations**, not cryptographic or OS
+verification performed by this tool. Actual protected receipts, fresh policy,
+registration, two-host provenance and source/package mapping need independent
+review. The tool deliberately never declares real acceptance or five days
+complete. An explicit reject, uncertain attempt, synthetic match or queue event
+is not a completed job/day. Preserve every attempt and obey the current maximum
+two accounts/day × one page, including failed/uncertain attempts. The acceptance
+owner must review the actual five distinct Bangkok dates and every required
+case in the existing campaign record; this tool issues no print authorization.
+
+Results use zero-based input indices and static reason codes, not private paths,
+device/account identifiers or raw log messages. `blocked` exits 2;
+`review_required` exits 0 and still means manual review. Store inputs, results
+and originals in the approved private evidence location, never GitHub artifacts,
+git, Page or chat. Missing real sources remain: matched paper/Job List tokens
+and Account Track before/after captures, same-DB durable P/N and independent
+commit/Sign-in chronology, both deployed hosts' authentic authority receipts,
+and actual selected report/Excel originals. No such sources were collected here.
+
+Scoped Cloud verification (Python 3.12): new reconciliation suite **19 passed**;
+existing kit **31 passed / 1 skipped**, the native Windows PowerShell probe.
+These tests exercise the public CLI, preserve input hashes, compare repeat
+outputs and refuse overwrite. No full suite/Windows rerun or installed/native
+claim is made for this tools-only addition.
 
 ## Read-only native Windows metadata capture
 

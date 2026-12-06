@@ -1,0 +1,334 @@
+{
+  "format": 1,
+  "mode": "dry_run",
+  "application_source_sha": "2226b08cef1c06896a124b200231e24f217eeedb",
+  "jobs": [
+    {
+      "scope": {
+        "device_alias": "PRINTER-A",
+        "epoch_alias": "EPOCH-1",
+        "account_type": "account_track",
+        "account_alias": "A"
+      },
+      "token": "JOB-EXAMPLE-1",
+      "exclusive_window": true,
+      "queue": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-05T17:00:01Z",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "6f8be8ee60ce3f258db75abb2f0b5b33388672f00724007428b18def88447598",
+        "result": "accepted"
+      },
+      "printer": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-06T00:00:04+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "05fafd8986edece1137611045949ef591cbabb2adfd2b677a69f3296bdfbaca8",
+        "result": "completed"
+      },
+      "sheet": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-06T00:00:05+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "ba5da59aa66c04df83bcd22cd15275bfb845c8fa19730c1504a6440318b24a8c",
+        "physical_output_seen": true
+      },
+      "before": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-05T23:59:50+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "bf02ceb1405f23c322a6e510c7ae5db728fc464d7db57dbf2c46e9c98bb006bb",
+        "account_print": 100,
+        "device_print": 200,
+        "public_print": 0,
+        "other_accounts_print": 0
+      },
+      "after": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-06T00:00:10+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "c8cdb1dddf91c9112fc783fbe6f3b16fefe6437ce9fcdf4ff03b18208d95f384",
+        "account_print": 101,
+        "device_print": 201,
+        "public_print": 0,
+        "other_accounts_print": 0
+      },
+      "report": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-06T00:00:20+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "869abab295d243c025f46dff798f6fd124ddba380bdd4b0555b80a576c00b56e",
+        "pages": 1
+      },
+      "excel": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "JOB-EXAMPLE-1",
+        "at": "2026-12-06T00:00:30+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "6723c34e6ba412512fae86c3f1e90d7d94e3c6277091a84cd3d984d2f2e730c3",
+        "pages": 1
+      }
+    }
+  ],
+  "reboots": [
+    {
+      "scope": {
+        "device_alias": "PRINTER-A",
+        "epoch_alias": "EPOCH-1",
+        "account_type": "account_track",
+        "account_alias": "A"
+      },
+      "token": "BOOT-WINDOW-1",
+      "database_alias": "DB-A",
+      "first_new_record_alias": "N",
+      "pre": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "BOOT-WINDOW-1",
+        "at": "2026-12-06T07:55:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "7667aee4bf71bf9649c57d0a0d8c6b2f4b8b52dd5303562305489a9bd4a0797e",
+        "database_alias": "DB-A",
+        "post_commit_witness": true,
+        "consistent_snapshot": true,
+        "records": [
+          {
+            "record_alias": "P",
+            "occurrences": 1,
+            "value": 10
+          }
+        ]
+      },
+      "boot": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "BOOT-WINDOW-1",
+        "at": "2026-12-06T01:00:00Z",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "cf96c665581362fd7dbe14172fefc6582a7ec0a85e36ecdd2c4f98f87e744848"
+      },
+      "post": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "BOOT-WINDOW-1",
+        "at": "2026-12-06T08:01:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "1566f256cea8339f606689df13d863b07be7d3d58a03560b6a7bf45cc257c6d0",
+        "database_alias": "DB-A",
+        "post_commit_witness": true,
+        "consistent_snapshot": true,
+        "records": [
+          {
+            "record_alias": "P",
+            "occurrences": 1,
+            "value": 10
+          },
+          {
+            "record_alias": "N",
+            "occurrences": 1,
+            "value": 11
+          }
+        ]
+      },
+      "first_signin": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "BOOT-WINDOW-1",
+        "at": "2026-12-06T08:05:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "7deb50cfe19ab1c558e29b69df7882dab636ace4467fd6fd865288d47b1cf6b1",
+        "all_interactive_paths_covered": true
+      },
+      "reopen": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "BOOT-WINDOW-1",
+        "at": "2026-12-06T08:06:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "c3d00e458858896ccfc3535b41387e5bbfaf229e8fb932ab4255b9d41b80cb67",
+        "database_alias": "DB-A",
+        "post_commit_witness": true,
+        "consistent_snapshot": true,
+        "records": [
+          {
+            "record_alias": "P",
+            "occurrences": 1,
+            "value": 10
+          },
+          {
+            "record_alias": "N",
+            "occurrences": 1,
+            "value": 11
+          }
+        ]
+      }
+    }
+  ],
+  "handoffs": [
+    {
+      "scope": {
+        "device_alias": "PRINTER-A",
+        "epoch_alias": "EPOCH-1",
+        "account_type": "account_track",
+        "account_alias": "A"
+      },
+      "token": "OBSERVATION-1",
+      "old_owner_alias": "NODE-A",
+      "new_owner_alias": "NODE-B",
+      "unique_commits": 1,
+      "old_owner_commits": 0,
+      "commit": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "OBSERVATION-1",
+        "at": "2026-12-06T08:10:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "1ae8465f72e3c0cadc862ece3aef80d1e2a9d423c52a32b812edf128950cf848",
+        "authority_verified": true,
+        "commit_alias": "COMMIT-1",
+        "writer_alias": "NODE-B",
+        "authority_alias": "LAB-AUTHORITY"
+      },
+      "replay": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "OBSERVATION-1",
+        "at": "2026-12-06T08:11:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "ef988343703030e7b35e4f754346f56a6ad11530600516a2a240692b767ca0e5",
+        "authority_verified": true,
+        "commit_alias": "COMMIT-1",
+        "writer_alias": "NODE-B",
+        "authority_alias": "LAB-AUTHORITY"
+      },
+      "stale_writer": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "OBSERVATION-1",
+        "at": "2026-12-06T08:12:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "46c4c8ec9299962583379fb66768f13f80795752c2658236a98eea0c370261e0",
+        "writer_alias": "NODE-A",
+        "explicit_reject": true,
+        "reason": "stale_writer",
+        "authority_alias": "LAB-AUTHORITY"
+      },
+      "report": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "OBSERVATION-1",
+        "at": "2026-12-06T08:13:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "869abab295d243c025f46dff798f6fd124ddba380bdd4b0555b80a576c00b56e",
+        "pages": 1
+      },
+      "excel": {
+        "scope": {
+          "device_alias": "PRINTER-A",
+          "epoch_alias": "EPOCH-1",
+          "account_type": "account_track",
+          "account_alias": "A"
+        },
+        "token": "OBSERVATION-1",
+        "at": "2026-12-06T08:13:00+07:00",
+        "uncertainty_ms": 0,
+        "origin": "synthetic",
+        "artifact_sha256": "6723c34e6ba412512fae86c3f1e90d7d94e3c6277091a84cd3d984d2f2e730c3",
+        "pages": 1
+      }
+    }
+  ]
+}
