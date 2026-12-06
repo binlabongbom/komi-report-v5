@@ -23,7 +23,7 @@ jobs:
       with:
         ref: ${{ env.APP_SOURCE_SHA }}
         persist-credentials: false
-        fetch-depth: 2
+        fetch-depth: 0
     - uses: actions/setup-python@v7.0.0
       with:
         python-version-file: .python-version
