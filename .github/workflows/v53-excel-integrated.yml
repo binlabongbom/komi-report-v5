@@ -1,4 +1,4 @@
-name: V5.3 exact 0fa35369 integrated validation
+name: V5.3 exact 5e4f76c8 integrated validation
 'on':
   push:
     branches:
@@ -76,7 +76,7 @@ jobs:
 
         '
     - name: Run full isolated desktop partition
-      run: 'python -c "import subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''0fa35369dacf060fb9c6a06c85d75ac17da746c1''"
+      run: 'python -c "import subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105''"
 
         if ($LASTEXITCODE -ne 0) { throw ''Desktop source mismatch'' }
 
@@ -206,8 +206,8 @@ jobs:
 
         '
     - name: Verify exact app tree complete inventory and closed defaults
-      run: 'python -c "import subprocess,hashlib,json; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''0fa35369dacf060fb9c6a06c85d75ac17da746c1'';
-        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''6a52fcc2339fd7e97c38f6401bade7d14f62075e'';
+      run: 'python -c "import subprocess,hashlib,json; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105'';
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''3cc52ae46a5d8e0c616aa4f31d3408e23d96c949'';
         p=Path(''tools/ci/integration_candidate_plan.json''); assert hashlib.sha256(p.read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==''ece395a40fd8f93ca7cd0e961483e013b9a8adf440a85007035953030ba2f6d4'';
         d=json.loads(p.read_text()); assert sum(x[''expected_collected''] for x in d[''shards''])==3625 and sum(len(x[''files''])
         for x in d[''shards''])==310; print(''Exact integrated app with source-owned inventory: 3625 planned cases across every
@@ -354,7 +354,7 @@ jobs:
         == ''success''"
 
         python -c "import json; from pathlib import Path; p=Path(''integrated-ci/summary.json''); d=json.loads(p.read_text());
-        assert d[''head'']==''0fa35369dacf060fb9c6a06c85d75ac17da746c1'' and d[''collected'']==3625 and d[''all_desktop_files_included''];
+        assert d[''head'']==''5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105'' and d[''collected'']==3625 and d[''all_desktop_files_included''];
         d.update(windows_web=''success'', acceptance_kit_and_metadata=''success'', installed_lab_proven=False, client_go=False,
         private_unified_build=''HOLD: approved public issuer input and explicit build authorization still required'', native_apply_enabled=False);
         p.write_text(json.dumps(d, indent=2))"
@@ -369,7 +369,7 @@ jobs:
         if-no-files-found: error
         path: integrated-ci/*.json
 env:
-  APP_SOURCE_SHA: 0fa35369dacf060fb9c6a06c85d75ac17da746c1
+  APP_SOURCE_SHA: 5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105
   CI_WORKFLOW_SHA: ${{ github.sha }}
   PLAN_SHA256: ece395a40fd8f93ca7cd0e961483e013b9a8adf440a85007035953030ba2f6d4
-  ACCEPTANCE_FIXTURE_SHA256: d7394c77c7ff33e78f6a4130d69ef8820a2339642ba5c3d00fed5109eafc3b8b
+  ACCEPTANCE_FIXTURE_SHA256: 1d62f83d3570a4c0716bbb93cdc4c32c17d2c9b1918df57a5d3fa06cc0479cac
