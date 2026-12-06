@@ -291,7 +291,20 @@ def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_pat
                 assert request_entered.wait(5)
                 allow_request.set()
                 assert notification_boundary.wait(5)
-            wait_until(lambda: not worker.active_slots())
+                # Reproduce the old early-return point without changing a
+                # lease/clock: a finished read has no active Slot while its
+                # actual completion callback is still delivering notifications.
+                assert not worker.active_slots()
+                assert not callback_returned.is_set()
+                assert completed == []
+                before_notification = read_record(directory / 'ledger.json')
+                assert (before_notification['work'][scope.document()]['first'] is not None) is (failure is None)
+                ledger_before_release = (directory / 'ledger.json').read_bytes()
+                allow_notification.set()
+            # Active work and delivered completion are different boundaries.
+            # Observe the real callback return, then drain the already-posted
+            # Qt signal, using the original ten-second helper/deadline.
+            wait_until(callback_returned.is_set)
             QApplication.processEvents()
             at_assert = {"signals": list(completed), "callback_returned": callback_returned.is_set(),
                          "active": list(worker.active_slots()), "future_outcomes": list(outcomes)}
@@ -306,6 +319,12 @@ def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_pat
                 "probe_calls": worker.probe.calls, "reader_calls": worker.reader.calls, "trace": list(trace)}
             print('ROAMING_POLL_DIAGNOSTIC ' + json.dumps(diagnostic, sort_keys=True))
             assert completed == ([0] if failure is None else []), json.dumps(diagnostic, sort_keys=True)
+            assert callback_returned.is_set()
+            if pause_before_notification:
+                assert (directory / 'ledger.json').read_bytes() == ledger_before_release
+            if failure is None:
+                assert sum(e['event'] == 'authority_accepted' and e.get('operation') == 'publish' for e in trace) == 1
+                assert sum(e['event'] == 'reading_saved_emitted' for e in trace) == 1
             assert len(WebObservationStore().page()["events"]) == (2 if failure is None else 1)
             assert len(list((tmp_path / "pending").glob("*.json"))) == (1 if failure == "publish" else 0)
             state = cache.load(0, datetime.fromisoformat(sample("first").collected_at).date())

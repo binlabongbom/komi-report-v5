@@ -1,0 +1,88 @@
+{
+  "original_failure": {
+    "source": "2280afd08094acb0fac4c2db8b81cf5f5ba5fbcf",
+    "run": 47632269986,
+    "case": "test_real_poll_now_only_admits_acknowledged_observations[None]",
+    "observed": "completed=[]; expected=[0]",
+    "historical_worker_snapshot_retained": false
+  },
+  "controlled_windows_reproduction": {
+    "source": "895cda6784234634514c3b2266588e8de4c5574d",
+    "run": 47635175056,
+    "job": 146036544739,
+    "name": "controlled-boundary",
+    "result": {
+      "exit_code": 1,
+      "seconds": 1.29,
+      "log": "controlled-boundary.log"
+    },
+    "witnesses": [
+      {
+        "active": [],
+        "authority_committed": true,
+        "cache_sample_count": 1,
+        "callback_returned": false,
+        "durable_authority_events": 1,
+        "failure": null,
+        "future_outcomes": [
+          {
+            "saved": true
+          }
+        ],
+        "local_observation_events": 2,
+        "paused_before_notification": true,
+        "pending": 0,
+        "probe_calls": 1,
+        "reader_calls": 1,
+        "signals": [],
+        "trace": [
+          {
+            "elapsed_ns": 132415900,
+            "event": "authority_request",
+            "operation": "acquire"
+          },
+          {
+            "elapsed_ns": 132599100,
+            "event": "authority_accepted",
+            "operation": "acquire"
+          },
+          {
+            "elapsed_ns": 132615900,
+            "event": "authority_request",
+            "operation": "next"
+          },
+          {
+            "elapsed_ns": 132700300,
+            "event": "authority_accepted",
+            "operation": "next"
+          },
+          {
+            "elapsed_ns": 168482000,
+            "event": "authority_request",
+            "operation": "publish"
+          },
+          {
+            "elapsed_ns": 209693400,
+            "event": "authority_accepted",
+            "operation": "publish"
+          },
+          {
+            "elapsed_ns": 336286500,
+            "event": "callback_entered"
+          },
+          {
+            "active": [],
+            "elapsed_ns": 336352400,
+            "event": "device_updated_emitted"
+          }
+        ]
+      }
+    ]
+  },
+  "ordinary_windows_diagnostic_runs": {
+    "count": 20,
+    "passed": 20,
+    "closure_evidence_alone": false
+  },
+  "interpretation": "The original wait predicate is demonstrably insufficient. This document does not retroactively reconstruct the original worker state or label the failure flaky."
+}
