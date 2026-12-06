@@ -32,7 +32,12 @@ or release, and only synthetic JSON/XML/log evidence as public Actions artifacts
 Remaining installed gate: on an authorized installed Windows lab, observe actual
 tray availability, X/restore, Exit Keep running/confirm, a Settings-draft cancel,
 and no-tray cancel/confirm with writer ownership and completed/pending readings.
-Correlate persisted readings and stop/drain timestamps across reopen. Code tests
+Correlate persisted readings and stop/drain timestamps across reopen. The
+[same-DB reboot and separate manual Exit sheets](WINDOWS_ACCEPTANCE_KIT.md#same-db-minimizedreboot-evidence-sheet)
+now specify the exact native witnesses and HOLD conditions for app `fc9f410b`,
+including an independently approved console witness when Security-event access
+is unavailable. They do not reuse a reboot result as a manual Exit result.
+Code tests
 do not prove Shell notification availability or that an installed Collector
 continued saving. They do not close boot-before-sign-in, real VM/authority
 handoff, physical printer or customer-snapshot provenance acceptance.

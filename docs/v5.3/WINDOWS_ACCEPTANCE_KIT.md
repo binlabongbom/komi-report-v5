@@ -7,6 +7,12 @@ completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic
 loopback and offscreen evidence, not an installed upgrade, reboot, deployed
 two-host handoff or physical print result.
 
+Current handoff revision: `fc9f410b3a25e7e0e4c645f89c92da9f72a593d5`.
+The original baseline above is historical. The new exact-source integrated run
+includes the latest incomplete-category Excel fix; its actual result is separate
+from this unexecuted native evidence sheet. No installer or runtime is started
+by preparing these notes.
+
 This kit adds documentation and offline evidence tooling. It does not change
 application code/schema/version, build an installer, register/start/stop a task
 or service, launch KOMI, access a vault, connect to a printer, operate a VM, or
@@ -127,6 +133,105 @@ task/boot trigger/version/log leaves an incomplete result (exit 2), never a pass
 Task result codes for an actively running task are recorded without pretending
 they are completion codes. Capture executable and log hashes before/after the
 window under new output filenames; retain all originals.
+
+## Same-DB minimized/reboot evidence sheet
+
+Use this section within the existing acceptance record, not a second checklist
+or an activation instruction. All rows remain **pending installed evidence**.
+Positive collection requires an independently approved, already admitted lab
+writer and exact approved artifact/source mapping. The current candidate's
+default Collector gate is closed. If the task, batch identity/vault or writer
+admission is unavailable, mark HOLD; do not enable a task, override a gate or
+start a second writer to complete this sheet. This code-only preparation grants
+no machine access. Reuse an existing authorized observation, never another
+physical print job or the unresolved AT1 job.
+
+Retain the filled sheet and original artifacts privately. Publish only opaque
+aliases, offset-aware timestamps, counts and hashes; no database, account/SID,
+paths, task XML, device identifiers, event payloads, recordings or credentials.
+Record clock source, UTC offset and uncertainty for every witness. Hash only a
+consistent completed snapshot, not the main file of a live WAL database.
+
+| Window / private field to fill | Observation through the normal installed path | Required comparison; otherwise HOLD |
+| --- | --- | --- |
+| Binding: approved artifact/source, DB alias, owner alias, physical/epoch/account aliases | Independently map desktop and batch task to the same intended DB and account; retain task-contract/native-probe evidence | Exact program/source and DB bindings before/after, no legacy 5.2 path adoption, no overlapping writer; matching schema/path text alone is insufficient |
+| A: minimized save (`pre_shutdown_save_at`, prior sample alias P, committed counts/value/delta) | With a working tray, use X/minimize, not manual Exit; observe a normal collection and restore UI if needed | P is visible from a separate committed read of the same DB/WAL-safe snapshot while UI is minimized; capture source/report totals and private evidence hash before shutdown. A RAM card, Read now completion or running PID is insufficient |
+| B: shutdown and boot (`shutdown_at`, final drain/commit witness, `boot_at`) | Separately authorized operator performs ordinary Windows restart; no KOMI manual Exit in this window | Final writes are accounted for, ownership stays exclusive, and old P is retained. Save boot/session chronology independently; do not reuse shutdown as a manual-Exit result |
+| C: no interactive session (`collector_saved_at`, first post-boot sample alias N) | Already approved boot path, no desktop login or interactive credential prompt; capture real post-commit evidence | A newly durable post-boot observation row N in the same DB, distinct from P, precedes the first actual interactive Sign-in. Identify its real producer/read ID and physical/epoch scope; do not manufacture a meter delta just to create N |
+| D: first Sign-in (`first_signin_at`, witness method/reference/hash) | Record the first actual interactive session, then open the normal UI and inspect a consistent read-only snapshot | Strict `boot_at < collector_saved_at < first_signin_at`, established independently with clock bounds; task/batch logon and merely unlocking/restoring an existing session are not this first-Sign-in proof |
+| E: reopen/replay (P/N counts, Raw/Daily/Report/Excel values) | Same DB and selected dates/device/account; normal reopen and report/export without replaying a physical job | P still occurs exactly once in its original observation scope, N occurs exactly once, reopening adds no duplicate billable delta, quantities and known/unknown money agree. Preserve old totals rather than adding cumulative readings |
+
+`web_observations` identifies durable Web rows by `event_id` and
+`(origin_id, read_id)`. `daily_raw_counter_records` is a per-day/per-field
+aggregate with a uniqueness key, not an append-only poll journal: do not demand
+one new daily row per sample or treat `sample_count` as an independent commit
+witness. Use only the real persistence path for the tested mode. If that mode
+has no independently evidenced new durable row, leave row C unproven instead of
+substituting a modified cache timestamp or a row from another DB.
+
+`observed_at` is the sample time; `recorded_at`, a file mtime or a log line whose
+timestamp was captured before transaction completion is not by itself a commit
+timestamp. Correlate a genuine post-commit witness with a separate committed
+read/WAL-safe snapshot and the same row identity. A row first inspected only
+after Sign-in proves persistence then, not a pre-Sign-in commit. If the available
+producer logs do not establish the post-commit boundary, retain the data but mark
+the timing check HOLD pending an approved independent commit witness. Do not
+add instrumentation or run a new privileged helper under this sheet.
+
+### Approved console witness when Security-event access is unavailable
+
+Keep normal permissions and auditing unchanged. Record the unavailable Security
+event evidence as such; a zero task result or guessed event time is not a
+replacement. The acceptance owner may instead approve a private console-witness
+method **before** the window: a continuous physical/hypervisor console view from
+before reboot through the first interactive session, an independent synchronized
+clock reference, and an identified operator's timestamped session chronology.
+Frame/extract evidence without exposing credentials and retain original evidence
+privately. Record approval reference, witness identity alias, coverage interval,
+clock uncertainty, artifact hash and any interruption in this same sheet.
+
+The console view must be corroborated by independently reviewed coverage of all
+interactive entry paths, including remote or other-account sessions; a visible
+login screen alone does not exclude them. The boot task's batch logon is not an
+interactive Sign-in. A viewer that itself authenticates to the guest changes
+the window and cannot silently count as a pre-login witness. Approval of the
+console method does not approve Collector activation or supply missing DB
+commit evidence. If coverage is discontinuous or another session cannot be
+excluded, keep the first-Sign-in check HOLD and preserve the partial evidence.
+
+Where timestamps are only bounded, prove the latest possible commit precedes
+the earliest possible interactive Sign-in. Do not invent an exact timestamp to
+fill the JSON fields. Leave the machine-checkable case pending until its strict
+timestamp/check requirements can be honestly satisfied; additional private
+witness notes do not change the tool's record format or turn `accepted=false`
+into acceptance.
+
+## Separate manual tray Exit evidence sheet
+
+Perform this as a separate approved window **after** the minimized/reboot case,
+with its own times and artifact references. It does not require another print.
+Use the actual current owner (desktop or background agent), same DB/scope and
+normal tray menu. Confirm tray availability and owner before each choice.
+
+| Deliberate action | Evidence to retain | Required result |
+| --- | --- | --- |
+| Tray Exit -> `เปิดทำงานต่อ` / `Keep running` (default/Escape or explicit choice) | Actual warning/choice, owner and committed sample evidence before/after | No intentional shutdown, same owner retains collection; next authorized observation persists once. Warning cancellation is independent from canceling a Settings-discard prompt |
+| Tray Exit -> `ปิดโปรแกรม` / `Quit application` | Warning accepted, any separate unsaved-Settings choice, in-flight read state and final commit/drain/owner-release times | Exit only after required confirmations; a Settings-discard cancel keeps the app working. On completed Exit, retain final durable samples and prove no worker is writing before ownership is released |
+| Reopen through the normal installed path | Latest completed sample and pending-evidence identities, same DB, Raw/Daily/Report/Excel comparison | Prior completed samples remain exactly once; pending/in-flight reads are explicitly accounted for, not silently declared committed or discarded. No inferred account/usage for the closed interval |
+| Tray unavailable | Actual warning and Keep running/cancel evidence in a separately permitted setup | Window stays accessible when hiding is unavailable; do not change Shell policy or simulate a hidden window to force a pass. If no authorized no-tray setup exists, leave that native row unproven |
+
+A stop request/ACK, disappeared window, empty worker queue, released PID or
+shutdown/reboot result alone does not establish completed commit/drain. Record
+the last confirmed commit, pending evidence disposition and writer-release
+order. If any is unknown, preserve the latest state and HOLD; do not retry Exit
+by killing the process, replace it with an OS reboot, copy an older backup over
+new data or authorize a competing Collector. Use the existing stopped-interval
+warning: reconnection/reopen does not reconstruct attribution for missing time.
+
+These detailed observations support the existing `boot_before_signin`,
+`midnight_restart` and `ui_excel` checks where applicable; manual Exit remains
+independent native evidence. Do not add ad hoc fields to the strict kit JSON or
+attest every check merely because hosted CI is green.
 
 ## Acceptance matrix and expected outcomes
 
