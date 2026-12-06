@@ -45,7 +45,7 @@ UPDATE_RUNTIME_CODE_MARKERS = (
 # Canonical LF permits ordinary Windows checkout line endings, not code changes.
 CLOSED_PILOT_RUNTIME_SHA256 = MappingProxyType({
     "source/app.py": "fe86ce97d1cd6f45ea1824e0ae32f820167878acf700c96f5a18c1b3e16b9b28",
-    "source/ui/settings/page.py": "32af010f1758a2a9998d060010a519f8c63625185e808a838809c9235b8e2014",
+    "source/ui/settings/page.py": "c62dee93b9dd8d7a62a65885ab37486fd85dd2c9d9ee8597f6d09dde94cea5a9",
     "source/services/update_service.py": "db3fe1184a95b999a55e7169b0acc9bf50180454fcc2b19e18d477adbc4489ad",
     "source/services/update_coordinator.py": "a8f66a3a9e874ce4a02b542f2a45b65d6bc5071d3557d25fabc0412661cd5df6",
     "source/ui/update_panel.py": "e4169a6e381fe0c107d16cec8b1be651a60fecc63ac7de0bf13a6f1f727763f7",

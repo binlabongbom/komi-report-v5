@@ -198,6 +198,7 @@ class PageSettingsV5(QWidget):
             'Back up before changing or removing data. Review the check result and confirmation before proceeding.'))
         content = self.fleet_content
         content.autostart_section.apply_language()
+        content.network_section.apply_language()
         content._render_schedule_task_summary(getattr(content.autostart_section, 'registered', None))
         content.schedule_section.refresh_summary()
         content.registration_section.emergency_button.setProperty('i18n_data', True)

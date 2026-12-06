@@ -1051,7 +1051,7 @@ def test_secondary_always_open_selector_restores_and_can_revoke(tmp_path, monkey
         page.peer_sync_mode.setCurrentIndex(page.peer_sync_mode.findData("always"))
         page.peer_sync_authorize_button.click()
         assert fleet_page.pairing_window_status().always_open
-        assert "เปิดตลอด" in page.peer_sync_status.text()
+        assert "เปิดรับเครื่องใหม่ตลอด" in page.peer_sync_status.text()
         page.refresh_from_config(force=True)
         assert page.peer_sync_mode.currentData() == "always"
         page.peer_sync_mode.setCurrentIndex(0)

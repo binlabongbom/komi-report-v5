@@ -42,6 +42,7 @@ class NetworkSection:
         on_cancel: Callable[[], None],
         on_dirty: Callable[[], None],
     ) -> None:
+        self._peer_status = None
         def section_title(thai, english):
             label = QLabel(tr(thai, english))
             label.setStyleSheet(text_styles.label("#123262", font_weight="700", padding="4px 0"))
@@ -158,12 +159,8 @@ class NetworkSection:
         self.peer_sync_status.setAccessibleName("สถานะการอนุญาตรับการตั้งค่า")
         peer_sync_copy.addWidget(peer_sync_title)
         peer_sync_copy.addWidget(self.peer_sync_status)
-        setup_note = QLabel(
-            tr(
-                "เปิดรับสมาชิกตลอดโดยอัตโนมัติ · เครื่องใหม่เลือกเข้ากลุ่มใน Wizard ได้ ไม่ต้องกดเปิดรับซ้ำที่ต้นทาง",
-                "Joining is enabled automatically and stays open. New computers join through the Wizard without repeated approval on this computer.",
-            )
-        )
+        self.peer_sync_note = setup_note = QLabel()
+        setup_note.setProperty('i18n_data', True)
         setup_note.setWordWrap(True)
         peer_sync_copy.addWidget(setup_note)
         peer_sync_layout.addLayout(peer_sync_copy, 1)
@@ -171,6 +168,7 @@ class NetworkSection:
         self.peer_sync_mode.setProperty("i18n_items", True)
         self.peer_sync_mode.addItem("ปิด", "off")
         self.peer_sync_mode.addItem("เปิดตลอด", "always")
+        self.peer_sync_mode.currentIndexChanged.connect(lambda *_: self.apply_language())
         self.peer_sync_mode.setAccessibleName("ระยะเวลาอนุญาตรับการตั้งค่า")
         peer_sync_layout.addWidget(self.peer_sync_mode)
         self.peer_sync_authorize_button = btn(tr("บันทึกสิทธิ์เข้ากลุ่ม", "Save member access"), "outline")
@@ -214,3 +212,31 @@ class NetworkSection:
         self.web_service_enabled.toggled.connect(lambda _checked: on_dirty())
         self.web_port.valueChanged.connect(lambda _value: on_dirty())
         self.web_report_require_password.toggled.connect(lambda _checked: on_dirty())
+
+    def refresh_peer_status(self, status) -> None:
+        self._peer_status = status
+        self.apply_language()
+
+    def apply_language(self) -> None:
+        status = self._peer_status
+        self.peer_sync_status.setProperty('i18n_data', True)
+        self.peer_sync_authorize_button.setProperty('i18n_data', True)
+        self.peer_sync_authorize_button.setText(tr('บันทึกสิทธิ์เข้ากลุ่ม', 'Save member access'))
+        if status is None:
+            self.peer_sync_status.setText(tr('ยังไม่ยืนยันสถานะรับเครื่องใหม่', 'Access for new computers is not confirmed'))
+        elif status.always_open:
+            self.peer_sync_status.setText(tr('ปัจจุบัน: เปิดรับเครื่องใหม่ตลอด · จำค่าหลังเปิดโปรแกรมใหม่',
+                'Current access: open for new computers, including after restart'))
+        elif status.open:
+            self.peer_sync_status.setText(tr('ปัจจุบัน: เปิดรับเครื่องใหม่ · เหลือ {seconds} วินาที',
+                'Current access: open for new computers · {seconds} seconds remaining').format(seconds=status.seconds_remaining)
+                + (tr(' · มีคำขอรับสิทธิ์แล้ว', ' · a request has claimed access') if status.claimed else ''))
+        else:
+            self.peer_sync_status.setText(tr('ปัจจุบัน: ปิดรับเครื่องใหม่', 'Current access: closed for new computers'))
+        self.peer_sync_status.setStyleSheet(text_styles.label('#16875D' if status is not None and status.open else '#64748B', font_weight='700'))
+        changed = status is not None and (self.peer_sync_mode.currentData() == 'always') != status.open
+        self.peer_sync_note.setText((tr('ตัวเลือกยังไม่บันทึก · กดบันทึกสิทธิ์เข้ากลุ่มเพื่อเปลี่ยนการรับเครื่องใหม่',
+            'The choice is not saved. Use Save member access to change access for new computers.') if changed else
+            tr('เลือกค่าแล้วกดบันทึกสิทธิ์เข้ากลุ่มเพื่อเปลี่ยนการรับเครื่องใหม่',
+                'Choose an option and use Save member access to change access for new computers.'))
+            + '\n' + tr('การปิดรับไม่ลบสมาชิกเดิมออกจากกลุ่ม', 'Closing access does not remove existing members from the group.'))

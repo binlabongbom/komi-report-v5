@@ -45,9 +45,10 @@
         "test_next_database_launch.py",
         "test_older_backup_history_ui.py",
         "test_restore_coverage_ui.py",
-        "test_everyday_collector_status.py"
+        "test_everyday_collector_status.py",
+        "test_settings_cross_screen_states.py"
       ],
-      "expected_collected": 411
+      "expected_collected": 419
     },
     {
       "index": 1,

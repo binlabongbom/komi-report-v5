@@ -559,31 +559,7 @@ class PageFleetSettings(QWidget):
         if not hasattr(self, "peer_sync_status"):
             return
         status = pairing_window_status()
-        if status.always_open:
-            self.peer_sync_status.setText(tr(
-                "เปิดตลอด · จำค่าหลังเปิดโปรแกรมใหม่ · กดปิดเพื่อยกเลิกสิทธิ์",
-                "Always open · remembered after restart · switch off to revoke access",
-            ))
-            self.peer_sync_status.setStyleSheet(text_styles.label('#16875D', font_weight='700'))
-            return
-        if status.open:
-            claimed = tr(" · มีเครื่องรับสิทธิ์แล้ว", " · claimed") if status.claimed else ""
-            self.peer_sync_status.setText(
-                tr(
-                    f"เปิดอยู่ · เหลือ {status.seconds_remaining} วินาที",
-                    f"Open · {status.seconds_remaining} seconds remaining",
-                )
-                + claimed
-            )
-            self.peer_sync_status.setStyleSheet(text_styles.label('#16875D', font_weight='700'))
-            return
-        self.peer_sync_status.setText(
-            tr(
-                "ปิดอยู่ · เปิดสิทธิ์บนเครื่องนี้ก่อนให้คอมพิวเตอร์อื่นรับการตั้งค่า",
-                "Closed · Enable access here before another computer receives settings",
-            )
-        )
-        self.peer_sync_status.setStyleSheet(text_styles.label('#64748B'))
+        self.network_section.refresh_peer_status(status)
 
     def _refresh_registration_status(self) -> None:
         runtime = self._registration_service()

@@ -145,8 +145,22 @@ class ScheduleSection:
         try:
             windows = self.values()
         except ValueError:
-            self.schedule.setText(tr('มีค่าตารางเวลาที่ต้องตรวจ · ยังไม่บันทึกหรือเปลี่ยนตารางเดิม เปิดรายละเอียดเพื่อตรวจวันและเวลา',
-                'The draft schedule needs review. The saved schedule is unchanged. Open details to check days and times.'))
+            from database import get_cfg
+            from services.sync_schedule import load_schedule_windows
+            saved = load_schedule_windows(get_cfg('sync_schedule_windows', ''))
+            if saved:
+                previous = tr('ตารางที่บันทึกไว้: {count} ช่วง · {start}–{end}',
+                    'Saved schedule: {count} windows · {start}–{end}').format(count=len(saved),
+                    start=min(w.start for w in saved).strftime('%H:%M'), end=max(w.end for w in saved).strftime('%H:%M'))
+            elif saved == ():
+                previous = tr('ตารางที่บันทึกไว้: ไม่มีช่วงอ่านอัตโนมัติ', 'Saved schedule: no automatic reading windows')
+            else:
+                previous = tr('ยังยืนยันตารางจากค่าบันทึกไม่ได้ · ค่าแนะนำไม่ใช่หลักฐานว่าตัวอ่านกำลังทำงาน',
+                    'The saved schedule is not confirmed. Recommended values do not prove a running collector.')
+            self.schedule.setText(tr('มีค่าตารางเวลาที่ต้องตรวจ · ยังไม่บันทึก ตารางเดิมยังไม่เปลี่ยน',
+                'The draft schedule needs review. It is not saved; the previous schedule is unchanged.')
+                + '\n' + previous + '\n' + tr('เปิดรายละเอียดเพื่อตรวจวันและเวลา หรือกดยกเลิกเพื่อคืนค่าเดิม',
+                    'Open details to check days and times, or use Cancel to restore the previous values.'))
             return
         if windows:
             first_start = min(window.start for window in windows)

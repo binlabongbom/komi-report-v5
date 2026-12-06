@@ -78,6 +78,10 @@ def test_unsaved_autostart_never_claims_running_or_saved_registration(settings, 
         set_language(language); apply_language(settings)
         assert ('running' if language == 'en' else 'กำลังทำงาน') not in fleet.autostart_status.text().lower()
         assert ('not confirmed' if language == 'en' else 'ยังไม่ยืนยัน') in fleet.schedule_task_summary.text()
+        expected = ({False: 'No sign-in entry found', None: 'Sign-in entry could not be checked', True: 'Sign-in entry exists'}
+            if language == 'en' else {False: 'ยังไม่พบรายการเปิดเมื่อเข้าสู่ระบบ', None: 'ยังตรวจรายการเปิดเมื่อเข้าสู่ระบบไม่ได้', True: 'พบรายการเปิดเมื่อเข้าสู่ระบบ'})
+        assert expected[registered] in fleet.schedule_task_summary.text()
+        assert ('pre-sign-in' if language == 'en' else 'ก่อนเข้าสู่ระบบ') in fleet.autostart_section.autostart_note.text()
     assert saved() == before
 
 
