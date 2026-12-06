@@ -1,5 +1,93 @@
 # Integrated 5.3.0 readiness review
 
+## Follow-up full validation: corrected synchronous export
+
+Exact application **f5cf36dbe14916999c3b9c671121e23171084b37**, tree
+`5e0affe342e97eed527242d29c5fd4b8c4f9da06`, isolated branch
+`codex/komi-v5.3-report-export-integrated`. This follow-up is specifically
+requested after the existing 36-case Windows correction check. No application
+code, fixture, case count, schema or default is changed for this full run.
+Only its CI controller is updated to select the approved corrected app SHA.
+
+Before launch, connected GitHub ancestry/diff confirms that the only production
+change since full-run source `786dac3e` is the conditional generation read in
+`source/ui/reports/page.py`: staged pages still use their actual generation;
+synchronous pages use None while retaining the DB/revision/period/language/waste
+context checks. The other differences are the pre-existing full CI definition
+and the reviewed acceptance inventory hash. Core services, database/migrations,
+settings defaults, activation, packaging, Web, trust/signing/update/lab tooling
+and toolchain pins are unchanged. Schema remains 35 and runtime gates remain
+closed. The strict protected inventory at this frozen source remains
+`4b8796565d28cd41e68f5ef576380e010992f878c0c354647f3e756c325bc380`.
+
+Single exact-source full run, attempt 1:
+[47658169075](https://github.com/binlabongbom/komi-report-v5/actions/runs/47658169075),
+CI-only controller `2ea74dd5cd2f027b0fef013fd39e5bfa2f8b0ff5`.
+The full plan is unchanged: 319 non-release desktop files / 3,714 cases,
+canonical-LF plan SHA-256
+`6ffaf0c8d35b0d9f4c93a0e9003983388e8b1a3f8dc2b2780ffa88d43f9d8f85`.
+Exact app/tree, reviewed file diff, clean tree, unchanged core/defaults and full
+file/case union are checked by the same gates; no omission or expected failure
+is introduced. Existing Linux-only skip and five release/packaging-file
+exclusions remain explicit. The 16-node metadata selection is preflight-only.
+All Python steps compile and the Linux Bash aggregation passed syntax checks
+before launch. Only this validation workflow matches the changed path; scoped,
+audit, installer/build/deployment workflows are not triggered.
+
+**PASS for the exact corrected app source.** All 13 jobs succeeded in this
+single run, including [completeness job 146116698823](https://github.com/binlabongbom/komi-report-v5/actions/runs/47658169075/job/146116698823).
+The strict union verifies 319 files / 3,714 unique cases executed with no missing,
+unexpected or repeated node/shard, all on `f5cf36db`: **3,713 passed / 0 failed /
+1 skipped**, plus **29 passed subtests**. No expected failure or suppression was
+added. The only skip is
+`test_windows_boot_collector.py::test_real_cli_entry_refuses_unsupported_os_without_creating_database`,
+reason **Linux failure path only; Windows uses SID/vault checks**. This skip
+proves nothing about installed Windows boot; the native PowerShell fixture in
+root acceptance ran and passed.
+
+| Same-head suite | Actual Windows result |
+| --- | --- |
+| Full non-release Desktop / 8 shards | 3,713 passed, 0 failed, 1 documented skip; 29 passed subtests |
+| Web | 22 passed (security 10, numeric/date 4, report users 8), TypeScript passed |
+| Root acceptance | 110 passed, no skip; synthetic read-only CLI/PowerShell evidence |
+| Reviewed metadata-only nodes | 16 passed, no skip; no installer or package build |
+| Changed UI at Qt 125% | 47 passed, no skip; native_DPI_proven=false |
+| Existing completion/fencing gate | 33 passed, no skip; native_installed_proven=false |
+
+The extra scopes overlap desktop cases and are not added to a grand total.
+Desktop shards 0–7 collected respectively 419 / 439 / 488 / 468 / 440 / 423 /
+616 / 421 cases. Shard 3 contains the single documented skip; all others pass
+without a skip or failure. The existing synchronous clicked-Export regression
+that failed at `786dac3e` is unchanged and now passes within shard 7's 421 cases.
+The staged Users/A–B/Save As/workbook checks pass within shard 1's 439 cases and
+the 125% UI selection. This confirms both report constructor paths in the same
+full source, not only the earlier 36-case scoped result.
+
+The preflights retain source version 5.3.0/schema 35, clean state,
+installer_built=false, production_go=false, native_installed_uat_proven=false
+and release_decision=HOLD. Unified readiness still rejects missing real public
+issuer input (`authorized_public_issuer_bundle_required`). A source-only closed
+profile's metadata readiness is not authorization or proof of an actual build.
+Collector/authority/default Update activation stays closed. This full validation
+closes the corrected-source regression check; private-build and installed/field
+gates below remain HOLD. Only CI/docs changed in this follow-up task.
+
+
+The prior failed source/run and independent no-rerun completeness audit below
+remain historical evidence. The scoped 36-case result alone is not relabeled as
+this full result. Both constructor paths are covered in the full plan: the
+existing clicked Export regression in `test_history_v5_current.py` uses the
+synchronous constructor; the real Users date/late-result/Save As and workbook
+checks in `test_everyday_report_context.py` use staged pages. Qt and workbook
+checks use disposable synthetic data, not customer or installed data.
+
+Installed gates remain separate: approved private build/trust/access inputs,
+side-by-side legacy-source identity and WAL-safe copies, maintenance handoff,
+same-DB commit before interactive Sign-in and legacy writer exclusion afterward,
+real enrolled Roaming authority/two-host rejoin, native Windows/Excel/DPI/tray
+checks, independently confirmed physical jobs and five-day acceptance. No VM,
+printer, installer, signing, deployment or main merge is performed by this run.
+
 ## Full validation after report-context / Save As fix
 
 Exact app **786dac3e3aaeaff294f50bd7aab2b35bba511eff**, tree
@@ -89,9 +177,10 @@ Windows exact corrected source: **36 passed / 0 failed / 0 skipped** in
 controller `147027b72fb13b539cf3a1babdad1a1d94e0741e`.
 This ran only the original failing node, the existing inventory node, and the
 34 context/export cases, in isolated synthetic homes. No full suite was rerun.
-**The corrected SHA has no same-head full PASS yet.** Results from the failed
-full source and the corrected narrow source must not be combined into one green
-full result or used as private-build approval.
+**At that scoped checkpoint the corrected SHA had no same-head full PASS.**
+The later exact-source follow-up above now supplies its first full result.
+Results from the failed full source and the corrected narrow source were not
+combined into one green result and do not supply private-build approval.
 
 ### Read-only completeness audit of the original failed run
 
