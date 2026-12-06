@@ -293,6 +293,7 @@ def test_settings_backup_and_restore_buttons_keep_5_3_snapshot_separate(tmp_path
     import database
     from PyQt6.QtWidgets import QFileDialog, QMessageBox
     from ui.settings.legacy import PageSettings
+    monkeypatch.setattr(PageSettings, '_confirm_database_restore', lambda *a: 'use')
     from services.side_by_side import require_owned_database
     from runtime_config import load_runtime_settings
     active = Path(database.get_db_path())
@@ -348,6 +349,7 @@ def test_settings_refuses_raw_parent_alias_before_normalization(tmp_path, monkey
     import database
     from PyQt6.QtWidgets import QFileDialog, QMessageBox
     from ui.settings.legacy import PageSettings
+    monkeypatch.setattr(PageSettings, '_confirm_database_restore', lambda *a: 'use')
     old = tmp_path/'synthetic-old-custom-data'
     old.mkdir()
     (old/'keep.txt').write_bytes(b'unchanged synthetic source')
@@ -410,6 +412,7 @@ def test_settings_never_reports_current_database_as_a_new_backup(tmp_path, monke
     import database
     from PyQt6.QtWidgets import QFileDialog, QMessageBox
     from ui.settings.legacy import PageSettings
+    monkeypatch.setattr(PageSettings, '_confirm_database_restore', lambda *a: 'use')
     previous = Path(database.get_db_path())
     active = database.copy_database_for_first_run(tmp_path/'active.db')
     database.set_db_path(active)

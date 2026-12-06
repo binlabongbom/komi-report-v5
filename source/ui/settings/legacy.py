@@ -922,6 +922,14 @@ class PageSettings(QWidget):
         )
         if not source:
             return
+        from services.restore_coverage import review_restore, review_still_matches
+        review = review_restore(active, Path(source))
+        choice = self._confirm_database_restore(review)
+        if choice == "import":
+            self._open_restore_copy_review()
+            return
+        if choice != "use" or not review.selectable:
+            return
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         default = active.with_name(f"{active.stem}-restored-{stamp}.db")
         target, _ = QFileDialog.getSaveFileName(
@@ -936,6 +944,14 @@ class PageSettings(QWidget):
             destination = self._database_filename(target)
             inspect_database(Path(source))
             copy_database_for_first_run(destination, snapshot_source=Path(source))
+            if not review_still_matches(review, active, destination):
+                QMessageBox.warning(self, tr("ยังไม่เปลี่ยนฐานข้อมูล", "Database selection unchanged"), tr(
+                    "หลักฐานเปลี่ยนหลังตรวจ หรือสำเนาใหม่ตรวจซ้ำไม่ได้ ยังไม่เปลี่ยนฐานที่จะใช้ครั้งถัดไป "
+                    "โปรดตรวจใหม่ผ่านนำเข้าจากสำเนา สำเนาใหม่ที่สร้างไว้ยังไม่เปิดใช้",
+                    "Evidence changed after review or the new copy could not be rechecked. The next-start database is unchanged. "
+                    "Review again through Import a copy; the newly created copy remains inactive.",
+                ))
+                return
             self._persist_next_database(destination)
         except (OSError, ValueError) as error:
             QMessageBox.warning(
@@ -950,6 +966,22 @@ class PageSettings(QWidget):
             f"ตรวจสอบและสร้างสำเนาแล้ว:\n{destination}\n\n"
             "จะเริ่มใช้เมื่อปิดและเปิดโปรแกรมครั้งถัดไป",
         )
+
+    def _confirm_database_restore(self, review):
+        from ui.restore_coverage import confirm_restore
+        return confirm_restore(self, review)
+
+    def _open_restore_copy_review(self):
+        # Same existing dialog/admission as Reports; no alternate migration or
+        # installed-provenance shortcut, and no guessed source/provenance path.
+        view = getattr(self, "_restore_copy_review", None)
+        if view is None:
+            from ui.copy_import import CopyImportDialog
+            view = self._restore_copy_review = CopyImportDialog(self)
+            view.finished.connect(lambda _result: setattr(self, "_restore_copy_review", None))
+        view.show()
+        view.raise_()
+        view.activateWindow()
 
     def _refresh_db_path_label(self):
         """Show the database used now and a different next-start path explicitly."""

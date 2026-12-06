@@ -169,6 +169,10 @@ def test_explicit_settings_restore_selects_old_three_separately_and_keeps_confir
     from services.reconciliation import reconcile_web_counters
     from ui.settings.legacy import PageSettings
 
+    # This older contract models the operator's explicit independent/snapshot
+    # choice. The coverage-dialog tests separately exercise Keep as default.
+    monkeypatch.setattr(PageSettings, "_confirm_database_restore", lambda *a: "use")
+
     DeviceConfigRepository().replace_all([DeviceConfig(0, "Fixture", "fixture-0.invalid", serial="FIXTURE-0")])
     database.set_cfg("waste_paper_pct", "0")
     PricingRepository().set_prices(0, date(2026, 8, 1), PriceList(a3_color=8, a3_bw=2, a4_color=4, a4_bw=1))

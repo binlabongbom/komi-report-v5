@@ -177,15 +177,14 @@ older backup creates a **new three-page copy** and selects it for next startup;
 the current ten-page DB and both original backup files remain intact. Choosing
 the actual newer backup instead creates a separate ten-page copy. This is an
 explicit snapshot selection, **not** automatic forward recovery or a merge.
-Settings currently does not compare selected-backup freshness with the latest
-confirmed report. Thus selecting an old snapshot can still display only three
+At source `72e980fe`, Settings did not compare selected-backup coverage with the
+latest confirmed report. Thus selecting an old snapshot could display only three
 on next startup; preserving the original file is not proof that the selected
 report retains ten. If all later records/archives are missing, the remaining
 seven pages are unprovable. Retain the newer file, inspect both copies and use
 actual later evidence; never compensate from today's meter or infer charges.
-An automatic freshness/cutover admission rule for this manual path remains a
-separate unresolved product gate; this test-only slice does not invent one or
-activate a Collector.
+The follow-up below adds a default-Keep coverage review. Automatic forward
+recovery and a writer-excluded cutover remain separate product gates.
 
 Auto Update recovery has a stronger existing guard. Its six focused tests
 `test_real_recovery_entry_preserves_ten_pages_after_final_collector_commit`
@@ -211,8 +210,9 @@ callable, preserving its literal bytes. New tests parse the actual saved TOML,
 reload both selected paths, retain unrelated config keys and exercise the
 second Settings restore against the real report reader. Defaults, namespace
 ownership, schema 35 and financial policy remain unchanged. This fixes path
-persistence, **not** the unresolved manual-backup freshness/forward-recovery
-gate described above. Installed Windows acceptance remains outstanding.
+persistence; the subsequent coverage-review warning is described below, while
+automatic forward recovery remains unavailable. Installed Windows acceptance
+remains outstanding.
 
 The targeted follow-up
 [47609903451](https://github.com/binlabongbom/komi-report-v5/actions/runs/47609903451)
@@ -224,6 +224,64 @@ were matched between the local checkout and GitHub. The production delta from
 the full-suite source is the single replacement callback above. No new full
 suite was run for this bounded fix; the earlier 3580/1 full result belongs to
 `cbd16993`. These are synthetic/offscreen checks, not installed recovery/UAT.
+
+## Settings snapshot coverage review: current database is the default choice
+
+Settings > advanced > Restore Backup now reads consistent SQLite snapshots of
+the current DB and selected owned 5.3 backup before offering a next-start change.
+It reuses the existing conservative historical endpoint/report reader and
+verified archive checks. Comparison never writes either input database and
+includes committed WAL rows. This is not installed provenance, an age ranking,
+whole-backup completeness, billing approval or a Collector cutover receipt.
+
+The plain-text TH/EN dialog distinguishes:
+
+- Currently confirmed observed intervals that the selected same device/account
+  stream does not cover. It lists machine, account type/ID and the Bangkok time
+  range that may be absent after restart. The three/ten fixture identifies the
+  seven-page second interval separately for device and Account Track `007`;
+  these are distinct scopes, never an additive charge.
+- Coverage of the comparable original intervals. This does not assert that all
+  imported files, historical data, credentials or calendar days are complete.
+- Incomparable devices, account types, ambiguous observations, unknown epochs,
+  resets or missing original evidence. No older/newer conclusion is invented.
+- Unreadable, unverified or unsupported evidence, including inspection limits.
+  Direct selection is unavailable; the existing Import a copy dialog is offered.
+
+**Keep current database** is the default and Escape/Enter cancel without creating
+a destination or changing existing next-start configuration. The operator may
+open the existing **Import a copy** flow without selecting/activating its output.
+For readable owned snapshots, an explicit, distinctly labelled choice remains
+available: choose the checked copy, knowingly choose the copy with missing
+intervals, or intentionally choose an independent database when comparison is
+not established. Namespace ownership and the existing copy service still apply.
+There is no inferred repair, merge, overwrite, historical charge or automatic
+choice of the newest-looking filename. Choosing a known old snapshot remains
+possible only through that explicit missing-interval choice; it still contains
+its own three pages, not reconstructed ten.
+
+After the new separate copy is created, both evidence fingerprints are read
+again against the current DB and the actual created copy before configuration
+is saved. A new commit or changed evidence since review leaves configuration
+untouched and the created copy inactive, with guidance to review again. This
+fresh recheck is point-in-time: it does not lock writers, stop services or close
+the interval between the last read and a later application restart. Collection
+may still advance afterward. A real cutover requires the separate admitted
+writer-exclusion/stop-and-drain evidence and is not enabled here.
+
+Synthetic checks include the genuinely older copy touched today (and with a
+misleading future mtime), matching coverage despite misleading names, another
+printer B observed later than A without concealing A's missing interval, same
+slot/ID `007` across different printer or user/track types, unknown/reset/epoch
+and conflicting same-time evidence, read-only WAL comparison, native TH/EN
+cancel/default/explicit choices, reuse of Import a copy and a current commit
+while the review is open. Inspection is bounded to 32 scopes and 366 days per
+scope; unsupported or excessive evidence is reported unverified, not truncated
+into a successful completeness claim. The path fix at `72e980fe`, schema 35,
+activation/default settings and original databases/backups are retained. Existing
+configuration is unchanged on cancellation; only the explicit accepted choice
+may update its next-start path.
+These are offscreen fixture checks, not an installed recovery or physical UAT.
 
 ## Prompt and numeric/date fixture review at cbd16993
 
