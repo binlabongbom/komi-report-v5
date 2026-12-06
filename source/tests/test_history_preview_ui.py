@@ -219,6 +219,8 @@ def test_native_zero_is_not_an_unavailable_counter(copied, monkeypatch, missing)
         preview(dialog)
         assert dialog.table.item(0, 3).text() == ("—" if missing else "0")
         assert dialog.table.item(0, 4).text() == ("ข้อมูลไม่พอ" if missing else "คำนวณใหม่ได้")
+        assert ("ค่าต้น —" in dialog.evidence_summary.text()) == missing
+        assert not dialog.evidence.isVisible()
 
 
 @pytest.mark.parametrize("language", ("th", "en"))
@@ -241,6 +243,7 @@ def test_missing_original_records_show_guidance_without_hiding_native_evidence_o
         assert [dialog.table.item(1, c).text() for c in (2, 3)] == ["3", "—"]
         assert dialog.table.item(1, 4).text() == ("ข้อมูลไม่พอ" if language == "th" else "Insufficient evidence")
         expected = "ตรวจสำเนาหรือ archive เดิม" if language == "th" else "check the original copy or archive"
+        assert expected in dialog.evidence_summary.text() and not dialog.evidence.isVisible()
         assert expected in dialog.evidence.toPlainText()
         assert original_evidence in dialog.evidence.toPlainText() and dialog.evidence.isReadOnly()
         assert saved.rows[1].new_value is None

@@ -2,10 +2,12 @@
 
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from datetime import timedelta
+import json
 from pathlib import Path
 from threading import Event
 
 from PyQt6.QtCore import QDate, QTimer, Qt
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -14,6 +16,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,7 +37,10 @@ from services import history_preview_model as model
 from services.import_preview import PreviewBlocked, relative_name
 from ui.numeric_inputs import NumericDateEdit
 from ui.resource_cleanup import close_executor_with
+from ui.review_components import labeled_control, technical_details
 from ui.styles import text as text_styles
+from ui.styles import reports as report_styles
+from ui.styles.history_preview import dialog_qss
 from ui.styles.tokens import C_TEXT2, F_MD
 from widgets import fnt
 
@@ -175,16 +181,77 @@ def count_text(value):
     return f"{int(value):,}" if value % 1 == 0 else f"{value:,}"
 
 
+def evidence_summary_text(record):
+    """Readable facts from the bounded model; raw values remain technical text."""
+    from services.history_preview import stamp
+
+    body = json.loads(record.evidence_text)
+    lines = []
+    counters = [f"{tr(*label)} {count_text(model.number(body[key]))}" for key, label in (
+        ('opening', ('ค่าต้น', 'Opening')), ('closing', ('ค่าปลาย', 'Closing')),
+    ) if key in body]
+    if counters:
+        lines.append('  →  '.join(counters))
+    observed = []
+    for key in ('observed_start', 'observed_end'):
+        try:
+            observed.append(stamp(body.get(key)).strftime('%d/%m/%Y %H:%M:%S'))
+        except (ValueError, TypeError, OverflowError):
+            observed.append(None)
+    if all(observed):
+        lines.append(tr('ช่วงหลักฐาน', 'Observed interval') + ': ' + ' – '.join(observed) + ' (+07:00)')
+    else:
+        lines.append(tr('ยังไม่มีช่วงเวลาที่ตรวจยืนยันได้', 'An observed interval is not verified'))
+    if type(body.get('evidence')) is list:
+        lines.append(tr('หลักฐานอ้างอิง {count} รายการ', '{count} evidence references').format(count=len(body['evidence'])))
+    # Keep long diagnostic lists in the existing explicit technical disclosure.
+    for code in record.reasons[:2]:
+        lines.append(reason_text(code))
+        if code in REVIEW_STEPS:
+            lines.append(tr(*REVIEW_STEPS[code]))
+    if len(record.reasons) > 2:
+        lines.append(tr('มีเหตุผลเพิ่มเติมในรายละเอียดทางเทคนิค', 'More reasons are available in technical details'))
+    return '\n'.join(lines)
+
+
+def _paint_chevron(widget):
+    # Same native QPainter pattern used by Setup controls, kept local here.
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(QPen(QColor(report_styles.SLATE if widget.isEnabled() else report_styles.MUTED), 1.6))
+    x, y = widget.width() - 15, widget.height() / 2
+    shape = QPainterPath()
+    shape.moveTo(x - 4, y - 2)
+    shape.lineTo(x, y + 2)
+    shape.lineTo(x + 4, y - 2)
+    painter.drawPath(shape)
+    painter.end()
+
+
+class _ScopeCombo(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        _paint_chevron(self)
+
+
+class _ScopeDate(NumericDateEdit):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        _paint_chevron(self)
+
+
 class HistoryPreviewDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("historical_usage_preview")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setFont(fnt(F_MD))
+        self.setStyleSheet(dialog_qss())
         self.setModal(False)
         self.resize(1060, 760)
         self.setMinimumSize(720, 620)
         self._texts = []
+        self._field_labels = []
         self.checked = self.view = self.future = None
         self._generation = 0
         self._closed = False
@@ -220,6 +287,14 @@ class HistoryPreviewDialog(QDialog):
         button.setAutoDefault(False)
         button.clicked.connect(handler)
         return button
+
+    def _field(self, widget, thai, english):
+        host = labeled_control(widget, thai, english)
+        label = host.findChild(QLabel)
+        label.setObjectName('history_field_label')
+        self._authored(label, thai, english)
+        self._field_labels.append((widget, label))
+        return host
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -291,32 +366,36 @@ class HistoryPreviewDialog(QDialog):
         reviewed_layout.addWidget(self.reviewed_path, 1)
         reviewed_layout.addWidget(self.change_copy_button)
         layout.addWidget(self.reviewed_panel)
-        selection = QHBoxLayout()
-        self.printers = QComboBox()
-        self.accounts = QComboBox()
+        controls = QWidget()
+        controls.setObjectName('history_scope_controls')
+        selection = QGridLayout(controls)
+        selection.setContentsMargins(14, 12, 14, 14)
+        selection.setHorizontalSpacing(14)
+        selection.setVerticalSpacing(10)
+        for column in range(4):
+            selection.setColumnStretch(column, 1)
+        self.printers = _ScopeCombo()
+        self.accounts = _ScopeCombo()
         self.printers.setMinimumContentsLength(14)
         self.accounts.setMinimumContentsLength(12)
         self.printers.currentIndexChanged.connect(self._printer_changed)
         self.accounts.currentIndexChanged.connect(self._scope_changed)
-        selection.addWidget(self._plain("เครื่อง", "Printer"))
-        selection.addWidget(self.printers, 1)
-        selection.addWidget(self._plain("บัญชี / ตัวนับ", "Account / counter"))
-        selection.addWidget(self.accounts, 1)
-        layout.addLayout(selection)
-        dates = QHBoxLayout()
-        self.start_date, self.end_date = NumericDateEdit(), NumericDateEdit()
+        selection.addWidget(self._field(self.printers, 'เครื่อง', 'Printer'), 0, 0, 1, 2)
+        selection.addWidget(self._field(self.accounts, 'บัญชี / ตัวนับ', 'Account / counter'), 0, 2, 1, 2)
+        self.start_date, self.end_date = _ScopeDate(), _ScopeDate()
         for editor in (self.start_date, self.end_date):
             editor.setCalendarPopup(True)
             editor.setMinimumWidth(135)
             editor.dateChanged.connect(self._dates_changed)
         self.preview_button = self._button("เปิดตัวอย่าง", "Open preview", self.preview)
-        dates.addWidget(self._plain("จากวันที่", "From"))
-        dates.addWidget(self.start_date)
-        dates.addWidget(self._plain("ถึงวันที่", "To"))
-        dates.addWidget(self.end_date)
-        dates.addStretch()
-        dates.addWidget(self.preview_button)
-        layout.addLayout(dates)
+        self.preview_button.setObjectName('history_preview_open')
+        for editor in (self.printers, self.accounts, self.start_date, self.end_date):
+            editor.setMinimumHeight(42)
+            editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        selection.addWidget(self._field(self.start_date, 'จากวันที่', 'From'), 1, 0)
+        selection.addWidget(self._field(self.end_date, 'ถึงวันที่', 'To'), 1, 1)
+        selection.addWidget(self.preview_button, 1, 2, 1, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(controls)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setTextVisible(False)
@@ -343,12 +422,24 @@ class HistoryPreviewDialog(QDialog):
         self.table.verticalHeader().setVisible(False)
         self.table.itemSelectionChanged.connect(self._show_evidence)
         results_layout.addWidget(self.table, 1)
-        self.evidence_label = self._plain(
-            "หลักฐานของรายการที่เลือก (ข้อความอ่านอย่างเดียว)", "Selected row evidence (read-only text)"
-        )
-        results_layout.addWidget(self.evidence_label)
-        self.evidence = QPlainTextEdit()
-        self.evidence.setReadOnly(True)
+        self.evidence_card = QWidget()
+        self.evidence_card.setObjectName('history_evidence_card')
+        evidence_layout = QVBoxLayout(self.evidence_card)
+        evidence_layout.setContentsMargins(14, 10, 14, 10)
+        evidence_layout.setSpacing(4)
+        self.evidence_label = self._plain('สรุปหลักฐานของรายการที่เลือก', 'Selected evidence summary')
+        self.evidence_label.setFont(fnt(F_MD, True))
+        self.evidence_summary = self._plain()
+        self.evidence_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        evidence_layout.addWidget(self.evidence_label)
+        evidence_layout.addWidget(self.evidence_summary)
+        results_layout.addWidget(self.evidence_card)
+        self.technical = technical_details('', self)
+        self.technical.setObjectName('history_technical')
+        self._authored(self.technical.toggle, 'รายละเอียดทางเทคนิค', 'Technical details')
+        self.technical_copy = self.technical.content.findChild(QPushButton)
+        self._authored(self.technical_copy, 'คัดลอกหลักฐาน', 'Copy evidence')
+        self.evidence = self.technical.content.findChild(QPlainTextEdit)
         self.evidence.setProperty("i18n_data", True)
         self.evidence.setMaximumHeight(100)
         self._authored(
@@ -357,7 +448,7 @@ class HistoryPreviewDialog(QDialog):
             "Select a row for endpoints and evidence fingerprints",
             "setPlaceholderText",
         )
-        results_layout.addWidget(self.evidence)
+        results_layout.addWidget(self.technical)
         self.export_scope = self._plain()
         results_layout.addWidget(self.export_scope)
         self.draft_path = QLineEdit()
@@ -376,6 +467,17 @@ class HistoryPreviewDialog(QDialog):
         self.close_button = self._button("ปิด", "Close", self.reject)
         footer.addWidget(self.close_button)
         layout.addLayout(footer)
+        scope_controls = (self.printers, self.accounts, self.start_date, self.end_date)
+        for editor in scope_controls:
+            editor.ensurePolished()
+        control_height = max(44, *(editor.sizeHint().height() + 2 for editor in scope_controls))
+        for editor in scope_controls:
+            editor.setFixedHeight(control_height)
+        order = (self.printers, self.accounts, self.start_date, self.end_date, self.preview_button,
+                 self.table, self.evidence_summary, self.technical.toggle, self.evidence,
+                 self.technical_copy, self.export_button, self.cancel_export_button, self.close_button)
+        for previous, following in zip(order, order[1:]):
+            self.setTabOrder(previous, following)
 
     def choose_copy(self):
         selected = QFileDialog.getExistingDirectory(self, tr("เลือกโฟลเดอร์สำเนา", "Choose copy folder"))
@@ -416,11 +518,14 @@ class HistoryPreviewDialog(QDialog):
         self._shown_context = None
         self.table.setRowCount(0)
         self.evidence.clear()
+        self.evidence_summary.clear()
+        self.technical.text = ''
+        self.technical.toggle.setChecked(False)
         self.draft_path.clear()
         self._show_result_widgets(False)
 
     def _show_result_widgets(self, visible):
-        for widget in (self.table, self.evidence_label, self.evidence, self.export_scope):
+        for widget in (self.table, self.evidence_card, self.technical, self.export_scope):
             widget.setVisible(visible)
         self.draft_path.setVisible(visible and bool(self.draft_path.text()))
 
@@ -431,7 +536,8 @@ class HistoryPreviewDialog(QDialog):
         busy = self._busy() or self._closed or self._choosing_export
         self.source_panel.setVisible(self.checked is None)
         self.reviewed_panel.setVisible(self.checked is not None)
-        self.reviewed_path.setText(self.root_path.text())
+        self.reviewed_path.setText(Path(self.root_path.text()).name)
+        self.reviewed_path.setAccessibleDescription(self.root_path.text())
         self.change_copy_button.setEnabled(not busy)
         if self.checked:
             self.copy_summary.setText(
@@ -809,8 +915,10 @@ class HistoryPreviewDialog(QDialog):
     def _show_evidence(self):
         row = self.table.currentRow()
         text = ""
+        summary = tr('เลือกรายการเพื่อดูสรุปหลักฐาน', 'Select a row to review its evidence')
         if self.view and 0 <= row < len(self.view.rows):
             record = self.view.rows[row]
+            summary = evidence_summary_text(record)
             text = record.evidence_text
             if record.reasons:
                 guidance = "\n".join(
@@ -822,11 +930,15 @@ class HistoryPreviewDialog(QDialog):
                     + tr("ข้อมูลหลักฐานเดิม (อ่านอย่างเดียว)", "Original evidence data (read-only)") + "\n" + text
                 )
         self.evidence.setPlainText(text)
+        self.technical.text = text
+        self.evidence_summary.setText(summary)
 
     def _apply_i18n_visibility(self, _language):
         self.setWindowTitle(tr(*TITLE))
         for widget, setter, labels in self._texts:
             getattr(widget, setter)(tr(*labels))
+        for field, label in self._field_labels:
+            field.setAccessibleName(label.text())
         if self.checked:
             self.copy_summary.setText(
                 tr("สำเนาที่ตรวจแล้ว · {version}", "Checked copy · {version}").format(version=self.checked.version)

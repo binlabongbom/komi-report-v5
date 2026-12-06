@@ -467,6 +467,32 @@ unchanged. Both summary flags `launch_freshness_proven` and
 `installed_acceptance_proven` remain false. A docs-only handoff after the tested
 revision changes neither runtime nor those conclusions.
 
+## Historical preview presentation review
+
+Reports > Review historical usage retains its checked-copy admission,
+scope/date selection, comparison model and explicit review-draft export.
+Presentation changes are confined to this dialog: shared report palette,
+thin neutral borders, labels above equally sized controls, visible keyboard
+focus/disabled states and flat read-only path text. The checked-copy name is
+shown compactly; its full location remains in the existing copy selection.
+
+Default evidence is a selectable plain-text summary of retained endpoints,
+offset-aware observation times and reference count, with existing review
+guidance where applicable. Unknown endpoints remain unavailable, never zero.
+The existing TechnicalDetails component retains the original evidence text
+and copy function behind an explicit collapsed keyboard-operable disclosure.
+No raw HTML/paths are interpreted and no data is reloaded on language changes.
+TH/EN, empty/insufficient evidence, ID `007`, keyboard traversal, repeated
+preview/export and source preservation use the existing synthetic fixtures.
+
+Cloud Qt offscreen captures and hosted Windows interaction tests cannot attest
+native installed DPI or ClearType. At installed UAT, inspect Prompt marks and
+focus/calendar/dropdown behavior at 100%, 125%, 150% and the supported small
+display with the same synthetic comparison; confirm all actions remain visible
+and raw evidence remains selectable after opening Technical details. Compare
+the draft quantities with the unchanged preview. No global stylesheet, schema,
+source/counter/billing/export rule or collection/update default is changed.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old
