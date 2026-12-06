@@ -705,14 +705,19 @@ def _operation_cost(
     if not category_field or not all(_cost_available(record) for record in records):
         return None
     costs_by_day: defaultdict[date, float] = defaultdict(float)
+    unavailable_days = set()
     for cost in costs:
+        if not cost.available or abs(cost.unallocated) > 0.001:
+            unavailable_days.add(cost.record_date)
         costs_by_day[cost.record_date] += float(getattr(cost, category_field, 0.0) or 0.0)
     amount = 0.0
     for record in records:
         category_usage = _combined(record, category_field)
         operation_usage = _combined(record, operation_field)
         if category_usage > 0 and operation_usage > 0:
-            if record.period_start not in costs_by_day:
+            # A known manual total is not proof of its B&W/color split. Keep
+            # missing allocation distinct from zero and from a partial sum.
+            if record.period_start not in costs_by_day or record.period_start in unavailable_days:
                 return None
             amount += costs_by_day[record.period_start] * operation_usage / category_usage
     return round(amount, 2)
