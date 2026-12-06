@@ -1,4 +1,4 @@
-name: V5.3 late report result and Excel exact ac14523a
+name: V5.3 late report result and Excel exact c6d5ba25
 'on':
   push:
     branches:
@@ -8,7 +8,7 @@ name: V5.3 late report result and Excel exact ac14523a
 permissions:
   contents: read
 env:
-  APP_SOURCE_SHA: ac14523a084354b9675921e13a02bc7e4187319d
+  APP_SOURCE_SHA: c6d5ba255364aa40d95883a6a9cf60acbabbabff
   PYTHONUTF8: '1'
   PYTHONDONTWRITEBYTECODE: '1'
   QT_QPA_PLATFORM: offscreen
@@ -33,13 +33,13 @@ jobs:
 
         assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA'']
 
-        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''91b62d4af35102bbc69f661d418cf716e76b901a''
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''7355c85b35e9ea4304cedbbe62b9fe127f7f41dc''
 
         assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip()
 
         paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''HEAD^'',''HEAD''],text=True).splitlines())
 
-        assert paths=={''source/ui/reports/page.py'',''source/tests/test_everyday_report_context.py'',''tools/ci/integration_candidate_plan.json''},paths
+        assert paths=={''source/tests/test_everyday_report_context.py''},paths
 
         subprocess.run([''git'',''diff'',''--exit-code'',''HEAD^'',''HEAD'',''--'',''source/services'',''source/database.py'',''source/runtime_config.py'',''source/config.py'',''source/migrations.py'',''packaging'',''web''],check=True)
 
@@ -53,6 +53,9 @@ jobs:
 
 
         subprocess.run([''git'',''merge-base'',''--is-ancestor'',''fdfb2ee96885a3e4517ea474a222b2132d76d8dd'',''HEAD''],check=True)
+
+
+        subprocess.run([''git'',''diff'',''--exit-code'',''ac14523a084354b9675921e13a02bc7e4187319d'',''HEAD'',''--'',''source/ui/reports/page.py'',''source/services''],check=True)
 
         '
     - name: Install locked validation dependencies
