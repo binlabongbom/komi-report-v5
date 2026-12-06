@@ -2656,9 +2656,9 @@ class SetupWizardV5(QDialog):
         dialog.setMinimumWidth(520)
         dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         layout = QVBoxLayout(dialog)
-        title = QLabel(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
-        title.setFont(fnt(F_XL, True))
-        layout.addWidget(title)
+        self.registration_title = QLabel(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
+        self.registration_title.setFont(fnt(F_XL, True))
+        layout.addWidget(self.registration_title)
         self.registration_progress = QProgressBar()
         self.registration_progress.setRange(0, 0)
         self.registration_progress.setTextVisible(False)
@@ -2698,6 +2698,7 @@ class SetupWizardV5(QDialog):
         self._registration_in_progress = True
         self.next_button.setEnabled(False)
         dialog = self._registration_dialog_ui()
+        self.registration_title.setText(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
         self.registration_progress.setVisible(True)
         self.registration_progress.setRange(0, 0)
         self.registration_result_copy.setStyleSheet(text_styles.label('#334155'))
@@ -2763,6 +2764,7 @@ class SetupWizardV5(QDialog):
         if self._registration_poll_timer is not None:
             self._registration_poll_timer.stop()
         self._registration_in_progress = False
+        self.registration_title.setText(tr("ลงทะเบียนแล้ว", "Registered"))
         self.registration_progress.setRange(0, 1)
         self.registration_progress.setValue(1)
         self.registration_cancel_button.setVisible(False)
@@ -2785,6 +2787,7 @@ class SetupWizardV5(QDialog):
         if self._registration_poll_timer is not None:
             self._registration_poll_timer.stop()
         self._registration_in_progress = False
+        self.registration_title.setText(tr("ยังลงทะเบียนไม่สำเร็จ", "Registration not completed"))
         self.next_button.setEnabled(True)
         self.registration_progress.setVisible(False)
         safe = safe_support_code(code)

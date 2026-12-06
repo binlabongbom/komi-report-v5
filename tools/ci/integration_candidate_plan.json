@@ -318,9 +318,10 @@
         "test_roaming_interval_witness_lab.py",
         "test_roaming_policy.py",
         "test_policy_commit_composite.py",
-        "test_policy_tls_loopback.py"
+        "test_policy_tls_loopback.py",
+        "test_setup_registration_presentation.py"
       ],
-      "expected_collected": 612
+      "expected_collected": 616
     },
     {
       "index": 7,
