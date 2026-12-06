@@ -1,0 +1,105 @@
+name: V5.3 synchronous export regression exact f5cf36db
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-report-export-integrated
+    paths:
+    - .github/workflows/v53-report-export-regression.yml
+permissions:
+  contents: read
+env:
+  APP_SOURCE_SHA: f5cf36dbe14916999c3b9c671121e23171084b37
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  QT_QPA_PLATFORM: offscreen
+  KOMI_DISCOVERY_DISABLED: '1'
+jobs:
+  report-regression:
+    name: Windows original sync-export regression and protected modal context
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.APP_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Install locked validation dependencies
+      shell: pwsh
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all:
+        -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked dependencies failed'' }
+
+        '
+    - name: Verify exact corrected source and closed defaults
+      shell: python
+      run: 'import os,subprocess,sys
+
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA'']
+
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''5e0affe342e97eed527242d29c5fd4b8c4f9da06''
+
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip()
+
+        base=''2ba94f10c3cd8d0be6cdcdb5f68d1ce6bdae618e''
+
+        assert set(subprocess.check_output([''git'',''diff'',''--name-only'',base,''HEAD''],text=True).splitlines())=={''source/ui/reports/page.py'',''tests/acceptance/test_closed_pilot_workflow_proposal.py''}
+
+        subprocess.run([''git'',''diff'',''--exit-code'',base,''HEAD'',''--'',''source/services'',''source/database.py'',''source/migrations.py'',''source/config.py'',''source/runtime_config.py'',''packaging'',''web'',''tools/issuer'',''tools/lab'',''tools/updates'',''LICENSE'',''.python-version'',''.node-version''],check=True)
+
+        subprocess.run([''git'',''merge-base'',''--is-ancestor'',''786dac3e3aaeaff294f50bd7aab2b35bba511eff'',''HEAD''],check=True)
+
+        sys.path.insert(0,''source'')
+
+        from migrations import CURRENT_SCHEMA_VERSION
+
+        from services.collector_activation import collection_permitted
+
+        from services.update_service import configured_policy
+
+        assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and
+        configured_policy() is None
+
+        '
+    - name: Verify original failure and retained A B Save As protections
+      shell: python
+      run: 'import json,os,subprocess,sys,xml.etree.ElementTree as ET
+
+        from pathlib import Path
+
+        sys.path.insert(0,''tools/ci'')
+
+        from run_desktop_tests import isolated_environment
+
+        output=Path(os.environ[''RUNNER_TEMP''])/''export-regression-ci''
+
+        output.mkdir()
+
+        node=''source/tests/test_history_v5_current.py::test_report_center_replaces_legacy_reports_with_cloud_overview_users_and_printers''
+
+        pin=''tests/acceptance/test_closed_pilot_workflow_proposal.py::ClosedPilotProposal::test_source_schema_runtime_signing_and_actual_workflows_are_unchanged''
+
+        subprocess.run([sys.executable,''-m'',''pytest'',''-q'',node,pin,''--tb=short'',''--junitxml=''+str(output/''regression.xml'')],env=isolated_environment(output/''fresh-runtime''),check=True)
+
+        root=ET.parse(output/''regression.xml'').getroot()
+
+        cases=root.findall(''.//testcase'')
+
+        assert len(cases)==2 and not root.findall(''.//failure'') and not root.findall(''.//error'')
+        and not root.findall(''.//skipped'')
+
+        subprocess.run([sys.executable,''tools/ci/run_desktop_tests.py'',''--batch-size'',''1'',''--output-dir'',str(output/''report-context''),''--files'',''test_everyday_report_context.py'',''test_reports_background_loading.py'',''test_report_export_job.py''],check=True)
+
+        d=json.loads((output/''report-context''/''results.json'').read_text())
+
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==34
+        and d[''counts''][''passed'']==34 and d[''counts''][''skipped'']==0 and d[''complete'']
+        and d[''successful'']
+
+        print(json.dumps({''source'':d[''source_commit''],''original_failure_and_inventory_passed'':2,''context_cases'':d[''counts''],''total_passed'':36,''full_suite_rerun'':False,''installed_proven'':False}))
+
+        '
