@@ -1,4 +1,4 @@
-name: V5.3 exact fc9f Excel integrated validation
+name: V5.3 exact cbd16993 integrated validation
 'on':
   push:
     branches:
@@ -76,7 +76,7 @@ jobs:
 
         '
     - name: Run full isolated desktop partition
-      run: 'python -c "import subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5''"
+      run: 'python -c "import subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''cbd169939326d933618633134863081661867939''"
 
         if ($LASTEXITCODE -ne 0) { throw ''Desktop source mismatch'' }
 
@@ -206,11 +206,11 @@ jobs:
 
         '
     - name: Verify exact app tree complete inventory and closed defaults
-      run: 'python -c "import subprocess,hashlib,json; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5'';
-        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''02c3b2af410526ef39e3e03acc693b84aa3fd9b9'';
-        p=Path(''tools/ci/integration_candidate_plan.json''); assert hashlib.sha256(p.read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==''b51ea35639c26a191e1bbc84679757d6a77a0a535ab18dffd8ccb050e36f83fe'';
-        d=json.loads(p.read_text()); assert sum(x[''expected_collected''] for x in d[''shards''])==3580 and sum(len(x[''files''])
-        for x in d[''shards''])==306; print(''Exact Excel-review app with CI-only inventory: 3580 planned cases across every
+      run: 'python -c "import subprocess,hashlib,json; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''cbd169939326d933618633134863081661867939'';
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''9ad902075e121377edc3fc7d7e85d4f52d7f65af'';
+        p=Path(''tools/ci/integration_candidate_plan.json''); assert hashlib.sha256(p.read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==''d888d638c450d7b5984415ddbfd9f9bebc1849e7b344825480c261b8b3c89e9f'';
+        d=json.loads(p.read_text()); assert sum(x[''expected_collected''] for x in d[''shards''])==3581 and sum(len(x[''files''])
+        for x in d[''shards''])==306; print(''Exact Users-review app with CI-only inventory: 3581 planned cases across every
         306 desktop file'')"
 
         if ($LASTEXITCODE -ne 0) { throw ''Source or completeness inventory mismatch'' }
@@ -229,7 +229,7 @@ jobs:
       run: 'python -c "import os,subprocess,hashlib; from pathlib import Path; p=Path(''tests/acceptance/test_closed_pilot_workflow_proposal.py'');
         raw=subprocess.check_output([''git'',''show'',os.environ[''CI_WORKFLOW_SHA'']+'':tests/acceptance/test_closed_pilot_workflow_proposal.py'']);
         assert hashlib.sha256(raw.replace(b''\r\n'',b''\n'')).hexdigest()==os.environ[''ACCEPTANCE_FIXTURE_SHA256'']; p.write_bytes(raw);
-        print(''Reviewed test-only inventory pin for exact Excel-review; protected runtime/workflows unchanged'')"
+        print(''Reviewed test-only inventory pin for exact Users-review; protected runtime/workflows unchanged'')"
 
         if ($LASTEXITCODE -ne 0) { throw ''Acceptance fixture provenance mismatch'' }
 
@@ -354,7 +354,7 @@ jobs:
         == ''success''"
 
         python -c "import json; from pathlib import Path; p=Path(''integrated-ci/summary.json''); d=json.loads(p.read_text());
-        assert d[''head'']==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5'' and d[''collected'']==3580 and d[''all_desktop_files_included''];
+        assert d[''head'']==''cbd169939326d933618633134863081661867939'' and d[''collected'']==3581 and d[''all_desktop_files_included''];
         d.update(windows_web=''success'', acceptance_kit_and_metadata=''success'', installed_lab_proven=False, client_go=False,
         private_unified_build=''HOLD: approved public issuer input and explicit build authorization still required'', native_apply_enabled=False);
         p.write_text(json.dumps(d, indent=2))"
@@ -369,7 +369,7 @@ jobs:
         if-no-files-found: error
         path: integrated-ci/*.json
 env:
-  APP_SOURCE_SHA: fc9f410b3a25e7e0e4c645f89c92da9f72a593d5
+  APP_SOURCE_SHA: cbd169939326d933618633134863081661867939
   CI_WORKFLOW_SHA: ${{ github.sha }}
-  PLAN_SHA256: b51ea35639c26a191e1bbc84679757d6a77a0a535ab18dffd8ccb050e36f83fe
-  ACCEPTANCE_FIXTURE_SHA256: f7e5feccd677315f380e454af0991f43eee0433b67eeff180793ebae88439fcd
+  PLAN_SHA256: d888d638c450d7b5984415ddbfd9f9bebc1849e7b344825480c261b8b3c89e9f
+  ACCEPTANCE_FIXTURE_SHA256: 15614a52f16355614c7b988dd4de6098cd3cd3001976c7cafaeea457b54a635e
