@@ -1,4 +1,4 @@
-name: V5.3 everyday screens exact eb6b83dc
+name: V5.3 everyday screens exact d59a72a9
 'on':
   push:
     branches:
@@ -8,7 +8,7 @@ name: V5.3 everyday screens exact eb6b83dc
 permissions:
   contents: read
 env:
-  APP_SOURCE_SHA: eb6b83dce1c5c5b57025b9d638e7b6f288bb8b86
+  APP_SOURCE_SHA: d59a72a9fe9d21bd28bc1a4eaff79e313edb20ff
 jobs:
   windows-ui:
     runs-on: windows-latest
@@ -43,7 +43,7 @@ jobs:
         assert paths==set([''docs/v5.3/EVERYDAY_UI_PASS1.md'', ''source/tests/test_copy_import_ui.py'', ''source/tests/test_everyday_collector_status.py'',
         ''source/tests/test_everyday_import_presentation.py'', ''source/tests/test_everyday_report_context.py'', ''source/ui/cloud_reports.py'',
         ''source/ui/copy_import.py'', ''source/ui/pages/activity.py'', ''source/ui/reports/page.py'', ''source/ui/styles/history_preview.py'',
-        ''source/ui/styles/reports.py'', ''tools/ci/integration_candidate_plan.json'']),paths"
+        ''source/ui/styles/reports.py'', ''tools/ci/integration_candidate_plan.json'', ''.github/workflows/v53-everyday-ui-validation.yml'']),paths"
 
         if ($LASTEXITCODE -ne 0) { throw ''Exact source or bounded scope differs'' }
 
@@ -59,7 +59,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw ''Default gate changed'' }
 
         python -c "import sys; sys.path.insert(0,''tools/ci''); from run_integration_candidate import load_plan; s=load_plan();
-        assert sum(x[''expected_collected''] for x in s)==3656 and sum(len(x[''files'']) for x in s)==315; print(''Complete
+        assert sum(x[''expected_collected''] for x in s)==3658 and sum(len(x[''files'']) for x in s)==315; print(''Complete
         315-file inventory: 3656 planned cases'')"
 
         if ($LASTEXITCODE -ne 0) { throw ''Incomplete inventory'' }
@@ -69,18 +69,14 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw ''Runtime lint failed'' }
 
         '
-    - name: Exercise actual Reports Settings import and workbook paths
-      run: 'python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir everyday-ci --files test_everyday_report_context.py
-        test_everyday_import_presentation.py test_everyday_collector_status.py test_cloud_reports_ui.py test_cloud_reports_staged.py
-        test_history_preview_presentation.py test_report_ui_states.py test_copy_import_ui.py test_report_locale.py test_users_report_views.py
-        test_sync_log_page.py test_settings_v5.py test_settings_navigation.py test_reports_background_loading.py test_report_ui_batch.py
-        test_report_excel_export.py
+    - name: Exercise assigned real UI or closed gate fixtures
+      run: 'python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir everyday-ci --files ${{ matrix.files }}
 
         if ($LASTEXITCODE -ne 0) { throw ''Desktop UI regression failed'' }
 
         python -c "import json,os; from pathlib import Path; d=json.loads(Path(''everyday-ci/results.json'').read_text());
-        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==203 and d[''counts''][''passed'']==203
-        and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==${{ matrix.cases }} and d[''counts''][''passed'']==${{
+        matrix.cases }} and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
 
         if ($LASTEXITCODE -ne 0) { throw ''Incomplete exact-source evidence'' }
 
@@ -94,31 +90,18 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw ''Scale fixtures failed'' }
 
         python -c "import json,os; from pathlib import Path; d=json.loads(Path(''everyday-scale-ci/results.json'').read_text());
-        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==18 and d[''counts''][''passed'']==18
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==20 and d[''counts''][''passed'']==20
         and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
 
         if ($LASTEXITCODE -ne 0) { throw ''Incomplete exact-source evidence'' }
 
         '
-    - name: Confirm reviewed source and mutation rejection contracts
-      run: 'Remove-Item Env:QT_SCALE_FACTOR
-
-        python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir everyday-gates-ci --files test_prebuild_pilot_contracts.py
-
-        if ($LASTEXITCODE -ne 0) { throw ''Closed gate regression failed'' }
-
-        python -c "import json,os; from pathlib import Path; d=json.loads(Path(''everyday-gates-ci/results.json'').read_text());
-        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==42 and d[''counts''][''passed'']==42
-        and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
-
-        if ($LASTEXITCODE -ne 0) { throw ''Incomplete exact-source evidence'' }
-
-        '
+      if: matrix.label == 'contracts'
     - name: Retain synthetic text evidence only
       if: always()
       uses: actions/upload-artifact@v7.0.1
       with:
-        name: v53-everyday-ui-${{ github.run_id }}
+        name: v53-everyday-ui-${{ matrix.label }}-${{ github.run_id }}
         retention-days: 14
         if-no-files-found: error
         path: 'everyday-ci/*.json
@@ -138,3 +121,23 @@ jobs:
           everyday-gates-ci/*.xml
 
           everyday-gates-ci/*.log'
+    name: Windows UI ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+        - label: reports
+          files: test_everyday_report_context.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_history_preview_presentation.py
+            test_report_ui_states.py test_report_locale.py test_users_report_views.py test_reports_background_loading.py test_report_ui_batch.py
+            test_report_excel_export.py
+          cases: 101
+        - label: import
+          files: test_everyday_import_presentation.py test_copy_import_ui.py
+          cases: 52
+        - label: settings
+          files: test_everyday_collector_status.py test_sync_log_page.py test_settings_v5.py test_settings_navigation.py
+          cases: 52
+        - label: contracts
+          files: test_prebuild_pilot_contracts.py
+          cases: 42
