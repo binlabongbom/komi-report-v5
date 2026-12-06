@@ -493,6 +493,16 @@ and raw evidence remains selectable after opening Technical details. Compare
 the draft quantities with the unchanged preview. No global stylesheet, schema,
 source/counter/billing/export rule or collection/update default is changed.
 
+Verified presentation source:
+[`d7efb5eab1511a864dbdeab0a62eb768eb1b6014`](https://github.com/binlabongbom/komi-report-v5/commit/d7efb5eab1511a864dbdeab0a62eb768eb1b6014),
+[Windows 47620871235](https://github.com/binlabongbom/komi-report-v5/actions/runs/47620871235):
+91 passed / 0 skipped in the four-file Reports interaction/evidence/export
+selection. Cloud's final presentation selection at scale factor 1.5 passed
+6/6; a separate real Qt fixture capture before export shows the same synthetic
+one-day old 3 / new 10 comparison as the retained before image. No raw evidence
+was redrawn and no installed Windows DPI result is implied. The later update
+wording change preserves both historical UI module blobs exactly.
+
 ## Local approved-update preparation: interrupted copy and repeated checks
 
 The current receiver copies from a provisioned **local folder**. It has no live
@@ -539,6 +549,19 @@ background outage/retry visibility after restart. A future reviewed transport
 and result-delivery contract must preserve that distinction, transfer completion
 evidence, expiry/supersession and current operation state. No shipped downloader,
 remote retry/resume, native update or installed uptime is attested by this slice.
+
+Verified scoped source:
+[`ce4abcf6438459f49620325db8cc64deba371b81`](https://github.com/binlabongbom/komi-report-v5/commit/ce4abcf6438459f49620325db8cc64deba371b81),
+[Windows 47621866088](https://github.com/binlabongbom/komi-report-v5/actions/runs/47621866088):
+15 passed / 0 skipped, including the same real timer rejection on repeated
+partial input. Cloud at local commit `7be4fe63a157b5e4024b6473b29724bba97f5abc`
+passed the same fixed selection 15/15. The six new panel wording checks failed
+against the earlier generic text and passed after the wording-only change.
+UpdateManager, receipt/publisher checks, backup/recovery, native adapter and
+schema modules have no changes in this slice. Summary evidence explicitly
+keeps `live_download_proven`, `native_apply_proven` and
+`automatic_operator_status_proven` false. A final docs-only handoff does not
+alter either scoped source above or turn these results into a full regression.
 
 ## Prompt and numeric/date fixture review at cbd16993
 
