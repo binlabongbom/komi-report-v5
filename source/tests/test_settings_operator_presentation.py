@@ -102,6 +102,13 @@ def test_automation_view_is_a_plan_not_a_running_or_five_minute_claim(settings, 
     else:
         assert ('SNMP ทุก 17 นาที' if language == 'th' else 'SNMP every 17 min') in band
         assert ('อย่างน้อย 29 นาที' if language == 'th' else 'at least 29 min') in band
+    detail = '\n'.join(settings.activity.timeline_table.item(r, c).text()
+        for r in range(1, settings.activity.timeline_table.rowCount()) for c in (2, 3))
+    if empty:
+        assert ('ไม่มีรอบอ่าน' if language == 'th' else 'No readings') in detail
+    else:
+        assert ('SNMP ทุก 17 นาที' if language == 'th' else 'SNMP every 17 min') in detail
+        assert ('อย่างน้อย 29 นาที' if language == 'th' else 'at least 29 min') in detail
     assert 'throttle' not in band
     assert saved() == before
 

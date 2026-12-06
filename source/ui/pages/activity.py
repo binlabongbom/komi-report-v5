@@ -677,11 +677,16 @@ class PagePipelineLog(QWidget):
         self.timeline_table.setRowCount(len(rows))
         current_clock = now.hour * 60 + now.minute
         for row, entry in enumerate(rows):
+            mode, snmp, web = entry.mode, entry.snmp, entry.web
+            if row:
+                window, snmp, web = self._timeline_policy_values(entry, policy, now, snmp_minutes)
+                if policy.schedule_windows is not None:
+                    mode = window.label if window else tr('ไม่ได้ตั้งเวลาอ่าน', 'Not scheduled')
             values = (
                 entry.time_range,
-                entry.mode,
-                entry.snmp,
-                entry.web,
+                mode,
+                snmp,
+                web,
                 entry.ram,
                 entry.database,
                 entry.note,
@@ -719,6 +724,25 @@ class PagePipelineLog(QWidget):
         except ValueError:
             return 1
 
+    @staticmethod
+    def _timeline_policy_values(entry, policy, now, snmp_minutes):
+        """Resolve presentation against the same day/window rules as polling."""
+        start_text, end_text = entry.time_range.split('–')
+        start_h, start_m = map(int, start_text.split(':'))
+        end_h, end_m = map(int, end_text.split(':'))
+        midpoint = (start_h * 60 + start_m + end_h * 60 + end_m) // 2
+        at = now.replace(hour=midpoint // 60, minute=midpoint % 60, second=0, microsecond=0)
+        interval = policy.snmp_interval_at(at, timedelta(minutes=snmp_minutes))
+        window = policy.window_at(at)
+        if interval is None:
+            return window, tr('ไม่มีรอบอ่านในช่วงนี้', 'No readings in this window'), tr('ไม่ได้ตั้งเวลาอ่าน', 'Not scheduled')
+        snmp = interval.total_seconds() / 60
+        web = policy.web_interval_at(at).total_seconds() / 60
+        return (window,
+            tr('SNMP ทุก {value:g} นาที', 'SNMP every {value:g} min').format(value=snmp),
+            tr('Web เมื่อยอดเพิ่ม\nห่างอย่างน้อย {value:g} นาที',
+                'Web when totals rise\nat least {value:g} min apart').format(value=web))
+
     def _render_schedule_band(
         self,
         rows: tuple[DailyTimelineEntry, ...],
@@ -738,13 +762,7 @@ class PagePipelineLog(QWidget):
         peak_index = 0
         for entry in rows[1:]:
             active = self._range_contains(entry.time_range, current_clock)
-            start_text, end_text = entry.time_range.split('–')
-            start_h, start_m = map(int, start_text.split(':'))
-            end_h, end_m = map(int, end_text.split(':'))
-            midpoint = (start_h * 60 + start_m + end_h * 60 + end_m) // 2
-            at = now.replace(hour=midpoint // 60, minute=midpoint % 60, second=0, microsecond=0)
-            interval = policy.snmp_interval_at(at, timedelta(minutes=snmp_minutes))
-            window = policy.window_at(at)
+            window, snmp_text, web_text = self._timeline_policy_values(entry, policy, now, snmp_minutes)
             if entry.mode == "Normal":
                 background, border, title = "#F1F5F9", "#CBD5E1", tr('ช่วงปกติ', 'Normal window')
             elif entry.mode == "Peak":
@@ -775,14 +793,7 @@ class PagePipelineLog(QWidget):
             name.setWordWrap(True)
             name.setFont(fnt(F_SM, True))
             segment_layout.addWidget(name)
-            if interval is None:
-                reading_text = tr('ไม่มีรอบอ่านในช่วงนี้', 'No readings in this window')
-            else:
-                snmp = interval.total_seconds() / 60
-                web_minutes = policy.web_interval_at(at).total_seconds() / 60
-                reading_text = tr('SNMP ทุก {snmp:g} นาที\nWeb เมื่อยอดเพิ่ม\nห่างอย่างน้อย {web:g} นาที',
-                    'SNMP every {snmp:g} min\nWeb when totals rise\nat least {web:g} min apart').format(snmp=snmp, web=web_minutes)
-            web = QLabel(reading_text)
+            web = QLabel(snmp_text + '\n' + web_text)
             web.setProperty('i18n_data', True)
             web.setAlignment(Qt.AlignmentFlag.AlignCenter)
             web.setWordWrap(True)
