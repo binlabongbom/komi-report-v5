@@ -146,6 +146,57 @@ Task result codes for an actively running task are recorded without pretending
 they are completion codes. Capture executable and log hashes before/after the
 window under new output filenames; retain all originals.
 
+## Older backup: three pages versus the later confirmed ten
+
+The recovery surfaces have different contracts; do not substitute one result
+for another. This check uses disposable synthetic source fixtures for exact
+5.2.4, 5.2.12, 5.2.16 and 5.2.17, plus a current schema-35 database. Altered
+total-only legacy projections are explicitly declared test variants, not
+installed backup provenance or billing approval.
+
+| Checked input | Reports preview and review Excel | What it proves |
+| --- | --- | --- |
+| Older report 3; retained original 1000 to 1003 through 09:00 | 3 / 3, Matched | Three pages only in that observed interval; no claim about later usage |
+| Newer report 10; retained original 1000 to 1010 through 10:00 | 10 / 10, Matched | Ten pages in the independently retained later interval |
+| Stale report 3 with the same device's retained later original 1000 to 1010 | 3 / 10, Recomputable; draft difference +7 | Review-only comparison, never an additional posting or historical charge |
+| Older report 3; original endpoints absent | 3 / unavailable, Insufficient evidence; excluded from draft changes | Neither zero nor ten can be reconstructed, even if today's device total is large |
+
+The ordinary operator path is Reports > historical review > select the checked
+copy, device and date > preview > explicit review Excel export. TH/EN labels,
+Gregorian dates, observed end times, JSON evidence and Excel quantities agree.
+Repeating preview/export produces the same draft content and never adds usage.
+The other device and Account Track `007` remain separate inputs; none of their
+quantities is borrowed for the selected device. Period totals remain unknown,
+and neither billing repair nor full-day/epoch reconciliation is enabled.
+Original copy inventories and the effective DB bytes remain unchanged.
+
+The separate Settings > Backup / Restore test uses real current persistence,
+SQLite snapshots and report reads: three pages in the first completed interval,
+then seven more in another completed interval, for ten overall. Choosing the
+older backup creates a **new three-page copy** and selects it for next startup;
+the current ten-page DB and both original backup files remain intact. Choosing
+the actual newer backup instead creates a separate ten-page copy. This is an
+explicit snapshot selection, **not** automatic forward recovery or a merge.
+Settings currently does not compare selected-backup freshness with the latest
+confirmed report. Thus selecting an old snapshot can still display only three
+on next startup; preserving the original file is not proof that the selected
+report retains ten. If all later records/archives are missing, the remaining
+seven pages are unprovable. Retain the newer file, inspect both copies and use
+actual later evidence; never compensate from today's meter or infer charges.
+An automatic freshness/cutover admission rule for this manual path remains a
+separate unresolved product gate; this test-only slice does not invent one or
+activate a Collector.
+
+Auto Update recovery has a stronger existing guard. Its six focused tests
+`test_real_recovery_entry_preserves_ten_pages_after_final_collector_commit`
+and `test_old_or_unproven_backup_never_replaces_latest_ten_pages` exercise
+failure/crash, missing proof and wrong admission proof. A final backup after
+the Collector's last durable transaction restores ten; an old/unproven backup
+is refused before DB or program restore and leaves the ten-page DB intact.
+These tests do not prove installed boot, an actual customer backup, native
+cutover or completeness of unavailable evidence. No runtime/schema/default or
+financial policy change is made by the added paired-backup regression.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old

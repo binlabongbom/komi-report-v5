@@ -1,9 +1,11 @@
-name: V5.3 Reports native historical preview
+name: V5.3 older backup evidence targeted validation
 
 "on":
   push:
-    branches: [codex/komi-v5.3-history-preview-ui]
-  workflow_dispatch:
+    branches: [codex/komi-v5.3-older-backup-evidence]
+    paths:
+      - source/tests/test_older_backup_history_ui.py
+      - .github/workflows/v53-history-preview-ui.yml
 
 permissions:
   contents: read
@@ -11,7 +13,7 @@ permissions:
 jobs:
   preview:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
@@ -23,42 +25,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@v7.0.0
         with:
           python-version-file: .python-version
-      - name: Preserve schema, release identity, Update and approved UI wiring
+      - name: Check exact source and unchanged runtime schema defaults and packaging
         run: |
-          git diff --exit-code 37f18f378fbebb32aaf323e71a136c56d84496a2 HEAD -- source/migrations.py source/komi_version.py source/app.py source/ui/settings source/ui/update_panel.py source/services/update_service.py source/services/update_coordinator.py source/services/build_edition.py packaging/windows web
-          if ($LASTEXITCODE -ne 0) { throw 'Unexpected activation/schema/packaging change' }
-          $allowedUi = @('source/ui/cloud_reports.py','source/ui/reports/page.py','source/ui/history_preview.py')
-          $changedUi = @(git diff --name-only 37f18f378fbebb32aaf323e71a136c56d84496a2 HEAD -- source/ui)
-          if ($LASTEXITCODE -ne 0) { throw 'UI scope inspection failed' }
-          foreach ($path in $changedUi) {
-            if ($path -notin $allowedUi) { throw 'Unexpected UI change outside Reports preview' }
-          }
-      - name: Install locked test dependencies
+          python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; changed=subprocess.check_output(['git','diff','--name-only','eaf86111fae54ac93fb302cd63de6d6cede4798a','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert not changed,changed"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime source change' }
+          git diff --exit-code eaf86111fae54ac93fb302cd63de6d6cede4798a HEAD -- source/migrations.py source/komi_version.py source/config.py source/runtime_config.py tools packaging web .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/default/trust/packaging change' }
+      - name: Install locked validation dependencies
         run: |
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
           if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
-          python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
-          if ($LASTEXITCODE -ne 0) { throw 'Runtime lint failed' }
-          python -m ruff check tools/acceptance/upgrade_baselines.py source/tests/test_import_preview.py source/tests/test_history_preview.py source/tests/test_history_preview_ui.py --select F401,F811,F821,F822,F823,F841
-          if ($LASTEXITCODE -ne 0) { throw 'Preview tooling lint failed' }
-      - name: Exercise Reports menu, copy admission, async, locale and existing regressions
+          python -m ruff check source/tests/test_older_backup_history_ui.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture lint failed' }
+      - name: Exercise Reports preview and Excel plus separate manual snapshot selection
         run: |
-          $env:V53_HISTORY_UI_EVIDENCE_DIR = "$env:RUNNER_TEMP/komi-history-ui-screenshots"
-          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir "$env:RUNNER_TEMP/komi-history-ui-ci" --files test_history_preview_ui.py test_history_preview.py test_import_preview.py test_prebuild_pilot_contracts.py test_upgrade_524_baseline.py test_integration_candidate.py test_archive_recovery.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_reports_responsive_layout.py test_report_loading_layout.py test_report_language_switch.py test_numeric_inputs.py test_i18n.py
-          if ($LASTEXITCODE -ne 0) { throw 'Historical preview regression failed' }
-      - name: Preserve synthetic metadata only
+          python tools/ci/run_desktop_tests.py --batch-size 1 --timeout 180 --output-dir backup-ci --files test_older_backup_history_ui.py
+          if ($LASTEXITCODE -ne 0) { throw 'Older backup targeted regression failed' }
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('backup-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==9 and d['counts']['passed']==9 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_uat_proven':False,'schema':35}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete exact-source evidence' }
+      - name: Preserve synthetic text evidence only
         if: always()
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: v53-history-preview-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          name: v53-older-backup-${{ github.run_id }}
           retention-days: 14
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/komi-history-ui-ci/
-            ${{ runner.temp }}/komi-history-ui-screenshots/
-            outputs/report-loading-header/
+            backup-ci/*.json
+            backup-ci/*.xml
+            backup-ci/*.log
