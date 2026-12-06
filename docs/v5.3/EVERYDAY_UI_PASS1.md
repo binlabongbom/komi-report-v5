@@ -27,3 +27,15 @@ Native gates remain: installed Windows 100/125/150% DPI and real Prompt renderin
 - The 205-case Windows screen pass, 20 scaled cases and 42 closed-gate cases at `d59a72a9fe9d21bd28bc1a4eaff79e313edb20ff` passed in run 47625775279. The follow-up above has a separate exact-source scoped validation; do not present the earlier run as proof for later code.
 
 Further copy review remains queued for Settings Advanced and the generic unavailable-cost explanation on Overview. No claim of exhaustive UI approval or native Windows DPI/Excel acceptance is made.
+
+## Verified revision and CI handoff
+
+| Layer | Exact app revision | Verified result |
+|---|---|---|
+| Full integrated validation | `7db746ef87a4edd996e27def5aa8f8814698d4d2` | [47623865926](https://github.com/binlabongbom/komi-report-v5/actions/runs/47623865926): Desktop 3637 passed / 1 skipped, 29 subtests; Web 22 and TypeScript; acceptance kit 91; metadata 16. The skipped case is the Linux-only unsupported-OS path; Windows SID/vault tests run separately. |
+| First everyday screen pass | `d59a72a9fe9d21bd28bc1a4eaff79e313edb20ff` | [47625775279](https://github.com/binlabongbom/komi-report-v5/actions/runs/47625775279): 205 UI/report cases, 20 Qt-scale-125 cases and 42 closed-source/mutation contracts passed; no skips. |
+| Additional operator feedback / import footer | `e1e49c800bb6bcfbff6f5b311a1418ef6133cabd` | [47627259599](https://github.com/binlabongbom/komi-report-v5/actions/runs/47627259599): 103 affected cases (58 copy/history, 45 operator/report) plus 16 Qt-scale-125 cases passed; no skips. Workflow controller `247b78ead6558e789e63710b11fc75369c1b398e` checks out the exact app revision with no source overlay. |
+
+These rows are separate runs and are not summed into a latest full-suite claim. The latest 316-file / 3670-case inventory was collected and checked against all eight source-owned shards; collection is not execution. Runtime services, pricing/export calculations, schema definition/version 35, defaults and packaging were unchanged by this screen pass. Screenshots use sanitized Cloud Qt data and are retained privately, outside the public repository. Installed DPI/Excel, boot, cutover and physical Roaming/device acceptance remain open.
+
+This handoff update changes documentation only after validation. It does not build, install, activate, enable updates or promote the revision to a release.
