@@ -412,6 +412,8 @@ the unchanged production collection gate. Only identity is substituted in the
 diagnostic child; no SID command, credential/vault access, network, task
 registration or polling occurs. Original/candidate/config bytes and pending
 cache bytes remain unchanged; the passive old owner receives no stop request.
+The preserved cache is explicitly nonempty: an actual unfinalized first sample
+has opening/latest cumulative 1012 and sample count 1, without another posting.
 This exposes both stale selection and the task/profile disagreement. It does
 not prove a successful scheduled Collector resume or physical writer exclusion.
 

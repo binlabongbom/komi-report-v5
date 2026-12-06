@@ -108,6 +108,7 @@ print(json.dumps({'selected':str(Path(get_db_path()).resolve()),
 
 
 def test_fresh_bootstrap_can_still_select_stale_copy_after_later_old_database_commit(snapshots, monkeypatch, tmp_path):
+    from datetime import date, datetime
     current, _, same, writer = snapshots
     from xml.etree import ElementTree as ET
     from services import collector_activation, windows_boot_collector as boot
@@ -128,9 +129,21 @@ def test_fresh_bootstrap_can_still_select_stale_copy_after_later_old_database_co
             assert target.exists() and not warnings
             saved = config.read_bytes()
             writer.interval(3, 10, 12)  # AFTER final Settings recheck/path save.
+            from test_historical_upgrade_baselines import baseline
+            from services.reconciliation import reconcile_web_counters
+            at = datetime(2026, 9, 4, 8, tzinfo=baseline.THAI)
+            pending = baseline.meter_reading(0, 1012, 62, at)
+            reconciled = reconcile_web_counters({c.canonical_field: c.count
+                                                 for c in pending.counters if c.subject_type is None})
+            writer.daily.update_reading(0, pending, at=at, reconciliation=reconciled)
+            writer.subject.update_reading(0, pending, at=at)
+            state = json.loads(writer.daily.path(0, date(2026, 9, 4)).read_text())
+            assert state['opening']['counter.total.total'] == state['latest']['counter.total.total'] == 1012
+            assert state['sample_count'] == 1  # Real unfinalized baseline, no extra posting.
             before = current.read_bytes(), target.read_bytes()
             cache_before = {p.relative_to(current.parent): p.read_bytes()
                             for p in (current.parent / 'runtime-cache').rglob('*.json')}
+            assert cache_before  # Never accept a vacuous pending-cache preservation check.
             result = child(PROBE, config)
             assert result.returncode == 0, result.stdout + result.stderr
             proof = json.loads(result.stdout)
