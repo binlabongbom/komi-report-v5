@@ -194,8 +194,25 @@ failure/crash, missing proof and wrong admission proof. A final backup after
 the Collector's last durable transaction restores ten; an old/unproven backup
 is refused before DB or program restore and leaves the ten-page DB intact.
 These tests do not prove installed boot, an actual customer backup, native
-cutover or completeness of unavailable evidence. No runtime/schema/default or
-financial policy change is made by the added paired-backup regression.
+cutover or completeness of unavailable evidence.
+
+The first targeted Windows run
+[47609325098](https://github.com/binlabongbom/komi-report-v5/actions/runs/47609325098)
+at `a77970e6b06c22d43614f1280ff24d0bc524d87d` passed all eight preview/Excel
+cases but failed the second Settings restore. This exposed a separate concrete
+path-persistence defect: replacing an existing `db_path` assignment interpreted
+the already-escaped Windows backslashes as regular-expression replacement
+escapes. The saved TOML then failed parsing, causing the normal loader to fall
+back to its default DB path. This could hide the correctly copied newer DB on
+next startup; it did not erase or merge the original three/ten-page files.
+A portable literal-backslash path round-trip also failed before the fix.
+The bounded production correction supplies the replacement string through a
+callable, preserving its literal bytes. New tests parse the actual saved TOML,
+reload both selected paths, retain unrelated config keys and exercise the
+second Settings restore against the real report reader. Defaults, namespace
+ownership, schema 35 and financial policy remain unchanged. This fixes path
+persistence, **not** the unresolved manual-backup freshness/forward-recovery
+gate described above. Installed Windows acceptance remains outstanding.
 
 ## Prompt and numeric/date fixture review at cbd16993
 

@@ -142,7 +142,7 @@ def save_runtime_database_path(path: Path, *, config_path: Path | None = None) -
         block = runtime_match.group(0)
         if re.search(r"(?m)^\s*db_path\s*=.*$", block):
             updated_block = re.sub(
-                r"(?m)^\s*db_path\s*=.*$", assignment, block, count=1
+                r"(?m)^\s*db_path\s*=.*$", lambda _match: assignment, block, count=1
             )
         else:
             updated_block = block.rstrip() + f"\n{assignment}\n"

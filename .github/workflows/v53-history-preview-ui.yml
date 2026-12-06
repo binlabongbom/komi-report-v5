@@ -5,6 +5,8 @@ name: V5.3 older backup evidence targeted validation
     branches: [codex/komi-v5.3-older-backup-evidence]
     paths:
       - source/tests/test_older_backup_history_ui.py
+      - source/tests/test_runtime_config.py
+      - source/runtime_config.py
       - .github/workflows/v53-history-preview-ui.yml
 
 permissions:
@@ -33,22 +35,46 @@ jobs:
           python-version-file: .python-version
       - name: Check exact source and unchanged runtime schema defaults and packaging
         run: |
-          python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; changed=subprocess.check_output(['git','diff','--name-only','eaf86111fae54ac93fb302cd63de6d6cede4798a','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert not changed,changed"
+          python -c "import os,subprocess; from pathlib import Path; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; changed=subprocess.check_output(['git','diff','--name-only','eaf86111fae54ac93fb302cd63de6d6cede4798a','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert changed==['source/runtime_config.py'],changed; old=subprocess.check_output(['git','show','eaf86111fae54ac93fb302cd63de6d6cede4798a:source/runtime_config.py'],text=True); new=Path('source/runtime_config.py').read_text(); assert new==old.replace(', assignment, block, count=1',', lambda _match: assignment, block, count=1',1)"
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime source change' }
-          git diff --exit-code eaf86111fae54ac93fb302cd63de6d6cede4798a HEAD -- source/migrations.py source/komi_version.py source/config.py source/runtime_config.py tools packaging web .python-version .node-version LICENSE
+          git diff --exit-code eaf86111fae54ac93fb302cd63de6d6cede4798a HEAD -- source/migrations.py source/komi_version.py source/config.py tools packaging web .python-version .node-version LICENSE
           if ($LASTEXITCODE -ne 0) { throw 'Unexpected schema/default/trust/packaging change' }
       - name: Install locked validation dependencies
         run: |
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
           if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed' }
-          python -m ruff check source/tests/test_older_backup_history_ui.py --select F401,F811,F821,F822,F823,F841
+          python -m ruff check source/runtime_config.py source/tests/test_runtime_config.py source/tests/test_older_backup_history_ui.py --select F401,F811,F821,F822,F823,F841
           if ($LASTEXITCODE -ne 0) { throw 'Fixture lint failed' }
       - name: Exercise Reports preview and Excel plus separate manual snapshot selection
         run: |
-          python tools/ci/run_desktop_tests.py --batch-size 1 --timeout 180 --output-dir backup-ci --files test_older_backup_history_ui.py
+          python tools/ci/run_desktop_tests.py --batch-size 1 --timeout 180 --output-dir backup-ci --files test_older_backup_history_ui.py test_runtime_config.py
           if ($LASTEXITCODE -ne 0) { throw 'Older backup targeted regression failed' }
-          python -c "import json,os; from pathlib import Path; d=json.loads(Path('backup-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==9 and d['counts']['passed']==9 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_uat_proven':False,'schema':35}))"
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('backup-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==15 and d['counts']['passed']==15 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_uat_proven':False,'schema':35}))"
           if ($LASTEXITCODE -ne 0) { throw 'Incomplete exact-source evidence' }
+      - name: Check four existing Setup and Settings path entry contracts
+        run: |
+          @'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/ci')
+          import run_desktop_tests as runner
+          output = Path('backup-ci').resolve()
+          env = runner.isolated_environment(Path(os.environ['RUNNER_TEMP']) / 'komi-backup-entry-contracts')
+          env['KOMI_CI_OUTCOMES'] = str(output / 'entry-outcomes.json')
+          nodes = [
+              'tests/test_side_by_side_contract.py::test_settings_backup_and_restore_buttons_keep_5_3_snapshot_separate',
+              'tests/test_side_by_side_contract.py::test_selected_unclaimed_database_cannot_be_saved_as_next_active_path',
+              'tests/test_setup_wizard_v5.py::test_setup_wizard_creates_and_persists_selected_database_path',
+              'tests/test_setup_wizard_v5.py::test_confirmed_meter_is_committed_to_the_selected_first_run_database',
+          ]
+          result = runner.run_pytest([*nodes, '-q', '--tb=short'], output / 'entry-contracts.log', env, 180)
+          assert result['exit_code'] == 0, result
+          outcomes = json.loads((output / 'entry-outcomes.json').read_text())
+          assert set(outcomes['executed_nodeids']) == set(nodes), outcomes
+          assert outcomes['counts']['passed'] == 4 and outcomes['counts']['skipped'] == 0, outcomes
+          print(json.dumps({'source_commit': os.environ['GITHUB_SHA'], 'entry_contract_counts': outcomes['counts']}))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Setup/Settings path contract failed' }
       - name: Preserve synthetic text evidence only
         if: always()
         uses: actions/upload-artifact@v7.0.1
