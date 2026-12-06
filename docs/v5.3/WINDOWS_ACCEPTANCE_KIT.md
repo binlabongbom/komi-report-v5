@@ -7,16 +7,23 @@ completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic
 loopback and offscreen evidence, not an installed upgrade, reboot, deployed
 two-host handoff or physical print result.
 
-Current handoff revision: `fc9f410b3a25e7e0e4c645f89c92da9f72a593d5`.
+Current handoff application source: `cbd169939326d933618633134863081661867939`.
 The original baseline above is historical. [Exact-source Windows integration
-47602250469](https://github.com/binlabongbom/komi-report-v5/actions/runs/47602250469)
-includes the latest incomplete-category Excel fix and completed successfully:
-3579 desktop passed / 1 Linux-only CLI skip, 29 passed subtests, 22 Web tests plus
-TypeScript, 91 root acceptance and 16 metadata contracts. Completeness verifies
-3580 cases across all 306 desktop files. Preflight still reports HOLD with
-`installer_built=false`, `production_go=false`, `native_installed_uat_proven=false`.
-These hosted results are separate from this unexecuted native evidence sheet.
-No installer or runtime is started by preparing these notes.
+47606325703](https://github.com/binlabongbom/komi-report-v5/actions/runs/47606325703)
+completed successfully at CI-only revision
+`3f941f58d1028f9b3b1da0528b4d9773eb90a91f`: 3580 desktop passed / 1 Linux-only
+CLI skip, 29 passed subtests, 22 Web tests plus TypeScript, 91 root acceptance
+and 16 metadata contracts. Completeness verifies 3581 cases across all 306
+desktop files. All partitions check out the application source above. The sole
+skip tests an unsupported-Linux CLI path; Windows uses SID/vault checks.
+This source preserves the incomplete-category Excel fix at `fc9f410b` and
+its [previous full integration 47602250469](https://github.com/binlabongbom/komi-report-v5/actions/runs/47602250469)
+(3579 desktop passed / 1 skip), plus the Users request-local name-index
+performance change and evidence notes at `60e47129`.
+Preflight still reports HOLD with `installer_built=false`, `production_go=false`,
+`native_installed_uat_proven=false`. These hosted results are separate from this
+unexecuted native evidence sheet. No installer or runtime is started by preparing
+these notes.
 
 This kit adds documentation and offline evidence tooling. It does not change
 application code/schema/version, build an installer, register/start/stop a task
