@@ -1,0 +1,1862 @@
+{
+  "synthetic": true,
+  "timing_scope": "Diagnostic cProfile only, not elapsed benchmark samples",
+  "profiles": {
+    "baseline": {
+      "synthetic": true,
+      "expected": {
+        "users": 90,
+        "printers": 3,
+        "days": 30,
+        "seed": 5316,
+        "unit_cents": [
+          50,
+          10,
+          25
+        ],
+        "period": [
+          "2026-07-01",
+          "2026-07-30"
+        ],
+        "raw_rows": 65520,
+        "pages": 64800,
+        "total_cents": 1836000
+      },
+      "profiles": {
+        "cold_projection": {
+          "components": [
+            {
+              "component": "slots",
+              "seconds": 0.001772422983776778
+            },
+            {
+              "component": "monthly",
+              "seconds": 0.006892278004670516
+            },
+            {
+              "component": "daily",
+              "seconds": 0.02103242400335148
+            },
+            {
+              "component": "subjects",
+              "seconds": 0.1531044420262333
+            },
+            {
+              "component": "devices",
+              "seconds": 0.0003067350189667195
+            },
+            {
+              "component": "user_costs",
+              "seconds": 0.004497476009419188
+            },
+            {
+              "component": "user_costs_gross",
+              "seconds": 0.003990481025539339
+            },
+            {
+              "component": [
+                "user_model",
+                1
+              ],
+              "seconds": 3.4803796710039023
+            },
+            {
+              "component": "public_user_model",
+              "seconds": 0.003558969998266548
+            }
+          ],
+          "snapshot_sha256": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "functions": [
+            {
+              "file": "profile_users_fc9.py",
+              "line": 63,
+              "name": "snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 2.9313000000000002e-05,
+              "cumulative_seconds": 3.676688302
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 64,
+              "name": "load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 2.9278000000000003e-05,
+              "cumulative_seconds": 3.676587812
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 86,
+              "name": "_load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 6.9114e-05,
+              "cumulative_seconds": 3.675878855
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 94,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 3.6404e-05,
+              "cumulative_seconds": 3.6757324170000003
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 55,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 3.0395000000000003e-05,
+              "cumulative_seconds": 3.6756781600000004
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 41,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 5.5732e-05,
+              "cumulative_seconds": 3.6756477650000003
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 56,
+              "name": "measured",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 0.016195776000000002,
+              "cumulative_seconds": 3.6755563760000003
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 146,
+              "name": "prepare_users",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.0013076300000000002,
+              "cumulative_seconds": 3.4642179960000004
+            },
+            {
+              "file": "report_models.py",
+              "line": 132,
+              "name": "build_user_rows",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.16650108600000002,
+              "cumulative_seconds": 2.786960113
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 30,
+              "name": "subject_costs",
+              "primitive_calls": 540,
+              "calls": 540,
+              "self_seconds": 0.246800381,
+              "cumulative_seconds": 0.934776292
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 161,
+              "name": "breakdown_from_raw_records",
+              "primitive_calls": 17100,
+              "calls": 17100,
+              "self_seconds": 0.506974852,
+              "cumulative_seconds": 0.913121516
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 114,
+              "name": "build_subject_name_index",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.29682921500000004,
+              "cumulative_seconds": 0.769026607
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 46,
+              "name": "load_user_counter_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.017684089,
+              "cumulative_seconds": 0.675950253
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 89,
+              "name": "iter_projected_days",
+              "primitive_calls": 73622,
+              "calls": 73622,
+              "self_seconds": 0.260219839,
+              "cumulative_seconds": 0.645102613
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 72,
+              "name": "<genexpr>",
+              "primitive_calls": 65521,
+              "calls": 65521,
+              "self_seconds": 0.010395620000000001,
+              "cumulative_seconds": 0.578268062
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.getattr>",
+              "primitive_calls": 3965376,
+              "calls": 3965376,
+              "self_seconds": 0.44927215200000004,
+              "cumulative_seconds": 0.44927215200000004
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method time.sleep>",
+              "primitive_calls": 295,
+              "calls": 295,
+              "self_seconds": 0.31925879300000004,
+              "cumulative_seconds": 0.31925879300000004
+            },
+            {
+              "file": "report_models.py",
+              "line": 23,
+              "name": "cooperate",
+              "primitive_calls": 132070,
+              "calls": 132070,
+              "self_seconds": 0.013537082,
+              "cumulative_seconds": 0.29525438200000004
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 71,
+              "name": "key",
+              "primitive_calls": 131760,
+              "calls": 131760,
+              "self_seconds": 0.0661651,
+              "cumulative_seconds": 0.21235895300000002
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 46,
+              "name": "read",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.002676532,
+              "cumulative_seconds": 0.16277490800000002
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 122,
+              "name": "<lambda>",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.000936794,
+              "cumulative_seconds": 0.15310008900000002
+            },
+            {
+              "file": "subject_history.py",
+              "line": 636,
+              "name": "load_subject_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.004773502000000001,
+              "cumulative_seconds": 0.152129752
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 9,
+              "name": "subject_device_identity",
+              "primitive_calls": 131772,
+              "calls": 131772,
+              "self_seconds": 0.092425196,
+              "cumulative_seconds": 0.146213995
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method _pickle.dumps>",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.12173935400000001,
+              "cumulative_seconds": 0.143141171
+            },
+            {
+              "file": "report_models.py",
+              "line": 135,
+              "name": "<lambda>",
+              "primitive_calls": 130,
+              "calls": 130,
+              "self_seconds": 7.6869e-05,
+              "cumulative_seconds": 0.140166587
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 24,
+              "name": "_indexed_device_identity",
+              "primitive_calls": 131580,
+              "calls": 131580,
+              "self_seconds": 0.07543308400000001,
+              "cumulative_seconds": 0.138226425
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 37,
+              "name": "_user_counter_from_row",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.09876939900000001,
+              "cumulative_seconds": 0.128918576
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.any>",
+              "primitive_calls": 20046,
+              "calls": 20046,
+              "self_seconds": 0.028691883,
+              "cumulative_seconds": 0.11768776900000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'get' of 'dict' objects>",
+              "primitive_calls": 547842,
+              "calls": 547842,
+              "self_seconds": 0.08369636700000001,
+              "cumulative_seconds": 0.08369636700000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'strip' of 'str' objects>",
+              "primitive_calls": 743970,
+              "calls": 743970,
+              "self_seconds": 0.07746438500000001,
+              "cumulative_seconds": 0.07746438500000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'add' of 'set' objects>",
+              "primitive_calls": 525150,
+              "calls": 525150,
+              "self_seconds": 0.07743698,
+              "cumulative_seconds": 0.07743698
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 15,
+              "name": "_name_observation",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.042263373,
+              "cumulative_seconds": 0.076908445
+            },
+            {
+              "file": "subject_history.py",
+              "line": 824,
+              "name": "aggregate_subject_days",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.011643801,
+              "cumulative_seconds": 0.066879351
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.sorted>",
+              "primitive_calls": 556,
+              "calls": 556,
+              "self_seconds": 0.025367691,
+              "cumulative_seconds": 0.060943355000000005
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 186,
+              "name": "<genexpr>",
+              "primitive_calls": 150660,
+              "calls": 150660,
+              "self_seconds": 0.039745235000000004,
+              "cumulative_seconds": 0.060643418000000004
+            },
+            {
+              "file": "subject_history.py",
+              "line": 805,
+              "name": "update_subject_bucket_name",
+              "primitive_calls": 8100,
+              "calls": 8100,
+              "self_seconds": 0.008333680000000001,
+              "cumulative_seconds": 0.052205498
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 13,
+              "name": "device_daily_evidence",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.015579941000000002,
+              "cumulative_seconds": 0.048296246
+            },
+            {
+              "file": "database.py",
+              "line": 254,
+              "name": "report_read_checkpoint",
+              "primitive_calls": 1089,
+              "calls": 1089,
+              "self_seconds": 0.002474125,
+              "cumulative_seconds": 0.041756122
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'append' of 'list' objects>",
+              "primitive_calls": 414349,
+              "calls": 414349,
+              "self_seconds": 0.041519496,
+              "cumulative_seconds": 0.041519496
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.max>",
+              "primitive_calls": 264976,
+              "calls": 264976,
+              "self_seconds": 0.040006844,
+              "cumulative_seconds": 0.040043043
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 96,
+              "name": "<lambda>",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.035474419,
+              "cumulative_seconds": 0.035474419
+            },
+            {
+              "file": "subject_identity.py",
+              "line": 4,
+              "name": "subject_name_is_placeholder",
+              "primitive_calls": 25920,
+              "calls": 25920,
+              "self_seconds": 0.021845817,
+              "cumulative_seconds": 0.034891361
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'execute' of 'sqlite3.Connection' objects>",
+              "primitive_calls": 47,
+              "calls": 47,
+              "self_seconds": 0.029361804000000002,
+              "cumulative_seconds": 0.029655134000000003
+            },
+            {
+              "file": "monthly_history.py",
+              "line": 380,
+              "name": "load_usage_history",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.002879384,
+              "cumulative_seconds": 0.027789690000000002
+            },
+            {
+              "file": "report_models.py",
+              "line": 213,
+              "name": "<genexpr>",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.017825501,
+              "cumulative_seconds": 0.027326979
+            }
+          ]
+        },
+        "warm_projection": {
+          "components": [
+            {
+              "component": "slots",
+              "seconds": 0.0017008550057653338
+            },
+            {
+              "component": "monthly",
+              "seconds": 0.006526994984596968
+            },
+            {
+              "component": "daily",
+              "seconds": 0.020372425991808996
+            },
+            {
+              "component": "subjects",
+              "seconds": 0.09676633300841786
+            },
+            {
+              "component": "devices",
+              "seconds": 0.00044351600809022784
+            },
+            {
+              "component": "user_costs",
+              "seconds": 0.004389217996504158
+            },
+            {
+              "component": "user_costs_gross",
+              "seconds": 0.004144967999309301
+            },
+            {
+              "component": [
+                "user_model",
+                1
+              ],
+              "seconds": 3.0263353059999645
+            },
+            {
+              "component": "public_user_model",
+              "seconds": 0.0036002859997097403
+            }
+          ],
+          "snapshot_sha256": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "functions": [
+            {
+              "file": "profile_users_fc9.py",
+              "line": 63,
+              "name": "snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 2.0566000000000003e-05,
+              "cumulative_seconds": 3.165977477
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 64,
+              "name": "load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 2.6129e-05,
+              "cumulative_seconds": 3.165918485
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 86,
+              "name": "_load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.00010760400000000001,
+              "cumulative_seconds": 3.164784206
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 94,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 4.4087e-05,
+              "cumulative_seconds": 3.16460022
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 55,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 4.9175e-05,
+              "cumulative_seconds": 3.164533049
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 41,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 7.966100000000001e-05,
+              "cumulative_seconds": 3.164483874
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 56,
+              "name": "measured",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 0.007870819000000001,
+              "cumulative_seconds": 3.164300062
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 146,
+              "name": "prepare_users",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.001535373,
+              "cumulative_seconds": 3.0184930170000004
+            },
+            {
+              "file": "report_models.py",
+              "line": 132,
+              "name": "build_user_rows",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.168126525,
+              "cumulative_seconds": 2.838210923
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 161,
+              "name": "breakdown_from_raw_records",
+              "primitive_calls": 17100,
+              "calls": 17100,
+              "self_seconds": 0.5494666930000001,
+              "cumulative_seconds": 1.002356936
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 30,
+              "name": "subject_costs",
+              "primitive_calls": 540,
+              "calls": 540,
+              "self_seconds": 0.254923713,
+              "cumulative_seconds": 0.968064841
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 114,
+              "name": "build_subject_name_index",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.290857862,
+              "cumulative_seconds": 0.7360874110000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.getattr>",
+              "primitive_calls": 3965376,
+              "calls": 3965376,
+              "self_seconds": 0.448398234,
+              "cumulative_seconds": 0.448398234
+            },
+            {
+              "file": "report_models.py",
+              "line": 23,
+              "name": "cooperate",
+              "primitive_calls": 132070,
+              "calls": 132070,
+              "self_seconds": 0.013591049000000001,
+              "cumulative_seconds": 0.299713895
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method time.sleep>",
+              "primitive_calls": 271,
+              "calls": 271,
+              "self_seconds": 0.29578624000000003,
+              "cumulative_seconds": 0.29578624000000003
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 71,
+              "name": "key",
+              "primitive_calls": 131760,
+              "calls": 131760,
+              "self_seconds": 0.06610961800000001,
+              "cumulative_seconds": 0.20712285200000002
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 46,
+              "name": "load_user_counter_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.016271008,
+              "cumulative_seconds": 0.178746721
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 9,
+              "name": "subject_device_identity",
+              "primitive_calls": 131772,
+              "calls": 131772,
+              "self_seconds": 0.092293977,
+              "cumulative_seconds": 0.141031549
+            },
+            {
+              "file": "report_models.py",
+              "line": 135,
+              "name": "<lambda>",
+              "primitive_calls": 130,
+              "calls": 130,
+              "self_seconds": 0.00012803,
+              "cumulative_seconds": 0.14040746
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.any>",
+              "primitive_calls": 20046,
+              "calls": 20046,
+              "self_seconds": 0.028818928,
+              "cumulative_seconds": 0.11987610600000001
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 24,
+              "name": "_indexed_device_identity",
+              "primitive_calls": 131580,
+              "calls": 131580,
+              "self_seconds": 0.072932705,
+              "cumulative_seconds": 0.119170332
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 89,
+              "name": "iter_projected_days",
+              "primitive_calls": 73622,
+              "calls": 73622,
+              "self_seconds": 0.006556592,
+              "cumulative_seconds": 0.11012021500000001
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 72,
+              "name": "<genexpr>",
+              "primitive_calls": 65521,
+              "calls": 65521,
+              "self_seconds": 0.010174458,
+              "cumulative_seconds": 0.10748089100000001
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 40,
+              "name": "restore",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.00014352900000000001,
+              "cumulative_seconds": 0.100565028
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 122,
+              "name": "<lambda>",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.001266187,
+              "cumulative_seconds": 0.09676324400000001
+            },
+            {
+              "file": "subject_history.py",
+              "line": 636,
+              "name": "load_subject_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.0043370660000000005,
+              "cumulative_seconds": 0.09546958400000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method _pickle.loads>",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.036878312,
+              "cumulative_seconds": 0.09225308600000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'add' of 'set' objects>",
+              "primitive_calls": 525150,
+              "calls": 525150,
+              "self_seconds": 0.08097161,
+              "cumulative_seconds": 0.08097161
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'strip' of 'str' objects>",
+              "primitive_calls": 743970,
+              "calls": 743970,
+              "self_seconds": 0.07958783,
+              "cumulative_seconds": 0.07958783
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 15,
+              "name": "_name_observation",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.043370240000000004,
+              "cumulative_seconds": 0.07766716300000001
+            },
+            {
+              "file": "subject_history.py",
+              "line": 824,
+              "name": "aggregate_subject_days",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.015264101,
+              "cumulative_seconds": 0.074751893
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'get' of 'dict' objects>",
+              "primitive_calls": 474042,
+              "calls": 474042,
+              "self_seconds": 0.071111569,
+              "cumulative_seconds": 0.071111569
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 186,
+              "name": "<genexpr>",
+              "primitive_calls": 150660,
+              "calls": 150660,
+              "self_seconds": 0.040357835,
+              "cumulative_seconds": 0.062176108
+            },
+            {
+              "file": "subject_history.py",
+              "line": 805,
+              "name": "update_subject_bucket_name",
+              "primitive_calls": 8100,
+              "calls": 8100,
+              "self_seconds": 0.008999523,
+              "cumulative_seconds": 0.0560715
+            },
+            {
+              "file": "<string>",
+              "line": 1,
+              "name": "<lambda>",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.042762897,
+              "cumulative_seconds": 0.051577266000000004
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 13,
+              "name": "device_daily_evidence",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.013997013,
+              "cumulative_seconds": 0.043550231
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.max>",
+              "primitive_calls": 264976,
+              "calls": 264976,
+              "self_seconds": 0.042886520000000004,
+              "cumulative_seconds": 0.042922239
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.sorted>",
+              "primitive_calls": 556,
+              "calls": 556,
+              "self_seconds": 0.018203135000000002,
+              "cumulative_seconds": 0.040461927
+            },
+            {
+              "file": "subject_identity.py",
+              "line": 4,
+              "name": "subject_name_is_placeholder",
+              "primitive_calls": 25920,
+              "calls": 25920,
+              "self_seconds": 0.024409613,
+              "cumulative_seconds": 0.037234534
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'append' of 'list' objects>",
+              "primitive_calls": 340549,
+              "calls": 340549,
+              "self_seconds": 0.034838604,
+              "cumulative_seconds": 0.034838604
+            },
+            {
+              "file": "report_models.py",
+              "line": 213,
+              "name": "<genexpr>",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.017987173000000002,
+              "cumulative_seconds": 0.027932961000000003
+            },
+            {
+              "file": "monthly_history.py",
+              "line": 380,
+              "name": "load_usage_history",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.002862219,
+              "cumulative_seconds": 0.026685924000000003
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'split' of 'str' objects>",
+              "primitive_calls": 129620,
+              "calls": 129620,
+              "self_seconds": 0.026208246,
+              "cumulative_seconds": 0.026208246
+            },
+            {
+              "file": "subject_identity.py",
+              "line": 22,
+              "name": "prefer_subject_name",
+              "primitive_calls": 9180,
+              "calls": 9180,
+              "self_seconds": 0.0063144510000000004,
+              "cumulative_seconds": 0.022400552
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 96,
+              "name": "<lambda>",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.02215875,
+              "cumulative_seconds": 0.02215875
+            }
+          ]
+        }
+      },
+      "measured_copy_unchanged": true,
+      "fixture_unchanged": true,
+      "blocked_operations": []
+    },
+    "candidate": {
+      "synthetic": true,
+      "expected": {
+        "users": 90,
+        "printers": 3,
+        "days": 30,
+        "seed": 5316,
+        "unit_cents": [
+          50,
+          10,
+          25
+        ],
+        "period": [
+          "2026-07-01",
+          "2026-07-30"
+        ],
+        "raw_rows": 65520,
+        "pages": 64800,
+        "total_cents": 1836000
+      },
+      "profiles": {
+        "cold_projection": {
+          "components": [
+            {
+              "component": "slots",
+              "seconds": 0.001534078997792676
+            },
+            {
+              "component": "monthly",
+              "seconds": 0.007283461978659034
+            },
+            {
+              "component": "daily",
+              "seconds": 0.021468093007570133
+            },
+            {
+              "component": "subjects",
+              "seconds": 0.14644020301057026
+            },
+            {
+              "component": "devices",
+              "seconds": 0.000238389999140054
+            },
+            {
+              "component": "user_costs",
+              "seconds": 0.004159459000220522
+            },
+            {
+              "component": "user_costs_gross",
+              "seconds": 0.003933555010007694
+            },
+            {
+              "component": [
+                "user_model",
+                1
+              ],
+              "seconds": 3.056257106974954
+            },
+            {
+              "component": "public_user_model",
+              "seconds": 0.0035180390113964677
+            }
+          ],
+          "snapshot_sha256": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "functions": [
+            {
+              "file": "profile_users_fc9.py",
+              "line": 64,
+              "name": "snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 2.5205e-05,
+              "cumulative_seconds": 3.246739847
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 65,
+              "name": "load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 5.4895e-05,
+              "cumulative_seconds": 3.246654899
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 87,
+              "name": "_load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 8.314700000000001e-05,
+              "cumulative_seconds": 3.2452669700000003
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 95,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 5.6393e-05,
+              "cumulative_seconds": 3.245108004
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 56,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 2.6111e-05,
+              "cumulative_seconds": 3.244999824
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 42,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 5.8569e-05,
+              "cumulative_seconds": 3.2449737130000003
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 57,
+              "name": "measured",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 0.024383884,
+              "cumulative_seconds": 3.244852304
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 147,
+              "name": "prepare_users",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.001179182,
+              "cumulative_seconds": 3.0319048950000003
+            },
+            {
+              "file": "report_models.py",
+              "line": 132,
+              "name": "build_user_rows",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.160529738,
+              "cumulative_seconds": 2.015934747
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 30,
+              "name": "subject_costs",
+              "primitive_calls": 540,
+              "calls": 540,
+              "self_seconds": 0.251262592,
+              "cumulative_seconds": 0.946554522
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 161,
+              "name": "breakdown_from_raw_records",
+              "primitive_calls": 17100,
+              "calls": 17100,
+              "self_seconds": 0.519881829,
+              "cumulative_seconds": 0.9234036360000001
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 46,
+              "name": "load_user_counter_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.017150586000000002,
+              "cumulative_seconds": 0.646735122
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 89,
+              "name": "iter_projected_days",
+              "primitive_calls": 73622,
+              "calls": 73622,
+              "self_seconds": 0.24805373800000002,
+              "cumulative_seconds": 0.6177672230000001
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 72,
+              "name": "<genexpr>",
+              "primitive_calls": 65521,
+              "calls": 65521,
+              "self_seconds": 0.010352737,
+              "cumulative_seconds": 0.5550094760000001
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 114,
+              "name": "build_subject_name_index",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.142424505,
+              "cumulative_seconds": 0.368055844
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.getattr>",
+              "primitive_calls": 3442464,
+              "calls": 3442464,
+              "self_seconds": 0.36622727200000005,
+              "cumulative_seconds": 0.36622727200000005
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method time.sleep>",
+              "primitive_calls": 228,
+              "calls": 228,
+              "self_seconds": 0.24673867400000002,
+              "cumulative_seconds": 0.24673867400000002
+            },
+            {
+              "file": "report_models.py",
+              "line": 23,
+              "name": "cooperate",
+              "primitive_calls": 132005,
+              "calls": 132005,
+              "self_seconds": 0.012912119000000001,
+              "cumulative_seconds": 0.226223382
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 71,
+              "name": "key",
+              "primitive_calls": 131760,
+              "calls": 131760,
+              "self_seconds": 0.066028682,
+              "cumulative_seconds": 0.206086034
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 46,
+              "name": "read",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.0021903260000000003,
+              "cumulative_seconds": 0.152248706
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 123,
+              "name": "<lambda>",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.00076071,
+              "cumulative_seconds": 0.14643693400000002
+            },
+            {
+              "file": "subject_history.py",
+              "line": 636,
+              "name": "load_subject_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.004495321,
+              "cumulative_seconds": 0.145649412
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 9,
+              "name": "subject_device_identity",
+              "primitive_calls": 131766,
+              "calls": 131766,
+              "self_seconds": 0.088459204,
+              "cumulative_seconds": 0.14006686200000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method _pickle.dumps>",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.11493399300000001,
+              "cumulative_seconds": 0.133690596
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 37,
+              "name": "_user_counter_from_row",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.099274837,
+              "cumulative_seconds": 0.129715249
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.any>",
+              "primitive_calls": 20046,
+              "calls": 20046,
+              "self_seconds": 0.028110817000000003,
+              "cumulative_seconds": 0.116452154
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 153,
+              "name": "<lambda>",
+              "primitive_calls": 65,
+              "calls": 65,
+              "self_seconds": 4.3703000000000005e-05,
+              "cumulative_seconds": 0.07028596200000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'get' of 'dict' objects>",
+              "primitive_calls": 473412,
+              "calls": 473412,
+              "self_seconds": 0.069230446,
+              "cumulative_seconds": 0.069230446
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'add' of 'set' objects>",
+              "primitive_calls": 459360,
+              "calls": 459360,
+              "self_seconds": 0.069174814,
+              "cumulative_seconds": 0.069174814
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'strip' of 'str' objects>",
+              "primitive_calls": 668088,
+              "calls": 668088,
+              "self_seconds": 0.067518037,
+              "cumulative_seconds": 0.067518037
+            },
+            {
+              "file": "subject_history.py",
+              "line": 824,
+              "name": "aggregate_subject_days",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.010860915,
+              "cumulative_seconds": 0.06474752
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 24,
+              "name": "_indexed_device_identity",
+              "primitive_calls": 65790,
+              "calls": 65790,
+              "self_seconds": 0.037762960000000005,
+              "cumulative_seconds": 0.06443567900000001
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 186,
+              "name": "<genexpr>",
+              "primitive_calls": 150660,
+              "calls": 150660,
+              "self_seconds": 0.039055705,
+              "cumulative_seconds": 0.060105474000000006
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.sorted>",
+              "primitive_calls": 556,
+              "calls": 556,
+              "self_seconds": 0.024219769000000002,
+              "cumulative_seconds": 0.057726189000000004
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 13,
+              "name": "device_daily_evidence",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.014181245,
+              "cumulative_seconds": 0.051787794000000005
+            },
+            {
+              "file": "subject_history.py",
+              "line": 805,
+              "name": "update_subject_bucket_name",
+              "primitive_calls": 8100,
+              "calls": 8100,
+              "self_seconds": 0.007938509,
+              "cumulative_seconds": 0.050844927000000005
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'append' of 'list' objects>",
+              "primitive_calls": 414349,
+              "calls": 414349,
+              "self_seconds": 0.04242854,
+              "cumulative_seconds": 0.04242854
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.max>",
+              "primitive_calls": 264976,
+              "calls": 264976,
+              "self_seconds": 0.04126353,
+              "cumulative_seconds": 0.04129973
+            },
+            {
+              "file": "database.py",
+              "line": 254,
+              "name": "report_read_checkpoint",
+              "primitive_calls": 1089,
+              "calls": 1089,
+              "self_seconds": 0.0025979030000000004,
+              "cumulative_seconds": 0.037844376
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 15,
+              "name": "_name_observation",
+              "primitive_calls": 65070,
+              "calls": 65070,
+              "self_seconds": 0.020867385000000002,
+              "cumulative_seconds": 0.037681882
+            },
+            {
+              "file": "subject_identity.py",
+              "line": 4,
+              "name": "subject_name_is_placeholder",
+              "primitive_calls": 25380,
+              "calls": 25380,
+              "self_seconds": 0.02128704,
+              "cumulative_seconds": 0.033963393
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 96,
+              "name": "<lambda>",
+              "primitive_calls": 65520,
+              "calls": 65520,
+              "self_seconds": 0.033410744,
+              "cumulative_seconds": 0.033410744
+            },
+            {
+              "file": "monthly_history.py",
+              "line": 380,
+              "name": "load_usage_history",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.00319869,
+              "cumulative_seconds": 0.028607405000000002
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'execute' of 'sqlite3.Connection' objects>",
+              "primitive_calls": 47,
+              "calls": 47,
+              "self_seconds": 0.028230278,
+              "cumulative_seconds": 0.028528503
+            },
+            {
+              "file": "report_models.py",
+              "line": 215,
+              "name": "<genexpr>",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.017919229000000002,
+              "cumulative_seconds": 0.027294249000000003
+            }
+          ]
+        },
+        "warm_projection": {
+          "components": [
+            {
+              "component": "slots",
+              "seconds": 0.0014558560214936733
+            },
+            {
+              "component": "monthly",
+              "seconds": 0.006121667014667764
+            },
+            {
+              "component": "daily",
+              "seconds": 0.021723360987380147
+            },
+            {
+              "component": "subjects",
+              "seconds": 0.08718752101412974
+            },
+            {
+              "component": "devices",
+              "seconds": 0.0002285779919475317
+            },
+            {
+              "component": "user_costs",
+              "seconds": 0.004227914003422484
+            },
+            {
+              "component": "user_costs_gross",
+              "seconds": 0.003950414014980197
+            },
+            {
+              "component": [
+                "user_model",
+                1
+              ],
+              "seconds": 2.5915757839975413
+            },
+            {
+              "component": "public_user_model",
+              "seconds": 0.0035584770084824413
+            }
+          ],
+          "snapshot_sha256": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "functions": [
+            {
+              "file": "profile_users_fc9.py",
+              "line": 64,
+              "name": "snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 1.8763e-05,
+              "cumulative_seconds": 2.7211447370000004
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 65,
+              "name": "load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 5.8160000000000006e-05,
+              "cumulative_seconds": 2.721086889
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 87,
+              "name": "_load_report_snapshot",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 5.4167000000000005e-05,
+              "cumulative_seconds": 2.720348714
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 95,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 3.1884e-05,
+              "cumulative_seconds": 2.7202227490000004
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 56,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 2.2659e-05,
+              "cumulative_seconds": 2.72015587
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 42,
+              "name": "read",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 4.7723000000000004e-05,
+              "cumulative_seconds": 2.7201332110000003
+            },
+            {
+              "file": "profile_users_fc9.py",
+              "line": 57,
+              "name": "measured",
+              "primitive_calls": 9,
+              "calls": 9,
+              "self_seconds": 0.007413708000000001,
+              "cumulative_seconds": 2.7200496280000004
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 147,
+              "name": "prepare_users",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.001300856,
+              "cumulative_seconds": 2.584190228
+            },
+            {
+              "file": "report_models.py",
+              "line": 132,
+              "name": "build_user_rows",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.156240185,
+              "cumulative_seconds": 2.052891989
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 30,
+              "name": "subject_costs",
+              "primitive_calls": 540,
+              "calls": 540,
+              "self_seconds": 0.265010376,
+              "cumulative_seconds": 0.983891821
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 161,
+              "name": "breakdown_from_raw_records",
+              "primitive_calls": 17100,
+              "calls": 17100,
+              "self_seconds": 0.531743113,
+              "cumulative_seconds": 0.966201964
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.getattr>",
+              "primitive_calls": 3442464,
+              "calls": 3442464,
+              "self_seconds": 0.371120608,
+              "cumulative_seconds": 0.371120608
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 114,
+              "name": "build_subject_name_index",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.143999534,
+              "cumulative_seconds": 0.36264352
+            },
+            {
+              "file": "report_models.py",
+              "line": 23,
+              "name": "cooperate",
+              "primitive_calls": 132005,
+              "calls": 132005,
+              "self_seconds": 0.013317711000000001,
+              "cumulative_seconds": 0.22597755800000002
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method time.sleep>",
+              "primitive_calls": 206,
+              "calls": 206,
+              "self_seconds": 0.22235146,
+              "cumulative_seconds": 0.22235146
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 71,
+              "name": "key",
+              "primitive_calls": 131760,
+              "calls": 131760,
+              "self_seconds": 0.06712264300000001,
+              "cumulative_seconds": 0.20522377800000002
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 46,
+              "name": "load_user_counter_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.016555364,
+              "cumulative_seconds": 0.16735386300000002
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 9,
+              "name": "subject_device_identity",
+              "primitive_calls": 131766,
+              "calls": 131766,
+              "self_seconds": 0.090676327,
+              "cumulative_seconds": 0.13811188300000002
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.any>",
+              "primitive_calls": 20046,
+              "calls": 20046,
+              "self_seconds": 0.029399644000000003,
+              "cumulative_seconds": 0.118866814
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 89,
+              "name": "iter_projected_days",
+              "primitive_calls": 73622,
+              "calls": 73622,
+              "self_seconds": 0.007090067,
+              "cumulative_seconds": 0.110526574
+            },
+            {
+              "file": "report_user_counters.py",
+              "line": 72,
+              "name": "<genexpr>",
+              "primitive_calls": 65521,
+              "calls": 65521,
+              "self_seconds": 0.010267927000000001,
+              "cumulative_seconds": 0.107539994
+            },
+            {
+              "file": "report_day_projection.py",
+              "line": 40,
+              "name": "restore",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.00014136700000000002,
+              "cumulative_seconds": 0.10029594600000001
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method _pickle.loads>",
+              "primitive_calls": 180,
+              "calls": 180,
+              "self_seconds": 0.037217958,
+              "cumulative_seconds": 0.09184614
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 123,
+              "name": "<lambda>",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.000732481,
+              "cumulative_seconds": 0.087184967
+            },
+            {
+              "file": "subject_history.py",
+              "line": 636,
+              "name": "load_subject_history",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.004412142,
+              "cumulative_seconds": 0.086426056
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'add' of 'set' objects>",
+              "primitive_calls": 459360,
+              "calls": 459360,
+              "self_seconds": 0.073549871,
+              "cumulative_seconds": 0.073549871
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'strip' of 'str' objects>",
+              "primitive_calls": 668088,
+              "calls": 668088,
+              "self_seconds": 0.07145262200000001,
+              "cumulative_seconds": 0.07145262200000001
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 153,
+              "name": "<lambda>",
+              "primitive_calls": 65,
+              "calls": 65,
+              "self_seconds": 4.2224e-05,
+              "cumulative_seconds": 0.07026645100000001
+            },
+            {
+              "file": "subject_history.py",
+              "line": 824,
+              "name": "aggregate_subject_days",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.011112109,
+              "cumulative_seconds": 0.065433669
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 186,
+              "name": "<genexpr>",
+              "primitive_calls": 150660,
+              "calls": 150660,
+              "self_seconds": 0.039881391,
+              "cumulative_seconds": 0.061086786000000004
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'get' of 'dict' objects>",
+              "primitive_calls": 399612,
+              "calls": 399612,
+              "self_seconds": 0.058696785,
+              "cumulative_seconds": 0.058696785
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 24,
+              "name": "_indexed_device_identity",
+              "primitive_calls": 65790,
+              "calls": 65790,
+              "self_seconds": 0.037175452000000005,
+              "cumulative_seconds": 0.058496535
+            },
+            {
+              "file": "subject_history.py",
+              "line": 805,
+              "name": "update_subject_bucket_name",
+              "primitive_calls": 8100,
+              "calls": 8100,
+              "self_seconds": 0.00799505,
+              "cumulative_seconds": 0.05116963
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.max>",
+              "primitive_calls": 264976,
+              "calls": 264976,
+              "self_seconds": 0.041408819,
+              "cumulative_seconds": 0.041446074
+            },
+            {
+              "file": "report_user_costs.py",
+              "line": 13,
+              "name": "device_daily_evidence",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.012307658,
+              "cumulative_seconds": 0.037425807000000005
+            },
+            {
+              "file": "report_subject_names.py",
+              "line": 15,
+              "name": "_name_observation",
+              "primitive_calls": 65070,
+              "calls": 65070,
+              "self_seconds": 0.021104465000000003,
+              "cumulative_seconds": 0.036790223000000004
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'append' of 'list' objects>",
+              "primitive_calls": 340549,
+              "calls": 340549,
+              "self_seconds": 0.036035656,
+              "cumulative_seconds": 0.036035656
+            },
+            {
+              "file": "subject_identity.py",
+              "line": 4,
+              "name": "subject_name_is_placeholder",
+              "primitive_calls": 25380,
+              "calls": 25380,
+              "self_seconds": 0.021718494,
+              "cumulative_seconds": 0.034239530000000004
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<built-in method builtins.sorted>",
+              "primitive_calls": 556,
+              "calls": 556,
+              "self_seconds": 0.017018632000000002,
+              "cumulative_seconds": 0.028779432
+            },
+            {
+              "file": "monthly_history.py",
+              "line": 380,
+              "name": "load_usage_history",
+              "primitive_calls": 2,
+              "calls": 2,
+              "self_seconds": 0.003361863,
+              "cumulative_seconds": 0.027649277000000003
+            },
+            {
+              "file": "report_models.py",
+              "line": 215,
+              "name": "<genexpr>",
+              "primitive_calls": 130140,
+              "calls": 130140,
+              "self_seconds": 0.017750227,
+              "cumulative_seconds": 0.027408506000000003
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'split' of 'str' objects>",
+              "primitive_calls": 129620,
+              "calls": 129620,
+              "self_seconds": 0.026403214,
+              "cumulative_seconds": 0.026403214
+            },
+            {
+              "file": "report_operation_breakdown.py",
+              "line": 72,
+              "name": "breakdown_from_counters",
+              "primitive_calls": 17100,
+              "calls": 17100,
+              "self_seconds": 0.019044386,
+              "cumulative_seconds": 0.021919273000000003
+            },
+            {
+              "file": "report_snapshot.py",
+              "line": 115,
+              "name": "<lambda>",
+              "primitive_calls": 1,
+              "calls": 1,
+              "self_seconds": 0.000147428,
+              "cumulative_seconds": 0.021720776
+            },
+            {
+              "file": "~",
+              "line": 0,
+              "name": "<method 'startswith' of 'str' objects>",
+              "primitive_calls": 135435,
+              "calls": 135435,
+              "self_seconds": 0.02148137,
+              "cumulative_seconds": 0.02148137
+            }
+          ]
+        }
+      },
+      "measured_copy_unchanged": true,
+      "fixture_unchanged": true,
+      "blocked_operations": []
+    }
+  }
+}

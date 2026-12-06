@@ -142,3 +142,85 @@ and closed collection/update/authority defaults. It runs no performance benchmar
 build, installation or native apply. Consult exact CI results for pass counts.
 The full integration inventory increases by one test; a full-suite rerun is not
 claimed for this bounded change. Installed acceptance/private build gates remain.
+
+## Users request-local name evidence at fc9f410b
+
+This separate follow-up starts from app
+`fc9f410b3a25e7e0e4c645f89c92da9f72a593d5` and evidence notes `60e47129`.
+It does not reuse the earlier Legacy Excel improvement as a Users speed claim.
+The actual current worker prepares both net and gross models. In an untimed
+cProfile of its 90 users x 3 devices x 30 days, the same name index was built
+twice: 0.736 cumulative instrumented seconds of a 3.166-second warm request.
+Those durations include profiler overhead and are not benchmark samples.
+
+The narrow runtime change builds that complete selected-evidence name index
+once in `prepare_users`, then passes the same request-local index to both model
+builders. Money/category allocation is still computed independently for net
+and gross. Direct/legacy model callers still build their own index by default.
+Nothing is retained across requests, dates, databases or data revisions. The
+existing checkpoint/cooperation function remains on the name scan and both raw
+model passes. No name resolution, identity/grouping, pricing, rounding, waste,
+Public attribution, schema35 or default is changed. A separate candidate profile
+confirms one index build, while both user models are still built.
+
+The existing full-source paired harness reuses its seed function with **5316**,
+**90 x 3 x 30**, 2026-07-01 through 2026-07-30, **65520 raw rows** and a 40669184-byte
+disposable SQLite fixture. It contains text ID `007`. Device rates are 50/10/25
+satang and fixture waste is zero, solely for deterministic measurement. Independent
+oracles give 240 pages/account/device, 720/account, **64800 pages / THB 18360.00**
+overall. The normal 2% default is separately retained by the functional tests.
+
+Each of seven alternating baseline/candidate pairs uses fresh full-source
+materialization, process/profile and a private copy of one hash-checked fixture.
+Untimed warmup precedes measurement. Cold means cleared derived day projections,
+not cold OS/file/import caches. Fresh request caches are used. Verification,
+Qt construction/rendering, cProfile, DB creation/copy and workbook hashes are
+outside elapsed timings. No other test suite ran during these samples.
+
+| Cloud Linux seconds, seven samples each | fc9f baseline median | Candidate median | Baseline min-max | Candidate min-max |
+| --- | ---: | ---: | ---: | ---: |
+| Users cold projections | 1.365200 | 1.205013 | 1.318397-1.389181 | 1.186927-1.265464 |
+| Users warm projections | 0.936763 | 0.822138 | 0.908654-1.041591 | 0.783931-0.911434 |
+| Selected-period six-section Excel control | 2.229575 | 2.267332 | 2.162678-2.445970 | 2.183943-2.413141 |
+
+Observed Users median reductions are **11.73% cold** (7/7 pairs faster) and
+**12.24% warm** (6/7 faster). The slower warm pair is retained. Median paired
+differences are -0.136147 / -0.132428 seconds; exploratory paired-bootstrap
+95% intervals are [-0.170395, -0.113384] / [-0.203115, -0.089804]. Standard
+deviation, MAD and every original sample remain in the JSON evidence. Seven
+pairs on one host do not establish a universal or Windows performance benefit.
+Excel is an unchanged control: its median is 1.69% higher, ranges overlap, and
+the paired interval includes zero [-0.083199, +0.183567]; no Excel improvement or
+established regression is claimed from these measurements.
+
+All 14 workers preserve identical type-aware full snapshot and workbook hashes
+(cells/types/number formats/styles/merges/widths/freeze/filter). Untimed native Qt
+Users overview and per-printer grouping hashes match in Thai and English. Known
+zero vs missing-cost models and the existing Excel known-20-vs-unknown oracle
+also match. The DB template and measured copies remain unchanged after untimed
+initialization; network/process attempts inside workers are refused. The optional
+`--verify-ui` checks run only after timing and do not time native UI latency.
+
+The new small regression proves one index per real snapshot and fresh names
+after a later DB read, while preserving independently expected net 503.43 and
+gross 510.57 for the existing 2% mixed-rate fixture. The existing fake-payload
+test receives a matching mock for the new name-index dependency. Focused Cloud
+and Windows validation select 193 cases across 17 existing files, including
+identity/slot collisions, leading zeros, review/zero/unknown, locales, net/gross,
+Excel, background reading and cancellation. Actual outcomes belong to CI/handoff
+evidence; Windows is functional validation, not a timing comparison. No redundant
+new full-suite run is claimed. The full inventory gains one case (3581 / 306 files).
+
+Reproduce in a full checkout using the final published source SHA as candidate:
+
+```sh
+TMPDIR=/workspace/scratch source/.venv/bin/python -B tools/benchmark_candidate_reports.py --baseline-ref fc9f410b3a25e7e0e4c645f89c92da9f72a593d5 --current-ref CANDIDATE_SHA --users 90 --printers 3 --days 30 --runs 7 --seed 5316 --verify-ui --output /workspace/scratch/users-new-paired
+```
+
+The measured local baseline's source tree equals remote fc9f; the unreferenced
+prototype and final candidate's runtime blobs are pinned in
+`evidence/users-request-name-index-provenance.json`. Added tests do not change
+the materialized runtime. Raw timings, semantic/native hashes, analysis and
+diagnostic profiles are in the adjacent `users-request-name-index-*.json` files.
+No customer data, installed Office/Windows UAT, VM/printer, credentials, runtime
+activation, package build, deployment, signing, release or main merge is involved.

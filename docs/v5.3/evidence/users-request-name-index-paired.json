@@ -1,0 +1,471 @@
+{
+  "synthetic": true,
+  "complete": true,
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "platform": "linux",
+  "refs": {
+    "earlier": {
+      "local_commit": "d331e8da3483996617bc52acb05557b2ba9cb201",
+      "source_tree": "bac12b39239352b2f89aa9f7ba63b81bcc450c70",
+      "source_blob_map_sha256": "fc6c1f98164120b9b2bc436bf7ba883afdfbca09c615e419e1cd61b7388398c5"
+    },
+    "current": {
+      "local_commit": "aa572aa6dcacde256f408d464a9d54b5b9a75e5e",
+      "source_tree": "c217136a4b2073113391a98cb8175577461a4568",
+      "source_blob_map_sha256": "3f19ce8446ed193594feeb1d5f2cea40618945f541e1f8eea5c7f81c23fb035d"
+    }
+  },
+  "workload": {
+    "users": 90,
+    "printers": 3,
+    "days": 30,
+    "seed": 5316,
+    "unit_cents": [
+      50,
+      10,
+      25
+    ],
+    "period": [
+      "2026-07-01",
+      "2026-07-30"
+    ],
+    "raw_rows": 65520,
+    "pages": 64800,
+    "total_cents": 1836000
+  },
+  "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+  "generator_sha256": "b8aa27c94e929523cd01b7ec580d5b178a5a06cdd829b10b42fae005b9bf8ec3",
+  "samples": {
+    "earlier": [
+      {
+        "seconds": {
+          "users_cold_projection": 1.3611595109978225,
+          "users_warm_projection": 1.041591243003495,
+          "excel_export_selection": 2.445969940017676
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 0
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3671124659886118,
+          "users_warm_projection": 0.9367625169979874,
+          "excel_export_selection": 2.242379715986317
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 1
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3398148420092184,
+          "users_warm_projection": 0.9266515389899723,
+          "excel_export_selection": 2.162677640997572
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 2
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3681802229839377,
+          "users_warm_projection": 0.9119420349888969,
+          "excel_export_selection": 2.2295747290190775
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 3
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3891810589993838,
+          "users_warm_projection": 0.9870461540122051,
+          "excel_export_selection": 2.2742698679794557
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 4
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3651997430133633,
+          "users_warm_projection": 0.9447521519905422,
+          "excel_export_selection": 2.2192086270079017
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 5
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.3183969379751943,
+          "users_warm_projection": 0.9086544319870882,
+          "excel_export_selection": 2.204152240010444
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 6
+      }
+    ],
+    "current": [
+      {
+        "seconds": {
+          "users_cold_projection": 1.265464002994122,
+          "users_warm_projection": 0.8312715950014535,
+          "excel_export_selection": 2.362771269021323
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 0
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.2170895640156232,
+          "users_warm_projection": 0.8423910590063315,
+          "excel_export_selection": 2.2673321049951483
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 1
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.2036675149865914,
+          "users_warm_projection": 0.7942232109780889,
+          "excel_export_selection": 2.2424534159945324
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 2
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.2507169589807745,
+          "users_warm_projection": 0.8221383639902342,
+          "excel_export_selection": 2.4131414989824407
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 3
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.1869274910131935,
+          "users_warm_projection": 0.783930794976186,
+          "excel_export_selection": 2.183943165000528
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 4
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.1948047509940807,
+          "users_warm_projection": 0.791162041015923,
+          "excel_export_selection": 2.2065946990041994
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 5
+      },
+      {
+        "seconds": {
+          "users_cold_projection": 1.2050127810216509,
+          "users_warm_projection": 0.9114344260015059,
+          "excel_export_selection": 2.39142977699521
+        },
+        "semantic_sha256": {
+          "users_cold_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "users_warm_projection": "ce3df6ce02d4fa07e83469c07b2870c30cc212b002ae3a2be30bd7d3b3ac0dbb",
+          "excel_export_selection": "436bc80ceddc033d78da0515d69ead2435e63ed8a0006ed7b0c3b985f8c4b2cd"
+        },
+        "fixture_sha256": "33d614868cae6fc24143acc17076270c2c5807a0a245c75cfa58e7dfc337d8b0",
+        "unknown_cost_oracle_passed": true,
+        "template_unchanged": true,
+        "measured_copy_unchanged_after_warmup": true,
+        "presentation": {
+          "rendered_sha256": {
+            "th:overview": "4f62fe8e50d44bfe078fbfd25d896c4c1380f761407e80e1ace7d4be196f159a",
+            "th:printers": "5fb788b9e01a39da02558e5fbcedf1b002001783c48bd3035d2ff82bef1ad369",
+            "en:overview": "4d11b76fa67e552a4ea41c5d62ceee6d34e1a9a049312cdb988cf554ac4bb21b",
+            "en:printers": "856e289aa6de9a2d9c65d46904ae319e3188b23d5ab3e4472e0ec2adb1fb3ae5"
+          },
+          "zero_unknown_sha256": "b5cfda353d5d252c6e3e7ee2eedd0ec1ccf19e90e4b1409396d2db8fc2dc0695"
+        },
+        "blocked_operations": [],
+        "run": 6
+      }
+    ]
+  },
+  "statistics": {
+    "earlier": {
+      "users_cold_projection": {
+        "median_seconds": 1.3651997430133633,
+        "min_seconds": 1.3183969379751943,
+        "max_seconds": 1.3891810589993838,
+        "stdev_seconds": 0.022798133452452275,
+        "median_absolute_deviation_seconds": 0.004040232015540823
+      },
+      "users_warm_projection": {
+        "median_seconds": 0.9367625169979874,
+        "min_seconds": 0.9086544319870882,
+        "max_seconds": 1.041591243003495,
+        "stdev_seconds": 0.047713269475595135,
+        "median_absolute_deviation_seconds": 0.024820482009090483
+      },
+      "excel_export_selection": {
+        "median_seconds": 2.2295747290190775,
+        "min_seconds": 2.162677640997572,
+        "max_seconds": 2.445969940017676,
+        "stdev_seconds": 0.09131443351235576,
+        "median_absolute_deviation_seconds": 0.02542248900863342
+      }
+    },
+    "current": {
+      "users_cold_projection": {
+        "median_seconds": 1.2050127810216509,
+        "min_seconds": 1.1869274910131935,
+        "max_seconds": 1.265464002994122,
+        "stdev_seconds": 0.0294417542753533,
+        "median_absolute_deviation_seconds": 0.012076782993972301
+      },
+      "users_warm_projection": {
+        "median_seconds": 0.8221383639902342,
+        "min_seconds": 0.783930794976186,
+        "max_seconds": 0.9114344260015059,
+        "stdev_seconds": 0.043968615195370986,
+        "median_absolute_deviation_seconds": 0.02791515301214531
+      },
+      "excel_export_selection": {
+        "median_seconds": 2.2673321049951483,
+        "min_seconds": 2.183943165000528,
+        "max_seconds": 2.4131414989824407,
+        "stdev_seconds": 0.09266770294535126,
+        "median_absolute_deviation_seconds": 0.08338893999462016
+      }
+    }
+  },
+  "scope": "Full pinned runtime Python sources; current test dependencies for both; fresh process/profile/copy per sample, untimed warmup; OS/file caches warm; no installed/UI/Windows speed claim"
+}

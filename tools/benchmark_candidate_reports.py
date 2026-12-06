@@ -178,6 +178,52 @@ def verify_book(path, expected):
         book.close()
 
 
+def verify_users_presentation(snapshot, expected):
+    """Untimed native table/locale and zero-vs-missing evidence probes."""
+    from dataclasses import replace
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication
+    from excel_export_fixture import report_for
+    from i18n import set_language
+    from profile_report_users import canonical_hash
+    from services.report_models import build_user_rows
+    from ui.cloud_reports import CloudReportsWidget
+    app = QApplication.instance() or QApplication([])
+    views = {}
+    for language in ('th', 'en'):
+        set_language(language)
+        widget = CloudReportsWidget(staged=True)
+        widget.resize(1280, 900)
+        widget.tabs.setCurrentIndex(1)
+        widget.show()
+        try:
+            widget.set_data(**snapshot.data, tab_index=1)
+            for mode in ('overview', 'printers'):
+                if mode == 'printers': widget.user_printers_button.click()
+                deadline = perf_counter() + 15
+                while widget._pending_render_tail is not None and perf_counter() < deadline:
+                    app.processEvents()
+                assert widget._pending_render_tail is None
+                table = widget.users_table
+                assert table.rowCount() == expected['users']
+                cells = tuple(tuple((table.item(r, c).text(), table.item(r, c).toolTip(),
+                    table.item(r, c).data(Qt.ItemDataRole.UserRole)) for c in range(table.columnCount()))
+                    for r in range(table.rowCount()))
+                headers = tuple(tuple((table.groupedHeaderItem(r, c).text()
+                    if table.groupedHeaderItem(r, c) is not None else None, table.groupedHeaderSpan(r, c))
+                    for c in range(table.columnCount())) for r in range(table._group_left.rowCount()))
+                views[f'{language}:{mode}'] = canonical_hash((cells, headers))['sha256']
+        finally:
+            widget.close(); widget.deleteLater(); app.processEvents()
+    report = report_for(users=1, printers=1, days=2)
+    zero = build_user_rows(tuple(replace(s, period_usage=0) for s in report.subjects),
+        tuple(replace(r, delta_value=0) for r in report.raw_counter_records))
+    unknown = build_user_rows(report.subjects, report.raw_counter_records)
+    assert zero[0]['by_slot'][0]['cost_available'] and zero[0]['by_slot'][0]['cost'] == 0
+    assert not unknown[0]['by_slot'][0]['cost_available'] and unknown[0]['usage'] == 16
+    return {'rendered_sha256': views, 'zero_unknown_sha256': canonical_hash((zero, unknown))['sha256']}
+
+
 def sample(args):
     blocked = isolated(args.tree,args.runtime)
     import database
@@ -217,9 +263,12 @@ def sample(args):
     # Existing small independent oracle: known 20 versus missing None, never zero.
     from test_report_excel_export import test_user_cost_uses_each_days_evidence_and_keeps_missing_cost_unavailable
     test_user_cost_uses_each_days_evidence_and_keeps_missing_cost_unavailable(args.runtime)
+    presentation = verify_users_presentation(snapshot(), expected) if args.verify_ui else None
+    assert sha(path)==before and sha(original)==spec['database_sha256']
     assert not blocked
     return {'seconds':times,'semantic_sha256':hashes,'fixture_sha256':spec['database_sha256'],
-        'unknown_cost_oracle_passed':True,'template_unchanged':True,'measured_copy_unchanged_after_warmup':True,'blocked_operations':blocked}
+        'unknown_cost_oracle_passed':True,'template_unchanged':True,'measured_copy_unchanged_after_warmup':True,
+        'presentation':presentation,'blocked_operations':blocked}
 
 
 def invoke(mode,tree,runtime,extra):
@@ -234,6 +283,7 @@ def main():
     p.add_argument('--worker',choices=('seed','sample'));p.add_argument('--tree',type=Path);p.add_argument('--runtime',type=Path);p.add_argument('--fixture',type=Path)
     p.add_argument('--baseline-ref');p.add_argument('--current-ref',default='HEAD');p.add_argument('--output',type=Path)
     p.add_argument('--users',type=int,default=90);p.add_argument('--printers',type=int,default=3);p.add_argument('--days',type=int,default=90)
+    p.add_argument('--verify-ui', action='store_true', help='Untimed TH/EN native Users grouping and known-zero/unknown checks')
     p.add_argument('--seed',type=int,default=5316);p.add_argument('--runs',type=int,default=7);a=p.parse_args()
     if a.worker:
         print(json.dumps(seed_fixture(a) if a.worker=='seed' else sample(a)));return
@@ -251,10 +301,13 @@ def main():
         for number in range(a.runs):
             order=list(refs) if number%2==0 else list(reversed(refs))
             for label in order:
-                item=invoke('sample',trees[label],root/f'{label}-{number}',['--fixture',str(fixture)])
+                item=invoke('sample',trees[label],root/f'{label}-{number}',['--fixture',str(fixture),
+                    *(['--verify-ui'] if a.verify_ui else [])])
                 item['run']=number;results[label].append(item);print(json.dumps({'version':label,'run':number,'seconds':item['seconds']}),flush=True)
         for phase in next(iter(results.values()))[0]['semantic_sha256']:
             assert len({r['semantic_sha256'][phase] for runs in results.values() for r in runs})==1,phase
+        if a.verify_ui:
+            assert len({json.dumps(r['presentation'],sort_keys=True) for runs in results.values() for r in runs})==1
         stats={}
         for label,runs in results.items():
             stats[label]={}

@@ -129,10 +129,12 @@ def _record_identity(record) -> str:
     return identity or f"slot:{int(getattr(record, 'device_slot', 0))}"
 
 
-def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancelled=None):
+def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancelled=None, name_index=None):
     from services.report_user_costs import device_daily_evidence, subject_costs, subject_total_cost
-    names = build_subject_name_index(subjects, raw_counter_records,
-                                    checkpoint=lambda index: cooperate(cancelled, index))
+    # Net/gross preparation may share this request's complete selected name
+    # evidence. Never retain it across requests or reuse another scope's index.
+    names = name_index if name_index is not None else build_subject_name_index(
+        subjects, raw_counter_records, checkpoint=lambda index: cooperate(cancelled, index))
     evidence = names.compatible_device_evidence(
         device_daily_evidence(raw_counter_records, category_costs)) if category_costs else ({}, {})
     grouped: dict[str, dict] = {}

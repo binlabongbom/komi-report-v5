@@ -17,10 +17,11 @@ from services.legacy_history_import import load_imported_legacy_history
 from services.monthly_history import load_usage_history
 from services.raw_counter_history import load_raw_counter_history, load_usage_meter_baselines
 from services.report_chart_models import build_report_chart_models
-from services.report_models import build_legacy_raw_tables, build_printer_rows, build_user_rows
+from services.report_models import build_legacy_raw_tables, build_printer_rows, build_user_rows, cooperate
 from services.report_period_policy import current_preview_period, validate_preview_period
 from services.report_public_users import build_public_user_rows
 from services.report_scope import report_slots
+from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.subject_history import SubjectDailyCacheStore, load_subject_history
 
@@ -148,9 +149,11 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
             # thousands of temporary Counter rows in either snapshot cache.
             counters = (load_user_counter_history(slots, period_start=start, period_end=end, incremental=True)
                         if index == 1 and subjects else ())
+            names = build_subject_name_index(subjects, counters,
+                checkpoint=lambda index: cooperate(cancelled, index))
             return {
-                "users": build_user_rows(subjects, counters, category_costs=category_costs, cancelled=cancelled),
-                "users_gross": build_user_rows(subjects, counters, category_costs=category_costs_gross, cancelled=cancelled),
+                "users": build_user_rows(subjects, counters, category_costs=category_costs, cancelled=cancelled, name_index=names),
+                "users_gross": build_user_rows(subjects, counters, category_costs=category_costs_gross, cancelled=cancelled, name_index=names),
             }
         models.update(read(("user_model", index), prepare_users, selected))
     if index == 1:

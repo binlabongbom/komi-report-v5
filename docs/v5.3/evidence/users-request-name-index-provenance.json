@@ -1,0 +1,22 @@
+{
+  "baseline_local": "d331e8da3483996617bc52acb05557b2ba9cb201",
+  "candidate_local": "aa572aa6dcacde256f408d464a9d54b5b9a75e5e",
+  "candidate_tree": "04848a0a64c7c2f99ff2d2bdf10534f11151cdab",
+  "baseline_app_remote": "fc9f410b3a25e7e0e4c645f89c92da9f72a593d5",
+  "baseline_source_tree": "bac12b39239352b2f89aa9f7ba63b81bcc450c70",
+  "candidate_source_tree": "c217136a4b2073113391a98cb8175577461a4568",
+  "baseline_runtime_blob_map_sha256": "fc6c1f98164120b9b2bc436bf7ba883afdfbca09c615e419e1cd61b7388398c5",
+  "candidate_runtime_blob_map_sha256": "3f19ce8446ed193594feeb1d5f2cea40618945f541e1f8eea5c7f81c23fb035d",
+  "runtime_module_sha256": {
+    "source/services/report_models.py": "8858d92ebe8f2cdb75668c00a689c848d0a434b598a6270638aeab514f3cb4ad",
+    "source/services/report_snapshot.py": "e2df00b7132be4d17a7436d6aa5cef4178718fa5ee9c7c73aafbeae309776726"
+  },
+  "runtime_git_blobs": {
+    "source/services/report_models.py": "cd3bf6da3264400c9d0668a7fd4ee566bc511ab8",
+    "source/services/report_snapshot.py": "db03ec83b2c23c902441caad562b05927366b9e5"
+  },
+  "measurement_harness_sha256": "131fb759d5d7770ee02a14e4fe7a41f385f0c38dc6854628f0a6509ca88b227b",
+  "generator_sha256": "b8aa27c94e929523cd01b7ec580d5b178a5a06cdd829b10b42fae005b9bf8ec3",
+  "baseline_docs_remote": "60e471295f919f54f9f784a0ce0b9c10e828494b",
+  "notes": "Local prototype is an unreferenced commit-tree object; final published runtime blobs must match exactly. Added regression fixtures do not participate in materialized runtime source."
+}

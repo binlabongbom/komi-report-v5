@@ -35,6 +35,44 @@ def test_raw_index_preserves_zero_missing_review_sources_and_slot_replacement():
     assert new.opening_value == 90000  # absolute meter was never counted as usage
 
 
+def test_users_snapshot_shares_name_evidence_only_within_one_request(monkeypatch):
+    from decimal import Decimal
+    import database
+    from services import report_models, report_snapshot
+    from test_user_waste_view import DAY, _mixed_prices
+
+    _devices, repository = _mixed_prices(missing=False)
+    original = report_models.build_subject_name_index
+    built = []
+    def indexed(*args, **kwargs):
+        names = original(*args, **kwargs)
+        built.append(names)
+        return names
+    monkeypatch.setattr(report_models, 'build_subject_name_index', indexed)
+    monkeypatch.setattr(report_snapshot, 'build_subject_name_index', indexed)
+    def read():
+        return load_report_snapshot(1, (str(DAY), str(DAY)), cache=None, subject_cache=None,
+            repository=repository, cancelled=Event(), database_path=database.get_db_path())
+    first = read()
+    assert len(built) == 1, 'Net/gross must not derive identical selected names twice'
+    assert first.data['prepared_models']['users'][0]['name'] == 'Synthetic User'
+    for key, amount in (('users', '503.43'), ('users_gross', '510.57')):
+        row, = first.data['prepared_models'][key]
+        assert row['usage'] == 252
+        assert all(slot['cost_available'] for slot in row['by_slot'].values())
+        assert sum(Decimal(str(slot['cost'])) for slot in row['by_slot'].values()) == Decimal(amount)
+    # A later real read has different historical names. Request-local reuse
+    # must not become a cache of a prior request/period/database's identities.
+    with database._open() as conn:
+        conn.execute("UPDATE daily_subject_records SET subject_name='Changed name' WHERE subject_id='007'")
+        conn.execute("UPDATE daily_raw_counter_records SET subject_name='Changed name' WHERE subject_id='007'")
+    second = read()
+    assert len(built) == 2 and built[0] is not built[1]
+    assert first.data['prepared_models']['users'][0]['name'] == 'Synthetic User'
+    assert second.data['prepared_models']['users'][0]['name'] == 'Changed name'
+    assert second.data['prepared_models']['users_gross'][0]['name'] == 'Changed name'
+
+
 def test_users_snapshot_does_not_retain_raw_and_legacy_cache_is_scoped(monkeypatch, tmp_path):
     from services import report_snapshot as module
     from database import get_db_path

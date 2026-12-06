@@ -25,6 +25,7 @@ def test_background_payload_matches_existing_report_semantics(monkeypatch, index
         monkeypatch.setattr(module, "load_usage_meter_baselines", lambda *args: ("baseline",))
     monkeypatch.setattr(report_snapshot, "build_public_user_rows", lambda *a, **kw: ("public-model",))
     monkeypatch.setattr(report_snapshot, "build_user_rows", lambda *a, **kw: ("users-model",))
+    monkeypatch.setattr(report_snapshot, "build_subject_name_index", lambda *a, **kw: None)
     monkeypatch.setattr(report_snapshot, "load_user_counter_history", lambda *a, **kw: ("compact",))
     monkeypatch.setattr(report_snapshot, "build_legacy_raw_tables", lambda *a, **kw: ("raw-model",))
     monkeypatch.setattr(report_snapshot, "build_printer_rows", lambda *a, **kw: ("printer-model",))
