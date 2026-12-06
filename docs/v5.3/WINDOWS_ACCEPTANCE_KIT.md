@@ -399,6 +399,7 @@ and documentation only; it does **not** implement a launch-time fallback.
 | --- | --- | --- |
 | `runtime_config.save_runtime_database_path` | Atomically replaces the selected `db_path` in TOML, preserving unrelated keys; environment still takes precedence | No previous effective path, reviewed stream facts, consent scope or pending activation is retained |
 | `AgentHandoff` / `background_agent.main` | Temporary `ready`/`commit`/`cancel` rendezvous and existing per-path locks; child environment pins the still-active database | No durable switch across reboot, comparison of two databases, or exclusion of another path containing the same physical scope |
+| `copy_import.plan_record` / `inspect_staging` | Fingerprinted inactive source/staging receipts; `activation_allowed`, `database_activated` and `collector_started` must remain false | No authority to consume staging as a live selection, retain the former runtime path or coordinate writer admission |
 | `maintenance_admission` / update coordinator | Checks the selected database's existing update journal; native apply requires a trusted broker and remains closed | An update transaction is not database-selection consent; reusing its journal would conflate recovery and path activation |
 | `tools/acceptance/collector_cutover.py` | Synthetic-only read-only plan, final-snapshot and writer-fence requirements | Explicitly cannot activate, stop a writer or enroll a real target |
 | Windows boot definition | Explicit original `--database` plus owner SID; read-only preflight requires that path to equal runtime configuration | Saving another path does not retarget the task or prove that its original database stopped changing |
@@ -445,6 +446,26 @@ selection, restart and crash windows; original/pending baselines must remain
 available and replay must add no posting. Existing cancellation/entry-refusal,
 runtime-config precedence, agent handoff and boot duplicate-owner regressions
 are reused; they cannot close the missing persistent activation contract.
+
+Exact-source scoped evidence for this review:
+[`a081739d2b91b5b64ba4766509bff339ec173018`](https://github.com/binlabongbom/komi-report-v5/commit/a081739d2b91b5b64ba4766509bff339ec173018)
+on `codex/komi-v5.3-next-launch-boundary-review`,
+[Windows validation 47618811098](https://github.com/binlabongbom/komi-report-v5/actions/runs/47618811098).
+All 64 selected cases completed: 63 passed / 1 unsupported-Linux CLI skip.
+The same six-file suite on Cloud Linux at local commit
+`ab648ba375ca80c9a52538fb11cbb27db5db7f96` completed 63 passed / 1 skip requiring
+actual Windows SID/Credential Manager. Modified file blobs were checked equal
+between the local and hosted revisions. Settings cancel/default Keep, explicit
+independent selection, runtime precedence, handoff cancellation/drain, boot
+duplicate-owner refusal and midnight/pending replay are existing cases reused
+in this focused suite. The extended case adds the Settings-to-task connection
+and nonempty baseline preservation, without adding duplicate fixtures/cases.
+This is not a new full-suite run; the most recent full result remains pinned
+to `5e4f76c8` above. Only tests, this kit and the validation workflow changed.
+Production path selection, collection gates, schema 35 and app defaults are
+unchanged. Both summary flags `launch_freshness_proven` and
+`installed_acceptance_proven` remain false. A docs-only handoff after the tested
+revision changes neither runtime nor those conclusions.
 
 ## Prompt and numeric/date fixture review at cbd16993
 
