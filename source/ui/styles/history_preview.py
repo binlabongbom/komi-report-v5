@@ -1,11 +1,12 @@
-"""Styles scoped to the historical comparison dialog, using report tokens."""
+"""Scoped review-dialog styles using existing report tokens."""
 from . import reports, tokens
 
 
-def dialog_qss():
-    root = 'QDialog#historical_usage_preview'
+def dialog_qss(object_name='historical_usage_preview'):
+    root = f'QDialog#{object_name}'
     return f'''
 {root} {{ background:#F3F6F8; color:{tokens.C_TEXT}; }}
+{root} QWidget#copy_import_body {{ background:#F3F6F8; }}
 {root} QLabel {{ background:transparent; border:0; }}
 {root} QWidget#history_scope_controls,
 {root} QWidget#history_evidence_card {{ background:{reports.PANEL}; border:1px solid {reports.LINE}; border-radius:8px; }}

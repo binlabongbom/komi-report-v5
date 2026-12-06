@@ -16,6 +16,9 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QLayout,
+    QScrollArea,
+    QFrame,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -30,6 +33,8 @@ from services.history_preview_model import CopySelection
 from services.import_preview import PreviewBlocked, relative_name
 from ui.history_preview import reason_text
 from ui.resource_cleanup import close_executor_with
+from ui.review_components import TechnicalDetails
+from ui.styles.history_preview import dialog_qss
 from ui.styles.tokens import F_MD
 from widgets import fnt
 
@@ -136,6 +141,7 @@ class CopyImportDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("inactive_copy_import")
+        self.setStyleSheet(dialog_qss('inactive_copy_import'))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setModal(False)
         self.setFont(fnt(F_MD))
@@ -183,8 +189,18 @@ class CopyImportDialog(QDialog):
         return editor
 
     def _build(self):
-        layout = QVBoxLayout(self)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        body.setObjectName('copy_import_body')
+        layout = QVBoxLayout(body)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.setContentsMargins(18, 16, 18, 16)
+        self.body_scroll.setWidget(body)
+        root_layout.addWidget(self.body_scroll, 1)
         layout.addWidget(
             self.label(
                 "เครื่องมือผู้ดูแล · สร้างชุดทดสอบแยกเท่านั้น ไม่ติดตั้งทับ ไม่เปิดใช้ฐานหรือ Collector",
@@ -193,7 +209,7 @@ class CopyImportDialog(QDialog):
         )
         layout.addWidget(
             self.label(
-                "รับเฉพาะตัวอย่าง source ที่ตรวจแล้ว รุ่นติดตั้งจริงที่ยังไม่ยืนยันจะไม่ผ่าน และไม่มีการคัดลอก credential",
+                "รับเฉพาะสำเนาทดสอบที่ยืนยันที่มาแล้ว · สำเนารุ่นติดตั้งที่ยังไม่ยืนยันจะไม่ผ่าน · ไม่คัดลอกข้อมูลเข้าสู่ระบบ",
                 "Only verified source fixtures are admitted. Unverified installed copies are rejected; credentials are not copied.",
             )
         )
@@ -201,6 +217,8 @@ class CopyImportDialog(QDialog):
         source_layout = QVBoxLayout(self.source_panel)
         source_layout.setContentsMargins(0, 0, 0, 0)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setVerticalSpacing(6)
         self.root_path, self.database_path, self.provenance_path = (self.path_editor() for _ in range(3))
         self.database_path.setText("data/baseline.sqlite3")
         self.provenance_path.setText("baseline.json")
@@ -252,15 +270,21 @@ class CopyImportDialog(QDialog):
         self.inventory.verticalHeader().hide()
         self.inventory.setMinimumHeight(140)
         layout.addWidget(self.inventory, 1)
-        self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
+        self.review_notes = self.label()
+        layout.addWidget(self.review_notes)
+        self.technical = TechnicalDetails('', self)
+        self.details = self.technical.findChild(QPlainTextEdit)
         self.details.setMaximumHeight(85)
         self.details.setProperty("i18n_data", True)
-        layout.addWidget(self.details)
+        self.authored(self.technical.toggle, "รายละเอียดทางเทคนิค", "Technical details")
+        self.authored(self.technical.findChild(QPushButton), "คัดลอกหลักฐาน", "Copy evidence")
+        layout.addWidget(self.technical)
         self.destination_panel = QWidget()
         destination_layout = QVBoxLayout(self.destination_panel)
         destination_layout.setContentsMargins(0, 0, 0, 0)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setVerticalSpacing(6)
         self.parent_path, self.destination_path = self.path_editor(), self.path_editor()
         self.folder_name = QLineEdit()
         self.folder_name.setMaxLength(120)
@@ -301,7 +325,8 @@ class CopyImportDialog(QDialog):
         row.addStretch()
         self.close_button = self.button("ปิด", "Close", self.reject)
         row.addWidget(self.close_button)
-        layout.addLayout(row)
+        row.setContentsMargins(18, 4, 18, 12)
+        root_layout.addLayout(row)
 
     def choose_copy(self):
         path = QFileDialog.getExistingDirectory(self, tr("เลือกสำเนาทิ้งได้", "Choose a disposable copy"))
@@ -337,6 +362,7 @@ class CopyImportDialog(QDialog):
         self.review = self.receipt = self.destination = None
         self.inventory_model.replace(())
         self.details.clear()
+        self.technical.toggle.setChecked(False)
         self.confirmed.setChecked(False)
         self.phase = "choose"
         self.update_controls()
@@ -372,6 +398,7 @@ class CopyImportDialog(QDialog):
             self.confirmed.setChecked(False)
             self.inventory_model.replace(())
             self.details.clear()
+            self.technical.toggle.setChecked(False)
             self.submit(
                 "review",
                 model.inspect_copy,
@@ -453,11 +480,13 @@ class CopyImportDialog(QDialog):
         plan = self.review.plan if self.review else None
         self.source_panel.setVisible(plan is None)
         self.reviewed_panel.setVisible(plan is not None)
-        self.reviewed_path.setText(self.root_path.text())
+        self.reviewed_path.setText(Path(self.root_path.text()).name)
+        self.reviewed_path.setAccessibleDescription(self.root_path.text())
         self.change_copy_button.setEnabled(not busy)
         self.destination_panel.setVisible(plan is not None)
         self.inventory.setVisible(self.review is not None)
-        self.details.setVisible(self.review is not None)
+        self.technical.setVisible(self.review is not None)
+        self.review_notes.setVisible(self.review is not None)
         for widget in (self.copy_button, self.acknowledged):
             widget.setEnabled(not busy)
         for widget in (self.database_button, self.provenance_button):
@@ -517,7 +546,7 @@ class CopyImportDialog(QDialog):
         plan = self.review.plan if self.review else None
         self.summary.setText(
             tr(
-                "รุ่นที่ผ่านการตรวจ: {version} · ตัวอย่าง source เท่านั้น", "Admitted version: {version} · Source fixture only"
+                "รุ่นที่ผ่านการตรวจ: {version} · สำเนาทดสอบเท่านั้น", "Admitted version: {version} · Source fixture only"
             ).format(version=plan.provenance[0])
             if plan
             else tr("รุ่นยังไม่ผ่านการยืนยัน", "Version not yet admitted")
@@ -545,6 +574,7 @@ class CopyImportDialog(QDialog):
                         count=self.review.unresolved_links
                     )
                 )
+        self.review_notes.setText("\n".join(notes))
         if plan:
             notes.append(f"Source ref: {plan.provenance[1]}\nSnapshot SHA-256: {plan.snapshot_sha256}")
         if self.receipt:
@@ -557,8 +587,11 @@ class CopyImportDialog(QDialog):
                 ),
             )
         self.details.setPlainText("\n".join(notes))
+        self.technical.text = self.details.toPlainText()
 
     def _apply_i18n_visibility(self, _language):
+        self.parent_path.setPlaceholderText(tr("ยังไม่เลือกโฟลเดอร์", "No folder selected"))
+        self.destination_path.setPlaceholderText(tr("เลือกโฟลเดอร์แม่และตั้งชื่อชุดใหม่ก่อน", "Choose a parent and name the new package first"))
         self.setWindowTitle(tr(*TITLE))
         for widget, labels in self.texts:
             widget.setText(tr(*labels))

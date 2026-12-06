@@ -400,7 +400,7 @@ def test_original_overlap_explains_safe_destination_and_preserves_diagnostics(ol
         assert view.error_code == "staging_destination_overlaps_protected_data"
         expected = "ต้นฉบับ" if language == "th" else "original source"
         assert expected in view.status.text()
-        assert view.review is saved and view.details.isVisible() and view.inventory.isVisible()
+        assert view.review is saved and view.technical.isVisible() and view.review_notes.isVisible() and view.inventory.isVisible()
         assert view.status.textFormat() == Qt.TextFormat.PlainText
         assert not view.create_button.isEnabled() and not (old / "blocked-original-child").exists()
         screenshot(view, "original-overlap-" + language)
@@ -447,7 +447,7 @@ def test_real_legacy_recovery_refusal_has_native_guidance_without_new_recovery_a
         assert ("หลักฐานขอบเขตต้นฉบับ" if language == "th" else "original-source boundary evidence") in text
         assert ("ชุดนำเข้าเดิมที่ตรวจแล้ว" if language == "th" else "original checked staging package") in text
         assert ("เปิดตรวจ" if language == "th" else "Diagnostic viewing") in text
-        assert view.review is saved and view.inventory.isVisible() and view.details.isVisible()
+        assert view.review is saved and view.inventory.isVisible() and view.technical.isVisible() and view.review_notes.isVisible()
         assert not view.create_button.isEnabled()
         screenshot(view, "missing-original-boundary-" + language)
         for locale in ("en", "th"):

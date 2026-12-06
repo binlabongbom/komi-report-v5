@@ -44,9 +44,10 @@
         "test_user_waste_view.py",
         "test_next_database_launch.py",
         "test_older_backup_history_ui.py",
-        "test_restore_coverage_ui.py"
+        "test_restore_coverage_ui.py",
+        "test_everyday_collector_status.py"
       ],
-      "expected_collected": 405
+      "expected_collected": 409
     },
     {
       "index": 1,
@@ -88,9 +89,10 @@
         "test_v5_2_contract.py",
         "test_v5_2_legacy_transport_gate.py",
         "test_restore_coverage.py",
-        "test_history_preview_presentation.py"
+        "test_history_preview_presentation.py",
+        "test_everyday_report_context.py"
       ],
-      "expected_collected": 400
+      "expected_collected": 410
     },
     {
       "index": 2,
@@ -263,9 +265,10 @@
         "test_subject_counter_review.py",
         "test_tray_lifecycle.py",
         "test_ui_module_boundaries.py",
-        "test_update_transfer_status.py"
+        "test_update_transfer_status.py",
+        "test_everyday_import_presentation.py"
       ],
-      "expected_collected": 407
+      "expected_collected": 411
     },
     {
       "index": 6,

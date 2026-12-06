@@ -318,11 +318,16 @@ class PageHistoryV5(PageHistory):
             self.report_center.set_loading(True)
             displayed = self._snapshot_display_periods.get(index)
             if displayed is not None and self._snapshot_display_db.get(index) != self._snapshot_db:
-                self.report_center.error_label.setText("กำลังโหลดฐานข้อมูลใหม่ · ตัวเลขเดิมยังเป็นข้อมูลจากฐานก่อนหน้า")
+                self.report_center.hide_previous_context(index)
+                self.report_center.error_label.setText(tr("กำลังโหลดฐานข้อมูลที่เลือก · ซ่อนยอดจากฐานก่อนหน้าแล้ว",
+                    "Loading the selected database · Previous database totals are hidden"))
                 self.report_center.error_label.show()
             elif displayed is not None and displayed != period:
+                self.report_center.hide_previous_context(index)
                 self.report_center.error_label.setText(
-                    f"กำลังโหลดช่วงใหม่ · ตัวเลขเดิมยังเป็นช่วง {displayed[0]} ถึง {displayed[1]}"
+                    tr("กำลังโหลดช่วงที่เลือก · ซ่อนยอดเดิมช่วง {start} ถึง {end} แล้ว",
+                       "Loading the selected period · Previous totals for {start} to {end} are hidden")
+                    .format(start=displayed[0], end=displayed[1])
                 )
                 self.report_center.error_label.show()
         existing = self._snapshot_jobs.get(key)

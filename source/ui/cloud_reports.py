@@ -368,6 +368,9 @@ class CloudReportsWidget(QWidget):
         self._rendered_tokens = {}
         self._snapshot_token = None
         self._loaded_tabs: set[int] = set()
+        self._context_pending: set[int] = set()
+        self._context_rendering: set[int] = set()
+        self._context_placeholders = {}
         self._data_revision = 0
         self._render_generation = 0
         self._pending_render_tail = None
@@ -586,10 +589,31 @@ class CloudReportsWidget(QWidget):
 
     @property
     def has_data(self) -> bool:
-        return self._has_data and (self._data_tab is None or self.tabs.currentIndex() in self._loaded_tabs)
+        return (self.tabs.currentIndex() not in (self._context_pending | self._context_rendering) and self._has_data
+                and (self._data_tab is None or self.tabs.currentIndex() in self._loaded_tabs))
+
+    def hide_previous_context(self, index: int) -> None:
+        """Keep date controls available while hiding quantities for another scope."""
+        self._context_pending.add(index)
+        self._context_rendering.discard(index)
+        self._cancel_render_tail()
+        self._update_context_visibility()
+        self._update_loading_visibility()
+
+    def _update_context_visibility(self) -> None:
+        hidden = self._context_pending | self._context_rendering
+        for index, name in enumerate(('overview_page', 'users_page', 'printers_page', 'usage_page', 'legacy_raw_page')):
+            page = getattr(self, name, None)
+            for scroll in self.tab_scrolls:
+                if scroll.widget() is page:
+                    scroll.setVisible(self._preview_blocked_period is None and index not in hidden)
+        for page, label in self._context_placeholders.items():
+            label.setVisible(self._preview_blocked_period is None and any(
+                getattr(self, name, None) is page and index in hidden
+                for index, name in enumerate(('overview_page', 'users_page', 'printers_page', 'usage_page', 'legacy_raw_page'))))
 
     def _can_render_tab(self, index: int) -> bool:
-        return (self._preview_blocked_period is None and index in self._built_tabs and self._has_data
+        return (index not in self._context_pending and self._preview_blocked_period is None and index in self._built_tabs and self._has_data
                 and (self._data_tab is None or self._data_tab == index))
 
     @property
@@ -657,6 +681,11 @@ class CloudReportsWidget(QWidget):
     def _update_loading_visibility(self) -> None:
         tail_busy = self._pending_render_tail is not None and self._pending_render_tail[2] == self.tabs.currentIndex()
         busy = self._loading or self.tabs.currentIndex() in self._tab_loading or tail_busy
+        for label in self._context_placeholders.values():
+            label.setText(tr('กำลังโหลดช่วงที่เลือก…\nยอดจะแสดงเมื่อข้อมูลพร้อม',
+                'Loading the selected period…\nTotals will appear when the data is ready') if busy else
+                tr('ยังแสดงยอดช่วงที่เลือกไม่ได้\nกดลองใหม่ หรือเลือกช่วงวันอื่น',
+                   'Totals for the selected period are unavailable\nRetry or choose another period'))
         self.header_status.setCurrentWidget(
             self.loading_panel if busy or not self.error_label.isHidden() else
             self._empty_header_status if self._preview_blocked_period is not None else self.updated_label)
@@ -701,6 +730,10 @@ class CloudReportsWidget(QWidget):
         self.updated_label.setText(
             tr("ข้อมูลล่าสุด", "Last update") + " " + format_report_timestamp(self._last_sync_at)
             if self._last_sync_at else tr("ยังไม่มีเวลาซิงก์ล่าสุด", "No last sync yet"))
+        if hasattr(self, 'users_evidence_note'):
+            self.users_evidence_note.setText(tr(
+                'ค่าใช้จ่ายจัดสรรจากยอดรายวันของแต่ละเครื่อง · — หมายถึงข้อมูลยังไม่ครบสำหรับคำนวณ',
+                'Costs are allocated from each printer’s daily readings · — means evidence is incomplete'))
         for _layout, controls in self._period_toolbars:
             controls[0].setText(tr("ช่วงรายงาน · สูงสุด 12 เดือน", "Report period · up to 12 months"))
         if hasattr(self, "usage_monthly_table"):
@@ -796,6 +829,15 @@ class CloudReportsWidget(QWidget):
         scroll.setVisible(self._preview_blocked_period is None)
         self.tab_scrolls.append(scroll)
         layout.addWidget(scroll, 1)
+        pending = QLabel()
+        pending.setObjectName('cloud_context_pending')
+        pending.setProperty('i18n_data', True)
+        pending.setTextFormat(Qt.TextFormat.PlainText)
+        pending.setWordWrap(True)
+        pending.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pending.hide()
+        self._context_placeholders[page] = pending
+        layout.addWidget(pending, 1)
         return wrapper
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -1011,8 +1053,11 @@ class CloudReportsWidget(QWidget):
         self._add_period_toolbar(layout)
         table_panel, table_layout = _panel(
             "Users",
-            "ค่าใช้จ่ายจัดสรรจากยอดรายวันของแต่ละเครื่อง · — หมายถึงข้อมูลยังไม่ครบสำหรับคำนวณ",
+            tr('ค่าใช้จ่ายจัดสรรจากยอดรายวันของแต่ละเครื่อง · — หมายถึงข้อมูลยังไม่ครบสำหรับคำนวณ',
+               'Costs are allocated from each printer’s daily readings · — means evidence is incomplete'),
         )
+        self.users_evidence_note = table_panel.findChild(QLabel, 'cloud_panel_subtitle')
+        self.users_evidence_note.setProperty('i18n_data', True)
         table_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         table_layout.setAlignment(Qt.AlignmentFlag(0))
         heading = table_layout.itemAt(0).layout()
@@ -1481,8 +1526,7 @@ class CloudReportsWidget(QWidget):
             self._preview_blocked_period = None
         blocked = self._preview_blocked_period is not None
         self.preview_limit_panel.setVisible(blocked)
-        for scroll in self.tab_scrolls:
-            scroll.setVisible(not blocked)
+        self._update_context_visibility()
         self._update_loading_visibility()
         return not blocked
 
@@ -1563,6 +1607,10 @@ class CloudReportsWidget(QWidget):
         self._prepared_models = prepared_models or {}
         self._snapshot_token = (snapshot_token, get_language(), self.include_waste_adjustment()) if snapshot_token is not None else None
         loaded_index = self.tabs.currentIndex() if tab_index is None else tab_index
+        if loaded_index in self._context_pending:
+            self._context_rendering.add(loaded_index)
+        self._context_pending.discard(loaded_index)
+        self._update_context_visibility()
         self._loaded_tabs.add(loaded_index)
         self._tab_loading.discard(loaded_index)
         self.error_label.hide()
@@ -1598,13 +1646,20 @@ class CloudReportsWidget(QWidget):
                 self._build_user_rows()
             if loaded_index in (0, 2):
                 self._build_printer_rows()
-            self._update_loading_visibility()
+            self._finish_context_render(loaded_index)
             return False
         if not self._staged:
             self._build_user_rows()
             self._build_printer_rows()
         self._render_selected_tab(self.tabs.currentIndex())
+        if self._pending_render_tail is None:
+            self._finish_context_render(loaded_index)
         return True
+
+    def _finish_context_render(self, index: int) -> None:
+        self._context_rendering.discard(index)
+        self._update_context_visibility()
+        self._update_loading_visibility()
 
     def _render_selected_tab(self, index: int) -> None:
         self._cancel_render_tail()
@@ -1678,7 +1733,7 @@ class CloudReportsWidget(QWidget):
             charts()
         if self._snapshot_token is not None:
             self._rendered_tokens[index] = self._snapshot_token
-        self._update_loading_visibility()
+        self._finish_context_render(index)
         self._layout_timer.start(0)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API

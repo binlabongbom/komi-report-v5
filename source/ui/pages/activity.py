@@ -485,6 +485,17 @@ class PagePipelineLog(QWidget):
                 "เปิดประวัติการอ่านและข้อมูลวันนี้เพื่อตรวจรายละเอียด",
                 latest_success or "",
             )
+        from services.collector_activation import collection_permitted
+        if not collection_permitted():
+            return (
+                tr("ผลอ่านเดิม", "Previous reading") if latest_success else tr("ยังไม่มีผลอ่าน", "No reading yet"),
+                tr("ผลอ่านที่บันทึกไว้ {at} · ไม่ใช่ผลอ่านรอบใหม่", "Saved reading {at} · Not a new reading").format(
+                    at=self._display_time(latest_success)) if latest_success else
+                    tr("ยังไม่มีผลอ่านที่สำเร็จให้แสดง", "No successful reading is available"),
+                "#64748B",
+                tr("ให้ผู้ดูแลตรวจความพร้อมก่อนเปิดการอ่านอัตโนมัติ", "Ask an administrator to review readiness before enabling automatic collection"),
+                latest_success or "",
+            )
         if status == "syncing":
             return ("กำลังอ่านข้อมูล", "ระบบกำลังอ่าน Meter ของเครื่องนี้", "#1769AA", "รอผลการอ่าน", latest_success or "")
         if not latest_success:
@@ -504,6 +515,9 @@ class PagePipelineLog(QWidget):
         )
 
     def refresh_status(self) -> None:
+        from services.collector_activation import collection_permitted
+        permitted = collection_permitted()
+        self.sync_button.setEnabled(permitted)
         now = datetime.now().astimezone()
         snmp_minutes = max(1, int(get_cfg("snmp_interval_minutes", "5") or 5))
         policy = self._policy()
@@ -524,6 +538,10 @@ class PagePipelineLog(QWidget):
         if not devices:
             headline = "ยังไม่มีเครื่องที่เปิดใช้งาน · ไปที่ตั้งค่าเพื่อเพิ่มเครื่องพิมพ์"
             style = settings_styles.REFRESH_STATUS_STYLE
+        elif not permitted:
+            headline = tr("ยังไม่เปิดการอ่านอัตโนมัติ · แสดงเฉพาะผลที่บันทึกไว้ ให้ผู้ดูแลตรวจความพร้อม",
+                "Automatic collection is not enabled · Only saved results are shown. Ask an administrator to review readiness")
+            style = settings_styles.REFRESH_STATUS_STYLE_INACTIVE
         elif issues:
             headline = f"ต้องตรวจสอบ {issues}/{len(devices)} เครื่อง · ดูคำแนะนำในแต่ละรายการด้านล่าง"
             style = settings_styles.REFRESH_STATUS_STYLE
@@ -539,6 +557,9 @@ class PagePipelineLog(QWidget):
             f"ตอนนี้อยู่ในช่วง {mode} · SNMP ทุก {snmp_minutes} นาที · "
             "รายละเอียดแผนงานอยู่ที่แท็บ การทำงานอัตโนมัติ"
         )
+        if not permitted:
+            self.status_schedule.setText(tr("แผนเวลาเป็นการตั้งค่าเท่านั้น · ยังไม่ยืนยันว่าจะมีการอ่านรอบถัดไป",
+                "The schedule is a configuration only · A next reading is not confirmed"))
         self._clear_layout(self.status_rows)
         from services.computer_names import snapshot_readers
         readers = snapshot_readers(get_db_path(), {d.slot: snapshot for d in devices

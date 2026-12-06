@@ -18,6 +18,8 @@ def base_qss() -> str:
     return (
         f"QWidget#cloud_reports{{background:#F3F6F8;color:#243244;}}"
         "QWidget#cloud_reports QLabel{background:transparent;border:none;}"
+        f"QWidget#cloud_reports QLabel#cloud_context_pending{{background:{PANEL};color:{SLATE};"
+        f"border:1px solid {LINE};border-radius:8px;padding:24px;}}"
         f"QFrame#cloud_report_toolbar,QFrame#cloud_report_panel{{"
         f"background:{PANEL};border:1px solid {LINE};border-radius:7px;}}"
         "QLabel#cloud_title{font-weight:700;color:#102A43;}"
