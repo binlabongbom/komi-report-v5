@@ -1,0 +1,75 @@
+name: V5.3 setup registration copy exact 4464e9d9
+'on':
+  push:
+    branches: [codex/komi-v5.3-first-launch-registration-copy]
+    paths: [.github/workflows/v53-first-launch-registration-copy.yml]
+permissions:
+  contents: read
+env:
+  APP_SOURCE_SHA: 4464e9d9c348fce500431ca4be91dd0806dadb5e
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  QT_QPA_PLATFORM: offscreen
+  KOMI_DISCOVERY_DISABLED: '1'
+jobs:
+  setup-copy:
+    name: Windows first setup labels and blocking regression
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.APP_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact source and unchanged activation/schema/defaults
+      shell: python
+      run: |
+        import os, subprocess, sys
+        assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['APP_SOURCE_SHA']
+        assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()=='348f0329cdacdd2a6d45145be77379dbbc9928e5'
+        assert not subprocess.check_output(['git','status','--porcelain'],text=True).strip()
+        paths=set(subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines())
+        assert paths=={'source/ui/setup/wizard.py','source/tests/test_setup_registration_presentation.py','tools/ci/integration_candidate_plan.json'},paths
+        subprocess.run(['git','diff','--exit-code','HEAD^','HEAD','--','source/services','source/database.py','source/runtime_config.py','source/config.py','source/migrations.py','packaging','web'],check=True)
+        sys.path.insert(0,'source')
+        from migrations import CURRENT_SCHEMA_VERSION
+        from services.collector_activation import collection_permitted
+        assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False
+    - name: Install locked validation dependencies
+      shell: pwsh
+      run: |
+        python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Locked validation dependencies failed' }
+    - name: Run only 13 setup-copy and existing blocking cases
+      shell: python
+      run: |
+        import json, os, subprocess, sys, xml.etree.ElementTree as ET
+        from pathlib import Path
+        cases = [
+            'test_setup_registration_presentation.py',
+            'test_setup_wizard_v5.py::test_setup_wizard_company_validation_is_inline_and_recovers_on_typing',
+            'test_setup_wizard_v5.py::test_registration_progress_can_be_cancelled_back_to_review',
+            'test_setup_wizard_v5.py::test_setup_hidden_legacy_mode_cannot_bypass_online_registration',
+            'test_setup_wizard_v5.py::test_setup_keeps_local_configuration_but_does_not_open_when_registration_enqueue_fails',
+            'test_setup_wizard_v5.py::test_offline_registration_entry_point_is_disabled_without_creating_runtime',
+            'test_v5211_hardening.py::test_late_registration_success_is_not_reported_as_offline',
+            'test_v5211_hardening.py::test_ui_deadline_without_result_keeps_observing',
+            'test_v5211_hardening.py::test_cancelled_dialog_ignores_late_result',
+            'test_app_setup.py::test_deactivated_registration_pauses_collection_and_reactivation_resumes_it',
+        ]
+        output=Path(os.environ['RUNNER_TEMP'])/'setup-copy.xml'
+        sys.path.insert(0,'tools/ci')
+        from run_desktop_tests import isolated_environment
+        env=isolated_environment(Path(os.environ['RUNNER_TEMP'])/'first-setup-runtime')
+        subprocess.run([sys.executable,'-m','pytest','-q',*[f'source/tests/{x}' for x in cases],f'--junitxml={output}'],check=True,env=env)
+        root=ET.parse(output).getroot()
+        tests=root.findall('.//testcase')
+        assert len(tests)==13 and not root.findall('.//failure') and not root.findall('.//error') and not root.findall('.//skipped')
+        assert not subprocess.check_output(['git','status','--porcelain'],text=True).strip()
+        print(json.dumps({'app_source_sha':os.environ['APP_SOURCE_SHA'],'passed':13,'failed':0,'skipped':0,
+            'synthetic_only':True,'registration_network_contact':False,'activation_performed':False,
+            'installed_uat':False,'full_suite_rerun':False}))
