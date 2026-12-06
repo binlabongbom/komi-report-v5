@@ -246,6 +246,119 @@ def test_failed_review_displays_missing_and_blocks_creation_without_guessing_ver
     assert fingerprint(old) == before
 
 
+@pytest.mark.parametrize('old', ('5.2.4', '5.2.12'), indirect=True)
+@pytest.mark.parametrize('language', ('th', 'en'))
+def test_missing_original_archive_restore_retry_reaches_import_and_history_export(old, tmp_path, monkeypatch, language):
+    from datetime import date
+    from hashlib import sha256
+    from zipfile import ZipFile
+    from openpyxl import load_workbook
+    from PyQt6.QtCore import QDate
+    from komi_snmp_profiler.credential_store import SessionCredentialStore
+    from services.device_config import DeviceConfigRepository
+    from services.report_snapshot import load_report_snapshot
+    from services.report_export_job import export_report_selection
+    from test_history_draft_export_ui import choose_files, destination as draft_destination
+    from test_history_preview_ui import preview
+
+    set_language(language)
+    active = Path(database.get_db_path())
+    active_bytes = active.read_bytes()
+    source_db = old / 'data/baseline.sqlite3'
+    db_hash = sha256(source_db.read_bytes()).hexdigest()
+    provenance = (old / 'baseline.json').read_bytes()
+    version = json.loads(provenance)['version']
+    leaf = next((old / 'data/imported').rglob('*.csv'))
+    relative = leaf.relative_to(old).as_posix()
+    original = leaf.read_bytes()
+    archive = tmp_path / 'original-fixture-archive.zip'
+    with ZipFile(archive, 'w') as zipped:
+        zipped.writestr(relative, original)
+    leaf.unlink()  # Ordinary missing separate original; DB/provenance remain intact.
+    missing_before = fingerprint(old)
+    with dialog() as (page, view):
+        check(view, old, monkeypatch)
+        assert view.review.plan is None and not view.create_button.isEnabled()
+        assert any(r.path == relative and r.size is None for r in view.review.rows)
+        text = view.details.toPlainText()
+        screenshot(view, f'missing-original-{version}-{language}')
+        assert ('archive เดิม' if language == 'th' else 'original file from your archive') in text
+        assert ('ตรวจสำเนาอีกครั้ง' if language == 'th' else 'check the copy again') in text
+        assert fingerprint(old) == missing_before
+        page.report_center.history_preview_action.trigger()
+        history = page._history_preview_dialog
+        monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a, **k: str(old))
+        history.copy_button.click()
+        history.acknowledged.setChecked(True)
+        history.inspect_button.click()
+        wait_until(lambda: history.future is None)
+        assert history.checked is None and not history.preview_button.isEnabled()
+        assert not history.export_button.isEnabled()
+
+        leaf.write_bytes(b'wrong ordinary fixture file')  # User supplies a different file: still reject.
+        changed_before = fingerprint(old)
+        view.inspect_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.review.plan is None and not view.create_button.isEnabled()
+        assert fingerprint(old) == changed_before
+        # Simulate the operator restoring this exact file from their original
+        # archive. The application does not extract or write into the source.
+        with ZipFile(archive) as zipped:
+            leaf.write_bytes(zipped.read(relative))
+        restored_before = fingerprint(old)
+        view.inspect_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.review.plan is not None and view.review.plan.provenance[0] == version
+        assert view.review.unresolved_links == 4  # Restoring bytes does not invent row/file links.
+        target = destination(view, tmp_path, monkeypatch, tmp_path.name + '-restored-stage')
+        view.confirmed.setChecked(True)
+        view.create_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.phase == 'created', view.status.text()
+        receipt = service.inspect_staging(target)
+        assert receipt['source_version'] == version and receipt['target_schema'] == 35
+        assert receipt['all_original_rows_retained']
+        assert not any(receipt[key] for key in ('database_activated', 'collector_started', 'credentials_retained', 'history_apply_allowed'))
+        assert (target / relative).read_bytes() == original
+        retained = fingerprint(target)
+        # Read/export the inactive destination through the real report worker;
+        # never bind it as the effective application DB or start collection.
+        staged = load_report_snapshot(2, ('2026-08-31', '2026-09-01'), cache=None,
+            subject_cache=None, repository=DeviceConfigRepository(credential_store=SessionCredentialStore()),
+            cancelled=Event(), database_path=target / 'data/database.sqlite3')
+        assert sum(r.total for r in staged.data['daily_records']) == 19
+        report_path = export_report_selection(tmp_path / 'restored-report.xlsx',
+            date(2026, 8, 31), date(2026, 9, 1),
+            database_path=target / 'data/database.sqlite3', devices=staged.data['devices'],
+            sections=('printers', 'daily'), language=language, cancelled=Event(), progress=lambda *_: None)
+        with closing(load_workbook(report_path, data_only=True)) as book:
+            daily = book['มุมมองรายวัน' if language == 'th' else 'Daily usage']
+            assert sum(row[-2] for row in daily.iter_rows(min_row=5, values_only=True)) == 19
+        screenshot(view, f'restored-original-{version}-{language}')
+        view.close()
+
+        choose_files(history, old, monkeypatch)
+        history.accounts.setCurrentIndex(next(i for i in range(history.accounts.count())
+            if history.accounts.itemData(i).kind == 'device' and history.accounts.itemData(i).slot == 0))
+        history.start_date.setDate(QDate(2026, 8, 31))
+        history.end_date.setDate(QDate(2026, 9, 1))
+        preview(history)
+        assert [(r.old_value, r.new_value, r.status) for r in history.view.rows] == [(5, 5, 'matched'), (3, 3, 'matched')]
+        assert history.export_button.isEnabled()
+        out = draft_destination(history, tmp_path, monkeypatch, tmp_path.name + '-restored-draft')
+        history.export_button.click()
+        wait_until(lambda: history.future is None)
+        assert history._status_key == 'exported', history.status.text()
+        with closing(load_workbook(out / 'draft.xlsx', data_only=True)) as book:
+            assert [[book['Matched'].cell(r, c).value for c in (8, 9, 10)] for r in (5, 6)] == [[5, 5, 0], [3, 3, 0]]
+        document = json.loads((out / 'draft.json').read_text())
+        assert not document['apply_allowed'] and not document['monetary_recalculation']
+        assert fingerprint(target) == retained and fingerprint(old) == restored_before
+    assert sha256(source_db.read_bytes()).hexdigest() == db_hash
+    assert (old / 'baseline.json').read_bytes() == provenance
+    assert active.read_bytes() == active_bytes and database.get_db_path() == active
+
+
 @pytest.mark.parametrize("kind", ("exists", "active", "source", "escape"))
 def test_destination_errors_are_recoverable_by_choosing_a_new_separate_name(old, tmp_path, monkeypatch, kind):
     with dialog() as (_, view):

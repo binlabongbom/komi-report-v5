@@ -86,7 +86,10 @@ REASONS = {
         "สำเนามีข้อมูลลับ ต้องเตรียมสำเนาที่ลบข้อมูลลับแล้ว",
         "Prepare a copy with stored credentials removed",
     ),
-    "imported_missing_or_changed": ("ไฟล์นำเข้าขาดหรือไม่ตรงกับหลักฐาน", "Imported files are missing or changed"),
+    "imported_missing_or_changed": (
+        "ไฟล์นำเข้าขาดหรือไม่ตรงกับหลักฐาน ให้นำไฟล์ต้นฉบับจาก archive เดิมกลับไว้ที่ path ที่ระบุภายในสำเนาที่เลือก แล้วตรวจสำเนาอีกครั้ง อย่าแก้ฐานหรือไฟล์หลักฐานเพื่อให้ผ่าน หากไม่มีต้นฉบับยังนำเข้าไม่ได้",
+        "Imported files are missing or changed. Restore the original file from your archive to the listed path inside the selected copy, then check the copy again. Do not change the database or provenance to make it pass. Without the original, import stays blocked",
+    ),
     "referenced_archive_missing_or_changed": (
         "Archive ที่อ้างถึงขาดหรือเปลี่ยน",
         "Referenced archives are missing or changed",

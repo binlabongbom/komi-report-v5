@@ -353,7 +353,7 @@
         "test_boot_task_contract.py",
         "test_upgrade_5216_baseline.py"
       ],
-      "expected_collected": 405
+      "expected_collected": 409
     }
   ]
 }
