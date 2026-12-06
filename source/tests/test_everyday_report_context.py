@@ -208,7 +208,8 @@ def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, 
     try:
         page.refresh_visible()
         wait_until(started.is_set)
-        center.period_edit_pairs[0][0].setDate(QDate(2026, 7, 2))
+        assert center.period_edit_pairs[1][0].isVisible()
+        center.period_edit_pairs[1][0].setDate(QDate(2026, 7, 2))
         if failure:
             wait_until(lambda: 'synthetic B unavailable' in center.error_label.text())
             release.set(); wait_until(returned.is_set)
@@ -228,6 +229,8 @@ def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, 
         wait_until(lambda: not page._snapshot_jobs)
         assert order.index('B') < order.index('A')
         assert center.current_period() == ('2026-07-02', '2026-07-02')
+        assert all(editor.date().toString('yyyy-MM-dd') == '2026-07-02'
+                   for editor in center.period_edit_pairs[1])
         assert center.users_table.item(0, 12).text() == '7'
         assert center.users_table.item(0, 0).text() == '007'
         center.user_printers_button.click()
