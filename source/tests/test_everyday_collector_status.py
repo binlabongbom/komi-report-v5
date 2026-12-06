@@ -36,3 +36,21 @@ def test_closed_collection_never_promises_a_first_poll_or_current_health(monkeyp
         assert not called
     finally:
         view.close(); app.processEvents(); pipeline_log.clear()
+
+
+@pytest.mark.parametrize('language', ['th', 'en'])
+def test_web_read_failure_cannot_produce_an_all_printers_ready_headline(language):
+    app = QApplication.instance() or QApplication([])
+    set_language(language)
+    pipeline_log.clear()
+    class Repo(_Repository):
+        def list(self, **kwargs):
+            return [replace(super().list(**kwargs)[0], connection_status='online',
+                last_error='KOMI Diagnostic v1\nCode: auth_rejected\n',
+                last_success_at='2026-07-01T08:00:00+07:00')]
+    view = PagePipelineLog(repository=Repo(), cache=_Cache())
+    try:
+        assert ('ต้องตรวจสอบ 1/1' if language == 'th' else 'Needs attention on 1/1') in view.status_banner.text()
+        assert ('ทุกเครื่องปกติ' if language == 'th' else 'All printers are ready') not in view.status_banner.text()
+    finally:
+        view.close(); app.processEvents(); pipeline_log.clear()

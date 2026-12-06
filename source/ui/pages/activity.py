@@ -528,7 +528,7 @@ class PagePipelineLog(QWidget):
         for device in devices:
             rows.append((device, self._status_for_device(device, self.cache.load(device.slot, date.today()), events, now, snmp_minutes)))
         issues = sum(
-            status in {"เชื่อมต่อไม่ได้", "ต้องตรวจสอบ"}
+            status in {"เชื่อมต่อไม่ได้", "อ่าน Web ไม่สำเร็จ", "ต้องตรวจสอบ"}
             for _device, (status, *_rest) in rows
         )
         waiting = sum(
@@ -543,7 +543,9 @@ class PagePipelineLog(QWidget):
                 "Automatic collection is not enabled · Only saved results are shown. Ask an administrator to review readiness")
             style = settings_styles.REFRESH_STATUS_STYLE_INACTIVE
         elif issues:
-            headline = f"ต้องตรวจสอบ {issues}/{len(devices)} เครื่อง · ดูคำแนะนำในแต่ละรายการด้านล่าง"
+            headline = tr("ต้องตรวจสอบ {issues}/{total} เครื่อง · ดูคำแนะนำในแต่ละรายการด้านล่าง",
+                "Needs attention on {issues}/{total} printers · Follow each printer’s guidance below").format(
+                    issues=issues, total=len(devices))
             style = settings_styles.REFRESH_STATUS_STYLE
         elif waiting:
             headline = f"กำลังเริ่มต้นการอ่าน · {waiting}/{len(devices)} เครื่องรอ Scheduler หรือกำลังอ่าน Meter"

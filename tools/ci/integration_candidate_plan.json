@@ -47,7 +47,7 @@
         "test_restore_coverage_ui.py",
         "test_everyday_collector_status.py"
       ],
-      "expected_collected": 409
+      "expected_collected": 411
     },
     {
       "index": 1,
