@@ -1,0 +1,84 @@
+name: V5.3 late report result and Excel exact ac14523a
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-report-late-result-export
+    paths:
+    - .github/workflows/v53-report-late-result-export.yml
+permissions:
+  contents: read
+env:
+  APP_SOURCE_SHA: ac14523a084354b9675921e13a02bc7e4187319d
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  QT_QPA_PLATFORM: offscreen
+  KOMI_DISCOVERY_DISABLED: '1'
+jobs:
+  report-scope:
+    name: Windows late A after B and clicked Excel
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.APP_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact source and unchanged activation/schema/defaults
+      shell: python
+      run: 'import os, subprocess, sys
+
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA'']
+
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''91b62d4af35102bbc69f661d418cf716e76b901a''
+
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip()
+
+        paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''HEAD^'',''HEAD''],text=True).splitlines())
+
+        assert paths=={''source/ui/reports/page.py'',''source/tests/test_everyday_report_context.py'',''tools/ci/integration_candidate_plan.json''},paths
+
+        subprocess.run([''git'',''diff'',''--exit-code'',''HEAD^'',''HEAD'',''--'',''source/services'',''source/database.py'',''source/runtime_config.py'',''source/config.py'',''source/migrations.py'',''packaging'',''web''],check=True)
+
+        sys.path.insert(0,''source'')
+
+        from migrations import CURRENT_SCHEMA_VERSION
+
+        from services.collector_activation import collection_permitted
+
+        assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False
+
+
+        subprocess.run([''git'',''merge-base'',''--is-ancestor'',''fdfb2ee96885a3e4517ea474a222b2132d76d8dd'',''HEAD''],check=True)
+
+        '
+    - name: Install locked validation dependencies
+      shell: pwsh
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt
+        -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked validation dependencies failed'' }
+
+        '
+    - name: Run only report context and background loading regressions
+      shell: python
+      run: 'import json, os, subprocess, sys
+
+        from pathlib import Path
+
+        output=Path(os.environ[''RUNNER_TEMP''])/''report-race-ci''
+
+        subprocess.run([sys.executable,''tools/ci/run_desktop_tests.py'',''--batch-size'',''1'',''--output-dir'',str(output),''--files'',''test_everyday_report_context.py'',''test_reports_background_loading.py''],check=True)
+
+        d=json.loads((output/''results.json'').read_text())
+
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==20
+
+        assert d[''counts''][''passed'']==20 and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']
+
+        print(json.dumps({''app_source_sha'':d[''source_commit''],''counts'':d[''counts''],''sqlite_readers_and_real_export'':True,''installed_excel_proven'':False,''full_suite_rerun'':False}))
+
+        '
