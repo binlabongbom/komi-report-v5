@@ -16,6 +16,39 @@ from widgets import btn
 log = logging.getLogger(__name__)
 
 
+def failure_message(code):
+    """Operator actions only; no retry, acceptance or apply policy is changed."""
+    if code in {'incomplete_artifact', 'artifact_size_mismatch'}:
+        return tr(
+            'คัดลอกไฟล์ไม่ครบหรือขนาดไม่ตรงกับรุ่นที่อนุมัติ รอไฟล์ที่ครบแล้วลองตรวจอีกครั้ง รุ่นปัจจุบันยังไม่เปลี่ยน',
+            'The local package copy is incomplete or its size differs from approval. Check again after the complete file is available. The current version is unchanged.',
+        )
+    if code == 'failed':
+        return tr(
+            'อ่านหรือเตรียมไฟล์ไม่สำเร็จ ตรวจไฟล์ต้นทางและสิทธิ์ให้พร้อมแล้วลองตรวจอีกครั้ง รุ่นปัจจุบันยังไม่เปลี่ยน',
+            'The local check or preparation did not finish. Check again after verifying the source files and access. The current version is unchanged.',
+        )
+    if code == 'expired_or_not_newer':
+        return tr(
+            'แพ็กเกจหมดอายุหรือไม่ใหม่กว่ารุ่นปัจจุบัน ต้องขอรุ่นที่ใหม่กว่าซึ่งได้รับอนุมัติแล้ว ไม่ใช้แพ็กเกจเดิมนี้',
+            'This package is expired or not newer than the current version. Request a newer approved release instead of using this package.',
+        )
+    if code == 'release_withdrawn':
+        return tr(
+            'รุ่นนี้ถูกยกเลิกการเตรียมไว้ การตรวจอัตโนมัติจะไม่เตรียมซ้ำ ให้ผู้ดูแลตรวจและสั่งเตรียมใหม่หากยังต้องการใช้',
+            'This release was withdrawn and automatic checks will not prepare it again. An administrator must review it before manually preparing it again.',
+        )
+    if code in {'pending_transaction', 'recovery_required'}:
+        return tr(
+            'มีงานอัปเดตหรือการกู้คืนค้างอยู่ ให้ผู้ดูแลตรวจสถานะเดิมก่อนดำเนินการ ไม่แทนที่ชุดเดิมอัตโนมัติ',
+            'An update or recovery is pending. Have an administrator review the existing state before continuing; it is not replaced automatically.',
+        )
+    return tr(
+        'ชุดไฟล์หรือการอนุมัติยังไม่ผ่าน ให้ผู้ดูแลตรวจชุดที่ครบและได้รับอนุมัติก่อนใช้ รุ่นปัจจุบันยังไม่เปลี่ยน',
+        'The package or its approval was not accepted. Have an administrator review the complete approved set before use. The current version is unchanged.',
+    )
+
+
 class _Result(QObject):
     completed = pyqtSignal(str, bool)
 
@@ -137,4 +170,4 @@ class UpdatePanel(QWidget):
         elif ok:
             self.status.setText(tr("ยกเลิกรุ่นที่เตรียมไว้แล้ว เก็บข้อมูลสำรองไว้แล้ว", "The prepared release was withdrawn. Its backup was retained."))
         else:
-            self.status.setText(tr("ดำเนินการไม่สำเร็จ โปรดตรวจรุ่นที่อนุมัติและข้อมูลสำรอง", "Could not complete the operation. Check the approved release and backup."))
+            self.status.setText(failure_message(value))

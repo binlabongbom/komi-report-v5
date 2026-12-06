@@ -493,6 +493,53 @@ and raw evidence remains selectable after opening Technical details. Compare
 the draft quantities with the unchanged preview. No global stylesheet, schema,
 source/counter/billing/export rule or collection/update default is changed.
 
+## Local approved-update preparation: interrupted copy and repeated checks
+
+The current receiver copies from a provisioned **local folder**. It has no live
+network downloader, resume offset, remote poll transport or private publisher
+delivery adapter. `TRUSTED_POLICY_SHA256` remains unset in this candidate;
+the production Update panel/timer therefore stays disabled. Synthetic receipt
+fixtures are not an enrollment or trust input for a real installation.
+
+One operator defect was reproduced through the actual Settings worker/button:
+an early end of local copy, an I/O interruption and an expired/not-newer package
+all displayed the same generic failure, referring to a backup that might never
+have been created. Only result wording changes: incomplete/local preparation
+errors ask the operator to check the complete source/access before checking
+again; an expired/not-newer input asks for a newer approved release. Existing
+pending/recovery and withdrawn outcomes tell the operator to review the old
+state, without replacing it. Unknown rejection codes stay plain generic text;
+no private exception string is rendered. Button availability, polling cadence,
+approval, digest, receipt, publisher checks and apply behavior are unchanged.
+
+Executable acceptance slice (new disposable output directory):
+
+```powershell
+python tools/ci/run_update_transfer_status_checks.py --output local-update-status-evidence
+```
+
+The fixed 15-node selection reuses existing synthetic receipt/policy and UI
+fixtures, not the broad signature/rollback suites. The new interruption fixture
+passes real approved bytes through the digest and synthetic publisher checks,
+then injects EOF or OSError into the subsequent **local copy** read. Reopening
+Settings and retrying the same input leaves no prepared/pending/backup files,
+no changed current-version input and no changed database bytes; the current
+app's settings remain readable. Once the same complete source is readable,
+one preparation backup is published and a repeat check reuses it. Apply is
+never reached. This proves zero apply calls in preparation, not exactly-once
+native installation. A separate current-version fixture refuses an obsolete
+signed package after reopening without creating a transaction.
+
+The real automatic timer is also exercised twice against the same incomplete
+local file: both diagnostics reject before preparation/backup and preserve the
+current data/version. **Those timer signals are not currently connected to the
+Settings panel's separate controller or persisted as an operator result.** The
+wording fix improves results delivered to an open panel; it does not close
+background outage/retry visibility after restart. A future reviewed transport
+and result-delivery contract must preserve that distinction, transfer completion
+evidence, expiry/supersession and current operation state. No shipped downloader,
+remote retry/resume, native update or installed uptime is attested by this slice.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old
