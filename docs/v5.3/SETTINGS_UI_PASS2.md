@@ -1,6 +1,55 @@
 # Settings operator review — pass 2
 
-> Latest code evidence: app **2226b08cef1c06896a124b200231e24f217eeedb** — the proven completion-wait defect is corrected in the test harness only. Existing full-run artifacts are strictly verified: **3,701 desktop pass / 1 Linux-only skip / zero fail**, plus 29 subtests. Scope 33, Web 22, acceptance 91, metadata 16 and Qt 125% 29 passed. The producer workflow's CI-shell failure is preserved; [evidence verifier 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223) succeeded without rerunning tests. This is not installed/native acceptance or release approval. Earlier failures and the limit on reconstructing the original worker state are retained below.
+## First launch and registration copy follow-up
+
+Application source: **4464e9d9c348fce500431ca4be91dd0806dadb5e**; predecessor
+`985b1c07` retains the offline-kit Windows evidence. Only the setup registration
+heading changes at runtime:
+failure previously left **Registering online / กำลังลงทะเบียนออนไลน์** above an
+error and hidden progress bar. Two ordinary Thai/English widget cases failed
+before the correction. The heading now says **Registration not completed /
+ยังลงทะเบียนไม่สำเร็จ**, resets on Retry, and says **Registered / ลงทะเบียนแล้ว**
+only after the existing confirmed-success callback. No registration decision,
+retry timer, mode, data, collection or licensing gate is changed.
+
+| Existing synthetic/offline screen path | Observed result and disposition |
+| --- | --- |
+| First setup → company, empty/whitespace input | Inline **กรุณากรอกชื่อบริษัท / Enter the company name to continue**; remains on step 1, typing clears the error. Checked unchanged |
+| Setup → devices, no printer configured | Zero rows, Next and Verify disabled; **Ready to search · the network has not been scanned yet**, distinct from collecting. No worker or network was started in this offscreen fixture. Normal native automatic discovery is deliberately not exercised or claimed |
+| Online registration → unreachable-service response | Inert runtime supplies `retrying / host_unavailable`; actual dialog remains blocked, shows Retry, Cancel and Emergency; corrected heading agrees with the failure. No real service outage or cause is diagnosed |
+| Retry → request still active past UI deadline → late success | Pending text keeps observing; no premature acceptance/offline switch. Only the fake confirmed success accepts the wizard. Saved settings and closed production collection gate are unchanged; a fake response is not activation proof |
+| First setup → Emergency → Export request → Cancel | Inert local request file only, no key/identity/grant. **Request created… Emergency mode is not activated** in Thai/English; wizard remains rejected, online mode/settings unchanged. Checked unchanged |
+| Hidden legacy Offline entry, local enqueue failure, registration cancel and deactivation gate | Existing focused regressions reused; none is an authorization shortcut. No real license or issuer operation runs |
+
+Cloud Python 3.12: **13 passed / 0 skipped**, comprising the four new locale
+cases and nine existing directly related cases. The source-owned full inventory
+now includes the new file once (319 files / 3706 planned cases); this is inventory
+maintenance, not a new full execution result.
+
+Actual Cloud Qt offscreen PNGs were inspected before/after with synthetic data:
+Thai failure SHA-256 before `7209a61eac0e566afa5520014293b466b583625d225dd071cb8bb21c159265cd`,
+after `17f425a6bd835852d7469c96e51ea65f8f5a8c904f2dc957f0ade1331bcffd69`.
+These are rendered widgets, not mockups, and are not native Windows/DPI proof.
+The standalone empty-setup renderer initially exited 139 during Qt teardown;
+disposing its own dialogs while QApplication remained alive made it exit 0.
+Only that disposable renderer changed for cleanup; production cleanup is not
+altered or diagnosed from that result. Its first draft also lacked the existing
+test-font helper's import path; that local harness issue was corrected.
+
+Pinned [Windows focused run 47641529486](https://github.com/binlabongbom/komi-report-v5/actions/runs/47641529486),
+[job 146056778594](https://github.com/binlabongbom/komi-report-v5/actions/runs/47641529486/job/146056778594),
+passed **13 / 0 failed / 0 skipped** at that same app SHA. CI-only controller
+`57facaae396ec8df00ae5293cdd532ae4bff3670` checks the exact source/tree,
+unchanged services/schema/defaults and all 13 JUnit records. No screenshots or
+private evidence are uploaded by the workflow. No full suite, installer, live
+server, printer, VM, customer data or activation is part of this follow-up.
+Installed first-run routing, real discovery/registration,
+trusted grants and native Windows scale/accessibility still need authorized
+evidence separately.
+
+## Previous full-suite evidence
+
+> Previous full-suite code evidence: app **2226b08cef1c06896a124b200231e24f217eeedb** — the proven completion-wait defect is corrected in the test harness only. Existing full-run artifacts are strictly verified: **3,701 desktop pass / 1 Linux-only skip / zero fail**, plus 29 subtests. Scope 33, Web 22, acceptance 91, metadata 16 and Qt 125% 29 passed. The producer workflow's CI-shell failure is preserved; [evidence verifier 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223) succeeded without rerunning tests. This is not installed/native acceptance or release approval. Earlier failures and the limit on reconstructing the original worker state are retained below.
 
 
 This bounded pass follows `69543b71` (app `e1e49c80`). It changes presentation only; schedule execution, registration, Emergency grant verification, update authorization, backup/recovery handlers, charges, schema 35 and saved defaults are retained.
