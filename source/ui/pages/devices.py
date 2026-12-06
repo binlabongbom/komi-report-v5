@@ -248,7 +248,6 @@ class PageImportV5(QWidget):
         counters = latest_counters(device.slot)
         ram_snapshot = runtime_snapshots.get(device.slot)
         snmp_total = state.get("last_snmp_total", device.last_total)
-        web_total = counters.get("counter.total.total", device.last_total)
         toner = state.get("snmp_toner") or {}
         paper = state.get("snmp_paper") or []
         paper_alerts = state.get("snmp_paper_alerts") or []
@@ -259,6 +258,10 @@ class PageImportV5(QWidget):
                 RuntimeCounterRow(key, key, value, "Daily Cache")
                 for key, value in sorted(counters.items())
             )
+        )
+        # The Web header describes the same observed payload as its table.
+        web_total = next(
+            (row.count for row in web_rows if row.canonical_field == "counter.total.total"), None
         )
         subject_rows = ram_snapshot.subject_rows if ram_snapshot is not None else ()
         return {

@@ -46,6 +46,116 @@ class _LegacyImport(QWidget):
         return None
 
 
+@pytest.mark.parametrize("language", ("th", "en"))
+@pytest.mark.parametrize("mode", ("snmp_only", "public_total", "public_zero", "partial_without_total"))
+def test_web_meter_display_uses_observed_web_rows_without_attributing_device_totals(
+    tmp_path, language, mode
+):
+    from datetime import UTC, date, datetime
+    from threading import Event
+    from contextlib import closing
+    import json
+    from openpyxl import load_workbook
+    import database
+    from i18n import apply_language, set_language
+    from komi_snmp_profiler.credential_store import SessionCredentialStore
+    from services.background_polling import BackgroundPollingCoordinator
+    from services.daily_cache import DailyCacheStore
+    from services.device_config import DeviceConfigRepository
+    from services.report_export_job import EmptyReportError, export_report_selection
+    from services.report_snapshot import load_report_snapshot
+    from services.snmp_probe import SnmpProbeResult
+    from services.subject_history import SubjectDailyCacheStore
+    from test_meter_pipeline_audit import THAI
+    from test_meter_subsecond_observations import ImmediateExecutor
+
+    day = date.today()
+    clock = [datetime(day.year, day.month, day.day, 8, tzinfo=THAI)]
+    runtime_snapshots.clear()
+    set_language(language)
+    repo = DeviceConfigRepository(credential_store=SessionCredentialStore())
+    repo.replace_all([DeviceConfig(0, "Synthetic Web", "printer.invalid", serial="SYNTHETIC-WEB")])
+    cache, subjects = DailyCacheStore(), SubjectDailyCacheStore()
+
+    class Probe:
+        def read(self, _host):
+            return SnmpProbeResult(130, "Synthetic model", "SYNTHETIC-WEB")
+
+    class Reader:
+        field = "counter.total.total"
+        value = 0 if mode == "public_zero" else 100
+
+        def read(self, host):
+            if mode == "snmp_only":
+                raise TimeoutError("Synthetic Web response unavailable")
+            return MeterReading(host, clock[0].astimezone(UTC).isoformat(),
+                (WebCounterValue(self.field, self.field, self.value, "Device", "synthetic.public"),),
+                "synthetic-public", WebAuthState.PUBLIC)
+
+    reader = Reader()
+    collector = BackgroundPollingCoordinator(repo, probe=Probe(), reader=reader, cache=cache,
+        subject_cache=subjects, clock=lambda: clock[0])
+    collector.executor.shutdown(wait=True)
+    collector.executor = ImmediateExecutor()
+    try:
+        collector.poll_now(0)  # The ordinary Read now entry, without any credential.
+        assert not collector.active
+        if mode in ("public_total", "partial_without_total"):
+            clock[0] = clock[0].replace(hour=9)
+            reader.field = "counter.print.total" if mode == "partial_without_total" else "counter.total.total"
+            reader.value = 5 if mode == "partial_without_total" else 130
+            collector.poll_now(0)
+            assert not collector.active
+    finally:
+        collector.stop(wait=True)
+    state = cache.load(0, day)
+    if mode == "partial_without_total":
+        assert "counter.total.total" not in state["latest"]
+        assert state["counter_anchors"]["values"]["counter.total.total"]["value"] == 100
+    before = json.dumps(state, sort_keys=True)
+    page = PageImportV5(_LegacyImport(), repository=repo, cache=cache)
+    try:
+        card = page._device_cards[0]
+
+        def value_label(caption):
+            for index in range(card.layout().count()):
+                row = card.layout().itemAt(index).layout()
+                if row and isinstance(row.itemAt(0).widget(), QLabel) and row.itemAt(0).widget().text() == caption:
+                    return row.itemAt(1).widget()
+            pytest.fail(f"Missing native meter row: {caption}")
+
+        snmp, web = value_label("Total Meter"), value_label("ยอดรวม Meter")
+        apply_language(page)
+        assert snmp.text() == "130"
+        expected = "0" if mode == "public_zero" else "130" if mode == "public_total" else "—"
+        assert web.text() == expected  # Missing Web Total is not the SNMP heartbeat or a zero.
+        assert card._subject_table is None
+        snap = load_report_snapshot(1, (day.isoformat(), day.isoformat()), cache=cache,
+            subject_cache=subjects, repository=repo, cancelled=Event(), database_path=database.get_db_path())
+        assert not snap.data["prepared_models"]["users"]
+        target = tmp_path / "public-read.xlsx"
+
+        def export():
+            return export_report_selection(target, day, day,
+                database_path=database.get_db_path(), devices=tuple(repo.list()), language=language,
+                sections=("printers", "users", "daily"), cancelled=Event(), progress=lambda *_: None)
+
+        if mode == "snmp_only":
+            with pytest.raises(EmptyReportError):
+                export()
+            assert not target.exists()  # A heartbeat alone does not become a usage report.
+        else:
+            export()
+            with closing(load_workbook(target, data_only=True)) as book:
+                users = book["Users" if language == "en" else "มุมมองผู้ใช้"]
+                assert all(row[1:3] == (None, None) and row[-2:] == (None, None)
+                           for row in users.iter_rows(min_row=5, values_only=True))
+        assert json.dumps(cache.load(0, day), sort_keys=True) == before
+    finally:
+        page.close()
+        runtime_snapshots.clear()
+
+
 @pytest.mark.parametrize("all_zero", [True, False])
 def test_import_keeps_users_without_explicit_total_and_shows_raw_observations(monkeypatch, all_zero):
     from dataclasses import replace

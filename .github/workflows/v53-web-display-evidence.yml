@@ -1,0 +1,58 @@
+name: V5.3 Web meter display evidence
+"on":
+  push:
+    branches: [codex/komi-v5.3-web-display-evidence]
+permissions:
+  contents: read
+jobs:
+  windows-ui-pipeline:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify display-only scope and closed defaults
+        run: |
+          python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; p=subprocess.check_output(['git','diff','--name-only','d1133aee9026e39e7536e1ec9849b7c63254fc9b','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==['source/ui/pages/devices.py'],p; n=subprocess.check_output(['git','diff','--numstat','d1133aee9026e39e7536e1ec9849b7c63254fc9b','HEAD','--','source/ui/pages/devices.py'],text=True).split(); assert n[:2]==['4','1'],n"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime scope' }
+          git diff --exit-code d1133aee9026e39e7536e1ec9849b7c63254fc9b HEAD -- source/services source/database.py source/migrations.py source/config.py source/runtime_config.py source/app.py source/komi_snmp_profiler source/tools source/ui/cloud_reports.py packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Source priority, accounting, schema, defaults or trust changed' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None and protected_scopes()==(); print('Schema 35 and collection/update/authority defaults unchanged')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production gate changed' }
+          python -m ruff check source/ui/pages/devices.py source/tests/test_import_v5_layout.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'UI/test lint failed' }
+      - name: Validate synthetic Read now through native UI and Excel
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir web-display-ci --files test_import_v5_layout.py test_meter_pipeline_audit.py test_collector_live_observation_order.py test_legacy_public_intersection.py test_report_excel_export.py
+          if ($LASTEXITCODE -ne 0) { throw 'Meter evidence display regression failed' }
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('web-display-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==d['counts']['passed']==62 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'schema':35,'collector_source_priority_changed':False,'installed_uat_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete exact-source evidence' }
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-web-display-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            web-display-ci/*.json
+            web-display-ci/*.xml
+            web-display-ci/*.log
