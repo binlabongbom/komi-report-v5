@@ -61,3 +61,33 @@ Cloud focused regression: **69 pass, zero skip** (new eight + existing Settings/
 The source follows the reviewed UI line rather than merging main or importing another feature branch. Existing authorization, schedule Save/Cancel, OS startup write/read and update/Emergency worker ASTs remain unchanged. The exact Settings presentation pin is refreshed; native apply, issuer and collection defaults stay closed. The root acceptance inventory pin is refreshed to the reviewed integrated tree rather than weakening its comparison or overlaying source during CI.
 
 Native limits remain: installed Windows 100/125/150% DPI and real interactive keyboard focus; licensed Excel without Prompt preinstalled (Thai stacked marks, 04/12/2026, text ID 007, date sorting/filtering and numeric totals); actual before-sign-in durable row on the same DB, manual tray Exit/drain, installed side-by-side coexistence and real hardware/Roaming acceptance. No installer was built or installed. Next-launch database cutover remains HOLD.
+
+### Full exact-source result — HOLD
+
+App **`2280afd08094acb0fac4c2db8b81cf5f5ba5fbcf`**, tree `b1fd28aae41046364c3748c0bccd976612f31508`, controller `14d1c1c8011a3b36ce145f441d4c1284887778fd`, isolated branch `codex/komi-v5.3-ui-final-integrated`. [Windows/Web/acceptance run 47632269986](https://github.com/binlabongbom/komi-report-v5/actions/runs/47632269986) **FAILED**; it is not a green integrated candidate. GitHub comparison confirms this app is two commits ahead of handoff `8f80ca02`, with no divergent history, and includes Pass 1 `e1e49c80` and Pass 2 `48bdda33`.
+
+| Suite | Observed result |
+| --- | --- |
+| Full Windows desktop, 318 files | **3,697 passed / 1 failed / 1 skipped**, total 3,699 collected across all eight source-owned partitions |
+| Changed UI at Qt 125% | **29 passed**, no skips; not native system-DPI proof |
+| Web | **22 passed**, no skips; TypeScript check passed |
+| Root acceptance kit | **91 passed** |
+| Reviewed release metadata only | **16 passed**, no skips; no build |
+| Unified source-only preflight without real issuer | Expected **HOLD**, `authorized_public_issuer_bundle_required`; no installer/native apply |
+| Completeness success gate | Refused the failed desktop partition; no integrated success summary was produced |
+
+Desktop per-partition counts (pass/fail/skip): 0 `419/0/0`, 1 `431/0/0`, 2 `488/0/0`, 3 `467/0/1`, 4 `440/0/0`, 5 `423/0/0`, 6 `608/1/0`, 7 `421/0/0`. These totals are derived from completed partition logs, not a green completeness result.
+
+The failed case is `tests/test_roaming_collector_adapter_lab.py::test_real_poll_now_only_admits_acknowledged_observations[None]`, line 248: the collected `reading_saved` signals were `[]`, expected `[0]`. It exercises `BackgroundPollingCoordinator.poll_now` with a synthetic lab authority, without opening Settings. Its test and `source/services/background_polling.py`, `tools/lab/roaming_collector_adapter.py`, `tools/lab/roaming_authority.py`, `tools/lab/roaming_fencing.py` are byte-for-byte unchanged from the reviewed base. The available log does not establish whether the cause is timing, fixture behavior or a collector defect. Per the task boundary, this unrelated issue was observed only: no product/test edits, no retry to replace the failure with a green result. It needs a separate focused investigation before calling the integration green.
+
+The single skip is `test_windows_boot_collector.py::test_real_cli_entry_refuses_unsupported_os_without_creating_database`: `Linux failure path only; Windows uses SID/vault checks`. No changed UI case was skipped. The already-fixed sign-in registration assertions were also exercised separately in Cloud: 3 passed, no runtime edits.
+
+Reproduce the desktop partitions from the **app SHA above**, not the separate CI-controller/docs head:
+
+```text
+python tools/ci/run_integration_candidate.py --shard 0 --output candidate-ci
+```
+
+Use indices 0–7; the source-owned plan and exact LF-normalized SHA-256 `f2e3e7c6051324086fde90e46f4f2dbae8879ab2eb564b00bf4434e942fb431f` cover every desktop file once. The workflow uses locked dependencies, exact clean checkout and no source/test overlay. Packaging/release suites remain excluded; only the fixed 16 metadata nodes are selected separately.
+
+The screen matrix above remains the UI disposition: Network and invalid-draft summaries changed; the reported checkbox/startup issue was already fixed and checked unchanged. Native Windows/Excel and cutover limitations remain open. This result does not authorize a build, rollout, activation or customer release.
