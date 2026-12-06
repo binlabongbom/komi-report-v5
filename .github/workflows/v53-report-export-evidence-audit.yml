@@ -1,0 +1,69 @@
+name: V5.3 read-only failed full-run evidence audit
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-report-export-integrated
+    paths:
+    - .github/workflows/v53-report-export-evidence-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: 786dac3e3aaeaff294f50bd7aab2b35bba511eff
+        persist-credentials: false
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - uses: actions/download-artifact@v8.0.1
+      with:
+        github-token: ${{ github.token }}
+        repository: binlabongbom/komi-report-v5
+        run-id: '47655076011'
+        pattern: v53-report-export-integrated-desktop-*
+        path: full-run-artifacts
+    - name: Audit original execution only; original failure remains failure
+      shell: python
+      run: "from collections import Counter\nimport json,sys,subprocess\nfrom pathlib\
+        \ import Path\nimport xml.etree.ElementTree as ET\nsys.path.insert(0,'tools/ci')\n\
+        from run_integration_candidate import load_plan,verify\nfrom run_desktop_tests\
+        \ import EXCLUDED_FILES\nhead='786dac3e3aaeaff294f50bd7aab2b35bba511eff'\n\
+        assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==head\n\
+        assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()=='1734a726a87cae3609673513bbdfd388760c495a'\n\
+        root=Path('full-run-artifacts')\ncounts=Counter(); subtests=Counter(); all_nodes=[];\
+        \ failed=[]; skipped=[]; rows=[]\nfor shard in load_plan():\n    matches=list(root.rglob('shard-%s/results.json'\
+        \ % shard['index']))\n    assert len(matches)==1, (shard['index'],matches)\n\
+        \    p=matches[0]; d=json.loads(p.read_text()); collection=json.loads(p.with_name('collection.json').read_text())['nodeids']\n\
+        \    assert d['source_commit']==head and d['complete'] and d['excluded_release_files']==EXCLUDED_FILES\n\
+        \    assert set(d['files'])=={'source/tests/'+f for f in shard['files']}\n\
+        \    assert len(collection)==len(set(collection))==d['collected']==shard['expected_collected']\n\
+        \    planned=[n for b in d['results'] for n in b['planned_nodeids']]\n   \
+        \ executed=[n for b in d['results'] for n in b['outcomes']['executed_nodeids']]\n\
+        \    assert len(executed)==len(set(executed))==len(collection) and set(executed)==set(collection)==set(planned)\n\
+        \    assert not d['missing_nodeids'] and not d['unexpected_nodeids']\n   \
+        \ calculated=Counter(); calculated_subtests=Counter()\n    for b in d['results']:\n\
+        \        assert b['exit_code'] in (0,1) and len(b['planned_nodeids'])==1\n\
+        \        o=b['outcomes']['counts']; calculated.update(o); calculated_subtests.update(b['outcomes'].get('subtest_counts',{}))\n\
+        \        assert sum(o.values())==1 and o['error']==o['xfailed']==o['xpassed']==0\n\
+        \        if o['failed']:\n            failed.extend(b['planned_nodeids']);\
+        \ assert b['exit_code']==1 and not b['successful']\n        else:\n      \
+        \      assert b['exit_code']==0 and b['successful']\n        if o['skipped']:\n\
+        \            xml=p.parent/('batch-%03d.xml' % b['batch'])\n            reasons=[n.attrib.get('message','')\
+        \ for n in ET.parse(xml).findall('.//skipped')]\n            assert reasons==['Linux\
+        \ failure path only; Windows uses SID/vault checks']\n            skipped.extend(b['planned_nodeids'])\n\
+        \    assert dict(calculated)==d['counts'] and dict(calculated_subtests)==d['subtest_counts']\n\
+        \    assert d['successful']==(calculated['failed']==0)\n    counts.update(calculated);\
+        \ subtests.update(calculated_subtests); all_nodes.extend(collection)\n   \
+        \ rows.append({'index':shard['index'],'collected':len(collection),'files':len(d['files']),'counts':d['counts'],'subtest_counts':d['subtest_counts']})\n\
+        assert len(all_nodes)==len(set(all_nodes))==3714 and sum(r['files'] for r\
+        \ in rows)==319\nassert counts['passed']==3712 and counts['failed']==1 and\
+        \ counts['skipped']==1 and counts['error']==0\nassert failed==['tests/test_history_v5_current.py::test_report_center_replaces_legacy_reports_with_cloud_overview_users_and_printers']\n\
+        assert skipped==['tests/test_windows_boot_collector.py::test_real_cli_entry_refuses_unsupported_os_without_creating_database']\n\
+        try:\n    verify(root,expected_head=head)\nexcept ValueError as e:\n    assert\
+        \ str(e)=='Incomplete, failed or different-head shard'\nelse:\n    raise AssertionError('Existing\
+        \ success verifier must reject the failed run')\nprint(json.dumps({'source':head,'original_run':47655076011,'execution_complete':True,'all_desktop_files_included':True,'collected':len(all_nodes),'counts':dict(counts),'subtest_counts':dict(subtests),'shards':rows,'failed_nodeids':failed,'skipped_nodeids':skipped,'strict_success_verifier_rejected':True,'successful':False,'tests_rerun':False,'installer_built':False,'installed_proven':False}))\n"
