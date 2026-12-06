@@ -1,0 +1,85 @@
+name: V5.3 focused offline witness Windows exact c0f04298
+'on':
+  push:
+    branches: [codex/komi-v5.3-offline-reconciliation-windows]
+    paths: [.github/workflows/v53-offline-reconciliation-windows.yml]
+permissions:
+  contents: read
+env:
+  KIT_SOURCE_SHA: c0f04298f1e96c500ed1d1439571550be33872bc
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  offline-witness:
+    name: Windows offline reconciliation and native read-only probe
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.KIT_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 1
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact clean source; run only new kit and PowerShell case
+      shell: python
+      run: |
+        import json, os, subprocess, sys, unittest
+        assert sys.platform == 'win32'
+        assert subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip() == os.environ['KIT_SOURCE_SHA']
+        assert subprocess.check_output(['git','rev-parse','HEAD^{tree}'], text=True).strip() == '7c88269fa462eae9ad148a1281fdf7c45af75174'
+        assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=all'], text=True).strip()
+        loader = unittest.TestLoader()
+        added = loader.discover('tests/acceptance', pattern='test_offline_reconciliation.py')
+        native = loader.loadTestsFromName('test_windows_acceptance_kit.NativeWindowsProbe')
+        assert added.countTestCases() == 19 and native.countTestCases() == 1
+        result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(unittest.TestSuite([added, native]))
+        print(json.dumps({'kit_source_sha':os.environ['KIT_SOURCE_SHA'], 'tests_run':result.testsRun,
+            'passed':result.testsRun-len(result.failures)-len(result.errors)-len(result.skipped),
+            'failed':len(result.failures), 'errors':len(result.errors), 'skipped':len(result.skipped),
+            'scope':'19 new reconciliation + 1 existing native read-only metadata probe', 'installed_uat':False}))
+        assert result.wasSuccessful() and result.testsRun == 20 and not result.skipped
+    - name: Compare synthetic unnamed-error ambiguity with one positive annotation
+      shell: python
+      run: |
+        import copy, hashlib, json, os, subprocess, sys
+        from pathlib import Path
+        template = Path('docs/v5.3/templates/reconciliation-synthetic.json')
+        original = template.read_bytes()
+        positive = json.loads(original)
+        positive['reboots'] = []
+        positive['handoffs'] = []
+        ambiguous = copy.deepcopy(positive)
+        job = ambiguous['jobs'][0]
+        job['token'] = 'SYNTHETIC-AT1-UNCERTAIN'
+        job['queue']['token'] = job['token']
+        job['printer'].update(result='rejected', explicit_reject=True, scope=None, token=None,
+                              error_category='synthetic_unnamed_deleted_due_to_error')
+        job.update(sheet=None, before=None, after=None, report=None, excel=None)
+        work = Path(os.environ['RUNNER_TEMP']) / 'komi-offline-witness-comparison'
+        work.mkdir()
+        comparisons = []
+        for name, record, code, status, row_status in (
+            ('positive', positive, 0, 'review_required', 'correlated_job_for_review'),
+            ('unnamed-error-counter-unproved', ambiguous, 2, 'blocked', 'incomplete_or_ambiguous')):
+            source, output = work / (name+'.json'), work / (name+'-result.json')
+            source.write_text(json.dumps(record), encoding='utf-8')
+            before = source.read_bytes()
+            run = subprocess.run([sys.executable, 'tools/acceptance/windows_acceptance.py', 'reconcile',
+                '--record', str(source), '--output', str(output)], capture_output=True, text=True, timeout=20)
+            assert run.returncode == code, (name, run.returncode, run.stdout, run.stderr)
+            result = json.loads(output.read_text(encoding='utf-8'))
+            assert result['mode'] == 'dry_run'
+            assert result['status'] == status and result['results'][0]['status'] == row_status
+            assert result['accepted'] is False and result['five_day_count_eligible'] is False
+            assert type(result['five_day_count']) is int and result['five_day_count'] == 0
+            assert source.read_bytes() == before
+            comparisons.append({'example':name, 'exit_code':code, 'result':result,
+                'acceptance_decision':'HOLD', 'input_preserved':True})
+        assert template.read_bytes() == original
+        assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=all'], text=True).strip()
+        print(json.dumps({'kit_source_sha':os.environ['KIT_SOURCE_SHA'],
+            'synthetic_template_sha256':hashlib.sha256(original).hexdigest(),
+            'comparisons':comparisons, 'real_print_data_used':False, 'installed_uat':False}, indent=2))
