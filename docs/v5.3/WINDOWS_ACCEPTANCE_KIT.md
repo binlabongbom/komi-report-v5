@@ -7,7 +7,7 @@ completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic
 loopback and offscreen evidence, not an installed upgrade, reboot, deployed
 two-host handoff or physical print result.
 
-Current handoff application source: `cbd169939326d933618633134863081661867939`.
+Most recent full-suite application source: `cbd169939326d933618633134863081661867939`.
 The original baseline above is historical. [Exact-source Windows integration
 47606325703](https://github.com/binlabongbom/komi-report-v5/actions/runs/47606325703)
 completed successfully at CI-only revision
@@ -213,6 +213,17 @@ second Settings restore against the real report reader. Defaults, namespace
 ownership, schema 35 and financial policy remain unchanged. This fixes path
 persistence, **not** the unresolved manual-backup freshness/forward-recovery
 gate described above. Installed Windows acceptance remains outstanding.
+
+The targeted follow-up
+[47609903451](https://github.com/binlabongbom/komi-report-v5/actions/runs/47609903451)
+passed at exact source `72e980fed77da88e7d57a757f13973225377a7b0`: 15
+config/paired-backup cases and four existing Setup/Settings entry contracts,
+19 passed / 0 skipped. Cloud passed the same 15 plus four entry contracts,
+and the six unchanged Auto Update recovery guards. Five delivered file blobs
+were matched between the local checkout and GitHub. The production delta from
+the full-suite source is the single replacement callback above. No new full
+suite was run for this bounded fix; the earlier 3580/1 full result belongs to
+`cbd16993`. These are synthetic/offscreen checks, not installed recovery/UAT.
 
 ## Prompt and numeric/date fixture review at cbd16993
 
