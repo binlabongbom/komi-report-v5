@@ -1,0 +1,74 @@
+name: V5.3 Roaming completion diagnostics exact 895cda67
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-roaming-completion-diagnostics
+    paths:
+    - .github/workflows/v53-roaming-completion-diagnostic.yml
+permissions:
+  contents: read
+env:
+  APP_SOURCE_SHA: 895cda6784234634514c3b2266588e8de4c5574d
+jobs:
+  diagnostic:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.APP_SOURCE_SHA }}
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact test-only source and unchanged runtime
+      run: 'python -c "import os,subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''06291c00a85cfcbe0a968eaec7f84f4ca972c125'',''HEAD''],text=True).splitlines());
+        assert paths=={''source/tests/test_roaming_collector_adapter_lab.py'',''tools/ci/integration_candidate_plan.json'',''docs/v5.3/SETTINGS_UI_PASS2.md''},paths"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Diagnostic scope differs'' }
+
+        '
+    - name: Install locked test dependencies only
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt
+        -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked test dependencies failed'' }
+
+        '
+    - name: Record ordinary executions and controlled original-wait failure
+      run: "@'\nimport json, subprocess, sys\nfrom pathlib import Path\nsys.path.insert(0,'tools/ci')\nimport run_desktop_tests\
+        \ as runner\nroot=Path('roaming-diag-ci'); root.mkdir()\nnode='tests/test_roaming_collector_adapter_lab.py::test_real_poll_now_only_admits_acknowledged_observations'\n\
+        records=[]\nfor index, suffix in [(i,'False-None') for i in range(1,21)]+[(21,'True-None')]:\n    name=('natural-%02d'\
+        \ % index) if index<=20 else 'controlled-boundary'\n    env=runner.isolated_environment(root/'runtime'/name)\n   \
+        \ result=runner.run_pytest([node+'['+suffix+']','-q','-s','--tb=short','--junitxml='+str((root/(name+'.xml')).resolve())],root/(name+'.log'),env,120)\n\
+        \    log=(root/(name+'.log')).read_text(encoding='utf8')\n    witnesses=[json.loads(line.split('ROAMING_POLL_DIAGNOSTIC\
+        \ ',1)[1]) for line in log.splitlines() if 'ROAMING_POLL_DIAGNOSTIC ' in line and line.split('ROAMING_POLL_DIAGNOSTIC\
+        \ ',1)[1].startswith('{')]\n    record={'name':name,'result':result,'witnesses':witnesses};records.append(record)\n\
+        \    print(json.dumps(record),flush=True)\n    (root/'results.json').write_text(json.dumps({'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'records':records,'complete':len(records)==21,'purpose':'diagnosis;\
+        \ failing original assertion is retained, never xfailed or skipped'},indent=2),encoding='utf8')\n# Preserve a red\
+        \ outcome: the controlled case still exercises the original incorrect wait.\nif any(row['result']['exit_code']!=0\
+        \ for row in records):\n    raise SystemExit(1)\nraise RuntimeError('Controlled diagnostic did not expose the expected\
+        \ boundary; investigate rather than claiming closure')\n'@ | python -\nif ($LASTEXITCODE -ne 0) { throw 'Original\
+        \ completion-wait diagnostic failed; inspect retained witnesses' }\n"
+    - name: Retain synthetic diagnostic witnesses including failures
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-roaming-completion-diagnostic-${{ github.run_id }}
+        retention-days: 14
+        if-no-files-found: error
+        path: 'roaming-diag-ci/*.json
+
+          roaming-diag-ci/*.xml
+
+          roaming-diag-ci/*.log'
