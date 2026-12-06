@@ -1,5 +1,91 @@
 # Integrated 5.3.0 readiness review
 
+## End-of-code checkpoint: combined setup wording and offline evidence kit
+
+Candidate app **fdfb2ee96885a3e4517ea474a222b2132d76d8dd**, isolated branch
+`codex/komi-v5.3-final-code-integration`. GitHub ancestry is linear through
+`2226b08c`, handoff `6071c6d4`, offline kit `c0f04298`, its Windows controller
+`985b1c07`, first-launch fix `4464e9d9` and handoff `e536d200`.
+No cherry-pick or merge conflict exists. Runtime source is identical to
+`4464e9d9`; offline-kit files are identical to `c0f04298`. The sole integration
+adjustment refreshes the strict reviewed-source inventory checksum in the
+existing acceptance guard. It retains the exact file inventory/clean-checkout
+checks; no trust, schema, default or feature is weakened or enabled.
+
+One exact-source full run completed successfully, attempt 1:
+[47642331054](https://github.com/binlabongbom/komi-report-v5/actions/runs/47642331054),
+CI-only controller `1b2c70fca43d4bb37902e2d248a068b2db902ca4`.
+All jobs select the same app/tree, not the workflow controller. The desktop
+inventory is 3706 cases / 319 files; schema remains 35. Ubuntu completeness
+uses the corrected Python verification step, with its Bash aggregation syntax
+checked before launch. All 13 jobs succeeded, including
+[completeness job 146065540128](https://github.com/binlabongbom/komi-report-v5/actions/runs/47642331054/job/146065540128).
+The verified union is **3705 passed / 0 failed / 1 skipped**, plus 29 passed
+subtests. The only skip is
+`test_windows_boot_collector.py::test_real_cli_entry_refuses_unsupported_os_without_creating_database`:
+**Linux failure path only; Windows uses SID/vault checks**. No failed job,
+partial union or no-change rerun is substituted for this result.
+No installer or private evidence is an Actions artifact; retained artifacts
+contain synthetic validation text/JSON/XML only.
+
+Already verified focused evidence is preserved, not relabeled as installed UAT:
+
+| Feature checkpoint | Exact evidence and limit |
+| --- | --- |
+| Completion/notification ordering, existing meter/report/Collector/recovery line | App `2226b08c`: full execution 3701 passed / 1 Linux-only skip. Producer 47635776849 retains its CI aggregation-shell failure; [verifier 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223) strictly verified the same artifacts without rerunning tests. The original worker state was not retained, so its exact historical cause is not retrospectively asserted |
+| Offline witness reconciliation and PowerShell metadata probe | Kit `c0f04298`, [Windows run 47640119470 / job 146052350820](https://github.com/binlabongbom/komi-report-v5/actions/runs/47640119470/job/146052350820): 20 passed, no skip. Unnamed-error/queue-only synthetic example is blocked; a positive match still requires review. Both keep accepted=false, five_day_count_eligible=false and count=0 |
+| First setup / online registration / Emergency request copy | App `4464e9d9`, [Windows run 47641529486 / job 146056778594](https://github.com/binlabongbom/komi-report-v5/actions/runs/47641529486/job/146056778594): 13 passed, no skip; Cloud separately 13 passed. Failure/retry/success headings agree; missing inputs and request-only Emergency remain blocked. No live registration, identity or grant operation |
+| Integrated full desktop, Web, root acceptance and metadata | **PASS:** 3705 desktop / 1 documented skip, 29 subtests; Web 22 plus TypeScript, root acceptance 110, metadata 16, Qt 125% 29, completion/fencing scope 33. The latter scopes overlap desktop cases and are not added to a grand total. All execution and completeness jobs passed in the single run above |
+
+Production Collector cutover/authority loading and native updater apply remain
+closed. The verified contracts, protected admission boundaries and lab adapters
+do not constitute an enrolled production provider or installed broker. Any
+remaining production wiring/provisioning choice needs separate review before a
+real pilot; a local setting or a green test cannot supply that missing authority.
+
+This is the end-of-code decision checklist, not an installer-ready checklist:
+
+| Stage | Required gate / disposition |
+| --- | --- |
+| Code feature tests | **PASS within synthetic scope:** exact combined run/completeness and scoped witnesses above. Fixtures cover counting/Decimal, identity/Public, report/Excel, restart/replay, recovery/import and fail-closed authorization. They do not establish a physical print, installed upgrade or deployed authority |
+| Before any private build | **HOLD:** release owner supplies approved real public Emergency trust inputs, distinct Authenticode/signing ownership and an explicit build-only authorization for the exact revision. No synthetic/dev issuer becomes production trust; no real key is generated or enrolled by this work |
+| Before any private build handoff | **HOLD:** approved private destination, current recipient/access evidence and provenance; bind the manifest and checksum to the **final signed file bytes**. A public GitHub binary/release/ordinary artifact is not a private destination. No destination or trust input means HOLD |
+| Supported migration scope | **Installed handoff HOLD:** recommend the verified inactive import-copy route plus an explicitly approved maintenance handoff (A); seamless next-start/cross-path switching (B) stays HOLD. Current per-path locks and a Settings save do not protect two database copies of one physical stream. No activation or new durable selection protocol is supplied here |
+| Installed legacy compatibility | **HOLD:** Separately establish actual 5.2.4/5.2.12/5.2.16/5.2.17 package/source identity and configured DB/archive/imported locations. Use authorized consistent WAL-safe copies; prove newest committed rows/baselines and UI/Excel survive import/reopen/retry. Schema equality or a source fixture is not installed proof; missing later evidence cannot be fabricated |
+| Installed boot and sign-in | **HOLD:** Same-DB P/N durable commit witnesses, independent first-interactive-session timing and clock bounds, actual batch identity/vault/task binding. Then verify legacy triggers remain excluded after the already planned ordinary collecting-user Sign-in and first normal poll, as specified below |
+| Installed Roaming / five days | **HOLD:** Approved company-controlled authority, real policy/enrollment/receipt trust, both host directions, outage/stale return/replay and one unique billable delta; disclose pending attribution intervals. No trusted authority means no new billable commit. Native provisioning and host identity are still unproved |
+| Installed UI / Microsoft Excel | **HOLD:** Real licensed Windows/Excel, including clean Excel without Prompt installed: Thai/English 04/12/2026, ID 007 as text, real date sort/filter, numeric/Decimal totals, unknown distinct from zero and Thai vowel marks. Bundled app Prompt is not global Excel font installation or proof of substitution |
+| Physical Account Track / authentication | **HOLD:** Independent matching job token/paper and same-device/account/epoch Print deltas, report/Excel and Public/other-account comparison. Queue accepted/cleared or unnamed Deleted Due To Error is HOLD. Reuse observations; do not reprint unresolved AT1. Keep two account aliases/day × one page, including uncertain attempts. User Authentication is later and separately authorized |
+| Installed exit / rollback / support | **HOLD:** Manual tray Exit confirm/cancel and drain are separate from reboot; preserve latest DB and pending evidence. Once new data exists, rollback cannot overwrite it with an older snapshot. Retain an approved recovery/support owner and originals privately |
+| Customer GO / enabling updates | **HOLD:** All applicable installed/field gates and explicit release approval remain required. Real update delivery/policy/protected native broker are independent gates; receiver/coordinator tests and a closed adapter do not enable production apply |
+
+### Legacy sign-in startup readback within the existing planned window
+
+The V5.3 separate-install contract leaves legacy Windows startup triggers alone.
+The exact [5.2.17 source](https://github.com/binlabongbom/komi-report-v5/blob/af5c1f77d77a3d92454a04c26340a963e3e05835/source/services/autostart.py)
+uses a per-user Startup **KOMI Report V5.cmd** when enabled. That filename is
+only a source lead: it is **not** a discovered entry on 5.2.16, 5.2.4, another
+release or either lab host. Do not infer an installed absence/presence from it.
+
+Before the separately authorized maintenance handoff, the operator must read
+back the ordinary collecting user's actual legacy Startup entry and any relevant
+task/service, identify its program/DB/scope privately, and retain the approved
+exclusion plus final drain/last-commit evidence. Merely closing its window or
+showing new pre-sign-in collection is insufficient. Do not delete/rename or
+retarget legacy entries as an automatic side effect of installing/importing 5.3.
+Any required OS change belongs to that separately approved maintenance window.
+
+After the **already planned** normal Sign-in and first regular poll, compare
+consistent committed snapshots for both bindings: only the new intended
+DB/scope advances; the old last committed observation remains present and
+unchanged, with no old-writer/pending-cache advance or duplicate billable row.
+Retain times and writer identities privately. If either writer/binding cannot be
+proved, or the old trigger restarts it, HOLD and preserve both states; do not
+enable another writer or infer zero usage. This is docs-only installed evidence,
+not a new reboot, print, host access or task/service action in this code task.
+
+Earlier reviews below are historical and retain their original exact sources.
+
 This review starts from GitHub `663ddf75a4af7d362360d9baaee92ddb8a26c9e7`
 on a separate `codex/komi-v5.3-integrated-readiness` branch. The full regression
 exposed two version guards that unintentionally reopened legacy registration in
