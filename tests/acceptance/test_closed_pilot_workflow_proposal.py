@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed exact 5e4f76c8 app inventory: integrated source and scheduler-independent lab fixture; defaults/trust unchanged.
+# Reviewed exact b1f217da app inventory: integrated UI/status and Thai copy; defaults/trust unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '65e2ac7f01a01eecde99bfc126d556cad116465f8bac74295edd7a3f1437b96d'
+PROTECTED_INVENTORY_SHA256 = '590b1afd9f156183dbccfdb9adc3472578113e341c12b812395375cf8837d085'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
