@@ -113,3 +113,32 @@ The harness now observes the return of the actual existing `_finished` callback 
 Cloud after correction: **26 passed**, no skips across the collector adapter, ordinary background polling and manual polling coordination suites. Production collector, lab adapter/authority, schema/defaults and runtime trust are byte-for-byte unchanged. The correction is test-only. The original Windows run still lacks a retained worker snapshot, so its exact historical state cannot be reconstructed; the claim is a demonstrated and corrected harness race, not a retrospective assertion that every such failure is harmless.
 
 Next exact-source Windows validation gates the full desktop/Web/acceptance run on a focused collector/fencing suite first. No full run is started on an unexplained no-change retry. Existing installed/native Windows, hardware and provisioning limits remain unchanged.
+
+### Evidence decision table
+
+| Candidate explanation | Observed Windows diagnostic evidence | Limit for the original run |
+| --- | --- | --- |
+| Commit never occurred | Controlled failing assertion had a checksum-verified authority commit, one durable event, two local observations including baseline and cache sample count one. | Original run did not retain those snapshots before its assertion. |
+| IPC/session not ready | Not applicable: this specific test calls the in-process authority directly after its context is open and work is scheduled. | Same test implementation in original and green ancestry; the spawned/TLS tests are different cases. |
+| Validation rejected the read | All acquire/next/publish operations accepted and future result true in the controlled failure. Explicit denied acquire/publish controls still withhold admission. | The first failing log does not retain operation traces; no retrospective claim of its exact branch. |
+| Harness observed too early | Proven: active set empty, callback-return false, `reading_saved` not yet emitted, while the durable commit already exists. The old assertion fails on Windows without altering any lease/clock. | A demonstrated cause of this assertion class, not proof that every empty signal result is harmless. |
+
+Corrected source `2226b08cef1c06896a124b200231e24f217eeedb` uses test-only completion observation. [Windows run 47635776849](https://github.com/binlabongbom/komi-report-v5/actions/runs/47635776849) first passed the **33-case completion/fencing gate**, with zero skips, before starting any full-suite jobs. Its Web 22, root acceptance 91, metadata 16 and Qt 125% 29 cases also passed. Full desktop result is recorded below when complete; these partial results alone do not claim full readiness.
+
+Scoped replay from that exact source uses the existing isolated runner:
+
+```text
+python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir roaming-scope-ci --files test_roaming_collector_adapter_lab.py test_background_polling.py test_manual_polling_coordination.py test_roaming_fencing_lab.py
+```
+
+The original success variant `[None]` is retained as ordinary `[False-None]` and the deterministic notification-gap regression `[True-None]`; acquire/publish-denial variants also run both ways. Three additional cases bring the full plan to 3,702 across the same 318 desktop files. No case is xfailed or removed to obtain a green result, and no production or test-helper timeout was broadened.
+
+### Full producers passed; aggregation workflow error preserved
+
+All eight Windows desktop producers in run 47635776849 succeeded on app `2226b08c`: observed **3,701 passed / zero failed / one Linux-only skipped**, total 3,702. The former failing partition 6 passed all 612 cases. Scope 33, Web 22, root acceptance 91, metadata 16 and Qt 125% 29 also passed.
+
+The run's overall conclusion is nevertheless **failure**: its Ubuntu `completeness` job 146044511122 received a PowerShell `$LASTEXITCODE` conditional appended to a Bash step. It failed with `syntax error near unexpected token '{'` before downloading or checking artifacts. This is an introduced CI-shell mistake, not a producer test failure, and is preserved as such. The CI-only correction removes that wrong-shell line while keeping both exact-source Python assertions under Bash fail-fast; `bash -n` passes. No application, helper timeout, lease or fencing changes accompany this correction.
+
+A separate evidence-only verifier pins producer run 47635776849/controller `d649429e78be43fac204eb6ca78fb50c06b01873`, the exact app/tree, all 12 successful execution-job conclusions, and the 12 immutable artifact IDs/digests. It downloads those existing artifacts with digest mismatches rejected, runs the unchanged strict completeness checker from app `2226b08c`, checks the single exact skip reason, and joins the scope/scale/metadata, root-kit and Web evidence. It never re-executes desktop tests or hides/changes the original run's failed conclusion. Its final result is recorded after verification completes.
+
+This CI-only work is isolated on `codex/komi-v5.3-roaming-completion-evidence-verifier`; changing the old full-workflow definition on this branch does not match the full-test branch trigger, so it does not launch a second full run.

@@ -354,8 +354,6 @@ jobs:
         python -c "import subprocess; paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''06291c00a85cfcbe0a968eaec7f84f4ca972c125'',''HEAD''],text=True).splitlines());
         assert paths=={''.github/workflows/v53-roaming-completion-diagnostic.yml'',''docs/v5.3/SETTINGS_UI_PASS2.md'',''docs/v5.3/evidence/roaming-completion-red.json'',''source/tests/test_roaming_collector_adapter_lab.py'',''tests/acceptance/test_closed_pilot_workflow_proposal.py'',''tools/ci/integration_candidate_plan.json''},paths"
 
-        if ($LASTEXITCODE -ne 0) { throw ''Harness-only scope differs'' }
-
         '
     - uses: actions/download-artifact@v8.0.1
       with:
