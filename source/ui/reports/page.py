@@ -539,7 +539,8 @@ class PageHistoryV5(PageHistory):
         def export_context():
             # Modal pickers process Qt events: a refresh may replace the preview
             # or fail while the operator is choosing dates/a destination.
-            return (get_db_path(), cloud._data_revision, self._snapshot_generation,
+            return (get_db_path(), cloud._data_revision,
+                    self._snapshot_generation if self._staged else None,
                     cloud.current_period(), get_language(), cloud.include_waste_adjustment())
 
         context = export_context()
