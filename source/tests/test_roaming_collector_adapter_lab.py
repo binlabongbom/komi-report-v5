@@ -6,6 +6,8 @@ import json
 from multiprocessing import get_context
 from pathlib import Path
 import sqlite3
+from threading import Event
+from time import perf_counter_ns
 from uuid import uuid4
 
 import pytest
@@ -204,23 +206,44 @@ def test_committed_but_unacknowledged_is_quarantined_then_replayed_once(configur
 
 
 @pytest.mark.parametrize("failure", [None, "acquire", "publish"])
-def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_path, failure):
+@pytest.mark.parametrize("pause_before_notification", [False, True])
+def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_path, failure, pause_before_notification, monkeypatch):
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QApplication
     from services.background_polling import BackgroundPollingCoordinator
     from services.daily_cache import DailyCacheStore
     from services.subject_history import SubjectDailyCacheStore
     from roaming_authority import open_authority
+    from roaming_restore_witness import read_record
     from roaming_fencing import Unavailable
     from test_background_polling import FakeProbe
     from test_manual_polling_coordination import wait_until
 
     directory, scope, target = configured
+    trace = []
+    started = perf_counter_ns()
+    request_entered, allow_request = Event(), Event()
+    notification_boundary, allow_notification, callback_returned = Event(), Event(), Event()
+    outcomes = []
+    def mark(event, **fields):
+        trace.append({"event": event, "elapsed_ns": perf_counter_ns() - started, **fields})
     with open_authority(directory, [("A", scope.document())], web_targets={scope.document(): target}) as authority:
         authority.request(None, {"op": "schedule", "scope": scope.document(), "id": "first"})
         def request(value):
-            if value["op"] == failure:
-                raise Unavailable("Synthetic authority outage")
-            return authority.request("A", value)
+            operation = value["op"]
+            if pause_before_notification and operation == 'acquire':
+                request_entered.set()
+                assert allow_request.wait(5), 'Synthetic poll driver did not release preparation'
+            mark('authority_request', operation=operation)
+            try:
+                if operation == failure:
+                    raise Unavailable("Synthetic authority outage")
+                result = authority.request("A", value)
+            except Exception as error:
+                mark('authority_rejected', operation=operation, error=type(error).__name__)
+                raise
+            mark('authority_accepted', operation=operation)
+            return result
         runtime = adapter("A", scope, target, request, database.get_db_path(), tmp_path / "pending")
         class Probe(FakeProbe):
             calls = 0
@@ -238,14 +261,51 @@ def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_pat
             clock=lambda: datetime.fromisoformat(sample("first").collected_at))
         completed = []
         worker.reading_saved.connect(completed.append)
+        worker.reading_saved.connect(lambda slot: mark('reading_saved_emitted', slot=slot), Qt.ConnectionType.DirectConnection)
+        finished = worker._finished
+        def observed_finished(slot, future, device):
+            try:
+                result = future.result()
+                outcomes.append({"saved": bool(result)})
+            except Exception as error:
+                outcomes.append({"error": type(error).__name__})
+            mark('callback_entered')
+            try:
+                return finished(slot, future, device)
+            finally:
+                mark('callback_returned')
+                callback_returned.set()
+        monkeypatch.setattr(worker, '_finished', observed_finished)
+        def before_notification(_slot):
+            mark('device_updated_emitted', active=list(worker.active_slots()))
+            if pause_before_notification:
+                notification_boundary.set()
+                assert allow_notification.wait(5), 'Synthetic poll driver did not release notification'
+        worker.device_updated.connect(before_notification, Qt.ConnectionType.DirectConnection)
         with closing(sqlite3.connect(database.get_db_path())) as conn:
             original = [conn.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
                         for table in ("daily_meter_records", "daily_raw_counter_records")]
         try:
             worker.poll_now(0)  # Actual UI/Agent public entry; fake admission is pytest-only.
+            if pause_before_notification:
+                assert request_entered.wait(5)
+                allow_request.set()
+                assert notification_boundary.wait(5)
             wait_until(lambda: not worker.active_slots())
             QApplication.processEvents()
-            assert completed == ([0] if failure is None else [])
+            at_assert = {"signals": list(completed), "callback_returned": callback_returned.is_set(),
+                         "active": list(worker.active_slots()), "future_outcomes": list(outcomes)}
+            persisted = read_record(directory / 'ledger.json')
+            cache_state = cache.load(0, datetime.fromisoformat(sample("first").collected_at).date())
+            diagnostic = {**at_assert, "failure": failure, "paused_before_notification": pause_before_notification,
+                "authority_committed": persisted['work'][scope.document()]['first'] is not None,
+                "durable_authority_events": len(persisted.get('web_events', {}).get(scope.document(), [])),
+                "local_observation_events": len(WebObservationStore().page()['events']),
+                "pending": len(list((tmp_path / 'pending').glob('*.json'))),
+                "cache_sample_count": cache_state.get('sample_count') if cache_state else None,
+                "probe_calls": worker.probe.calls, "reader_calls": worker.reader.calls, "trace": list(trace)}
+            print('ROAMING_POLL_DIAGNOSTIC ' + json.dumps(diagnostic, sort_keys=True))
+            assert completed == ([0] if failure is None else []), json.dumps(diagnostic, sort_keys=True)
             assert len(WebObservationStore().page()["events"]) == (2 if failure is None else 1)
             assert len(list((tmp_path / "pending").glob("*.json"))) == (1 if failure == "publish" else 0)
             state = cache.load(0, datetime.fromisoformat(sample("first").collected_at).date())
@@ -262,6 +322,8 @@ def test_real_poll_now_only_admits_acknowledged_observations(configured, tmp_pat
                     assert [conn.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
                             for table in ("daily_meter_records", "daily_raw_counter_records")] == original
         finally:
+            allow_request.set()
+            allow_notification.set()
             worker.stop(wait=True)
 
 

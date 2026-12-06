@@ -320,7 +320,7 @@
         "test_policy_commit_composite.py",
         "test_policy_tls_loopback.py"
       ],
-      "expected_collected": 609
+      "expected_collected": 612
     },
     {
       "index": 7,
