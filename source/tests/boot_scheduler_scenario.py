@@ -8,6 +8,7 @@ import sys
 from PyQt6.QtCore import QTimer
 
 from komi_snmp_profiler import credential_store
+from komi_snmp_profiler.models import WebCounterValue
 from services import background_agent, device_config, v5_2_runtime, windows_boot_collector as boot
 from services.registration_vault import SessionRegistrationSecretStore, installation_token_reference
 from test_background_polling import FakeProbe, FakeReader
@@ -54,8 +55,21 @@ class SyntheticReader(FakeReader):
             raise TimeoutError("Synthetic Web outage")
         result = super().read(host)
         observed = datetime.fromisoformat(current.observed + "+07:00") if current.observed else current.clock()
-        counters = tuple(replace(c, count=current.meter if c.subject_type is None else current.meter - 90)
-                         for c in result.counters)
+        # Complete, internally consistent B&W-only readings exercise posted
+        # report quantities, rather than a deliberately held total-only row.
+        def fields(total):
+            return {'total.total': total, 'print.total': total, 'print.bw_total': total,
+                'print.bw_large': 0, 'print.full_color_total': 0, 'print.full_color_large': 0,
+                'copy.total': 0, 'copy.bw_total': 0, 'copy.bw_large': 0,
+                'copy.full_color_total': 0, 'copy.full_color_large': 0,
+                'paper.bw.a4': total, 'paper.bw.a3': 0, 'paper.full_color.a4': 0,
+                'paper.full_color.a3': 0, 'scan_fax.document_read_total': 0}
+        counters = tuple(WebCounterValue('counter.' + prefix + field, field, value,
+            kind or 'Device', 'fixture.' + prefix + field,
+            subject_type=kind or None, subject_id='1' if kind else None,
+            subject_name='User 1' if kind else None)
+            for kind, prefix, total in (('', '', current.meter), ('user', 'user.', current.meter - 90))
+            for field, value in fields(total).items())
         return replace(result, collected_at=observed.astimezone(UTC).isoformat(), counters=counters)
 
 

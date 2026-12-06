@@ -1,0 +1,64 @@
+name: V5.3 disk-backed restart and report convergence
+"on":
+  push:
+    branches: [codex/komi-v5.3-restart-report-convergence]
+permissions:
+  contents: read
+jobs:
+  windows-restart:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify exact test-only scope and production hold
+        run: |
+          python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; files=subprocess.check_output(['git','diff','--name-only','6dc01f4bf9c6b3fc9937422c9c89815a8c32404d','HEAD','--','source'],text=True).splitlines(); assert files==['source/tests/boot_scheduler_scenario.py','source/tests/restart_report_probe.py','source/tests/test_windows_boot_collector.py'],files"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected source scope' }
+          git diff --exit-code 6dc01f4bf9c6b3fc9937422c9c89815a8c32404d HEAD -- source ':!source/tests' packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime/schema/defaults/trust/packaging changed' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None; print('Schema 35 and production collector/update defaults unchanged')"
+          if ($LASTEXITCODE -ne 0) { throw 'Production activation changed' }
+          python -m ruff check source/tests/test_windows_boot_collector.py source/tests/boot_scheduler_scenario.py source/tests/restart_report_probe.py tools/ci/run_restart_report_contract.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'Test/tooling lint failed' }
+      - name: Fresh process disk-backed boot and read-only report contract
+        run: |
+          python tools/ci/run_restart_report_contract.py --output reboot-ci/restart
+          if ($LASTEXITCODE -ne 0) { throw 'Boot/report convergence failed' }
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('reboot-ci/restart/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==d['counts']['passed']==1 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'restart_counts':d['counts'],'installed_reboot_proven':False,'real_credentials_used':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete restart evidence' }
+      - name: Related synthetic collector counter and report regressions
+        run: |
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir reboot-ci/related --files test_background_polling.py test_daily_cache.py test_raw_counter_history.py test_meter_pipeline_audit.py test_report_snapshot.py test_agent_readiness_retry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Related regression failed' }
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('reboot-ci/related/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==d['counts']['passed']==63 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'related_counts':d['counts'],'installed_uat_proven':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete related evidence' }
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-restart-report-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            reboot-ci/**/*.json
+            reboot-ci/**/*.xml
+            reboot-ci/**/*.log

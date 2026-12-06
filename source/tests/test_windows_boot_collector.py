@@ -184,6 +184,8 @@ raise SystemExit(background_agent.main())
 
 
 def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_restart_and_retry(configured):
+    from datetime import date
+    from services.pricing import PriceList, PricingRepository
     from services.registration_data_notice import REGISTRATION_NOTICE_VERSION
     from services.v5_2_runtime_state import V52RuntimeStateRepository
 
@@ -191,6 +193,9 @@ def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_r
     inventory = [dict(serial_number="SERIAL-1", model="bizhub C450i", selected=True, device_slot=1)]
     repository = DeviceConfigRepository()
     repository.update_runtime(0, status="online", checked_at=stamp, model="bizhub C450i", serial="SERIAL-1")
+    # Explicit historical price evidence makes the complete synthetic meter
+    # billable; absent prices must continue to hold real records unchanged.
+    PricingRepository().set_prices(0, date(2026, 12, 4), PriceList(a4_bw=1))
     for key, value in (("web_service_enabled", "0"), ("snmp_interval_minutes", "1"),
                        ("web_interval_minutes", "1"), ("sync_schedule_windows", "")):
         database.set_cfg(key, value)
@@ -206,6 +211,14 @@ def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_r
         )
         assert child.returncode == 0, child.stderr
         assert f"finished {phase}" in child.stdout, child.stderr
+        if phase == 'midnight':
+            # The process has exited: tomorrow's pending baseline must be on
+            # disk before a fresh instance is permitted to resume polling.
+            pending = json.loads((configured.parent / 'runtime-cache/device-1/2026-12-05.json').read_text())
+            assert (pending['opening']['counter.total.total'], pending['latest']['counter.total.total'],
+                    pending['delta']['counter.total.total']) == (104, 109, 5)
+            with closing(sqlite3.connect(configured)) as conn:
+                assert conn.execute('SELECT record_date FROM daily_meter_records').fetchall() == [('2026-12-04',)]
 
     with closing(sqlite3.connect(configured)) as conn:
         records = conn.execute("""SELECT record_date,opening_json,closing_json,delta_json,sample_count,
@@ -225,7 +238,29 @@ def test_registered_boot_scheduler_persists_meter_and_subject_through_midnight_r
             ("2026-12-06", "1", "User 1", 19, 25, 6),
         ]
         assert conn.execute("SELECT COUNT(*),COUNT(DISTINCT source_daily_record_id) FROM billing_ledger").fetchone() == (3, 3)
+        assert conn.execute("SELECT entry_kind FROM billing_ledger ORDER BY id").fetchall() == [('posting',)] * 3
         assert conn.execute("SELECT last_total FROM devices WHERE slot=0").fetchone() == (115,)
+
+    # The original three collector processes already prove the persisted daily
+    # baseline. Reopen it in two new report-only processes to also verify Raw
+    # and the actual Users/Legacy worker, with collection still closed.
+    from hashlib import sha256
+    before_db = sha256(configured.read_bytes()).hexdigest()
+    before_cache = {p.relative_to(configured.parent).as_posix(): sha256(p.read_bytes()).hexdigest()
+                    for p in (configured.parent / 'runtime-cache').rglob('*.json')}
+    probe = Path(__file__).with_name('restart_report_probe.py')
+    results = []
+    for _ in range(2):
+        child = subprocess.run([sys.executable, str(probe), str(configured)],
+            text=True, capture_output=True, timeout=45,
+            env={**os.environ, 'PYTHONPATH': str(Path(boot.__file__).resolve().parents[1])})
+        assert child.returncode == 0, child.stderr
+        results.append(json.loads(child.stdout))
+    assert results[0] == results[1]
+    assert results[0]['daily'] == [['2026-12-04', 4], ['2026-12-05', 5], ['2026-12-06', 6]]
+    assert sha256(configured.read_bytes()).hexdigest() == before_db
+    assert {p.relative_to(configured.parent).as_posix(): sha256(p.read_bytes()).hexdigest()
+            for p in (configured.parent / 'runtime-cache').rglob('*.json')} == before_cache
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires actual Windows SID and Credential Manager")
