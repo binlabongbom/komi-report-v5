@@ -7,8 +7,22 @@ completed with 737 passed / 1 skipped across 738 cases. That is hosted synthetic
 loopback and offscreen evidence, not an installed upgrade, reboot, deployed
 two-host handoff or physical print result.
 
-Most recent full-suite application source: `cbd169939326d933618633134863081661867939`.
-The original baseline above is historical. [Exact-source Windows integration
+Most recent full-suite application source:
+`5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105`.
+[Exact-source Windows integration 47615766213](https://github.com/binlabongbom/komi-report-v5/actions/runs/47615766213)
+completed successfully at CI-only revision
+`d2eef72390866093e7a4dcc9ad4b64692a1eeb2e`: 3624 desktop passed / 1 Linux-only
+CLI skip, 29 passed subtests, 22 Web tests plus TypeScript, 91 root acceptance
+and 16 metadata contracts. Completeness verifies all 3625 cases across 310
+desktop files, each included exactly once, with the five existing release/build
+assembly files explicitly excluded. All partitions check out that same app SHA;
+the sole skip is the unsupported-Linux CLI case documented below. These results
+include the Windows path fix, Settings coverage guard and next-launch boundary
+cases. They do not establish activation-time freshness or installed acceptance.
+
+The original baseline above and the following full result are historical.
+Previous full-suite application source: `cbd169939326d933618633134863081661867939`.
+[Exact-source Windows integration
 47606325703](https://github.com/binlabongbom/komi-report-v5/actions/runs/47606325703)
 completed successfully at CI-only revision
 `3f941f58d1028f9b3b1da0528b4d9773eb90a91f`: 3580 desktop passed / 1 Linux-only
@@ -360,6 +374,20 @@ pause then passes, including denial before takeover, stale-writer rejection,
 authority outage, restart/replay and unique Report/Excel delta. This does not
 weaken real expiry or establish deployed Roaming acceptance. Final full evidence
 must come from one corrected exact-source run, not a union of old/new SHAs.
+
+That corrected run is
+[47615766213](https://github.com/binlabongbom/komi-report-v5/actions/runs/47615766213),
+app `5e4f76c87338514bdfbca9a0a0b0b84ae0a5b105`, CI-only
+`d2eef72390866093e7a4dcc9ad4b64692a1eeb2e`. All eight shards and completeness
+passed: 3624 desktop passed / 1 Linux-only skip, 29 passed subtests, all 3625
+cases across 310 files. Web 22 plus TypeScript, root acceptance 91 and metadata
+16 also passed. The formerly timing-sensitive case passed in shard 6 (609/609).
+Cloud evidence is separate: next-launch cases 5/5, related Roaming cases 14/14,
+and the same 2.2-second pause fails before the fixture correction and passes
+after it. Runtime authority, schema 35, collection/update defaults and the
+preflight HOLD remain unchanged. No installer, native update or installed
+Collector/cutover was exercised. A later documentation-only handoff does not
+change the tested app source or close the freshness gap described above.
 
 ## Prompt and numeric/date fixture review at cbd16993
 
