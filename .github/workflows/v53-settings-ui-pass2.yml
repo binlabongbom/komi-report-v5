@@ -1,4 +1,4 @@
-name: V5.3 Settings pass 2 exact 62d3e586
+name: V5.3 Settings detail follow-up exact 48bdda33
 'on':
   push:
     branches:
@@ -8,7 +8,7 @@ name: V5.3 Settings pass 2 exact 62d3e586
 permissions:
   contents: read
 env:
-  APP_SOURCE_SHA: 62d3e586906aa9885e00d58303d984a5265215fc
+  APP_SOURCE_SHA: 48bdda336a099c84bfce17dd65d90548e1aab09e
 jobs:
   windows-ui:
     name: Windows Settings ${{ matrix.label }}
@@ -28,15 +28,8 @@ jobs:
       matrix:
         include:
         - label: settings
-          files: test_settings_operator_presentation.py test_settings_navigation.py test_settings_v5.py test_sync_schedule.py
-            test_sync_log_page.py
-          cases: 73
-        - label: approval
-          files: test_update_transfer_status.py test_update_receipt_admission.py test_emergency_activation.py test_prebuild_pilot_contracts.py
-          cases: 128
-        - label: reports-backup
-          files: test_restore_coverage_ui.py test_next_database_launch.py test_mac_v528_validation.py test_everyday_collector_status.py
-          cases: 42
+          files: test_settings_operator_presentation.py test_sync_schedule.py test_sync_log_page.py
+          cases: 33
     steps:
     - uses: actions/checkout@v7.0.1
       with:
@@ -55,11 +48,8 @@ jobs:
         '
     - name: Verify exact reviewed source and closed gates
       run: 'python -c "import os,subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
-        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''69543b71f336ef727273ab9ccb914ee972c5376b'',''HEAD''],text=True).splitlines());
-        assert paths==set([''docs/v5.3/SETTINGS_UI_PASS2.md'', ''source/tests/test_settings_operator_presentation.py'', ''source/tests/test_settings_v5.py'',
-        ''source/tools/release_evidence.py'', ''source/ui/emergency_dialog.py'', ''source/ui/pages/activity.py'', ''source/ui/settings/fleet.py'',
-        ''source/ui/settings/legacy.py'', ''source/ui/settings/page.py'', ''source/ui/settings/sections/autostart.py'', ''source/ui/settings/sections/schedule.py'',
-        ''source/ui/styles/settings.py'', ''source/ui/update_panel.py'', ''tools/ci/integration_candidate_plan.json'']),paths"
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''8ea4cd72710390b3c235c5b6aaca7bbc77995c18'',''HEAD''],text=True).splitlines());
+        assert paths=={''docs/v5.3/SETTINGS_UI_PASS2.md'',''source/tests/test_settings_operator_presentation.py'',''source/ui/pages/activity.py''},paths"
 
         if ($LASTEXITCODE -ne 0) { throw ''Exact revision or scope differs'' }
 
