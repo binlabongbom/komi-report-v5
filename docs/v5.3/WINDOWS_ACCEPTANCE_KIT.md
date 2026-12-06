@@ -283,6 +283,16 @@ configuration is unchanged on cancellation; only the explicit accepted choice
 may update its next-start path.
 These are offscreen fixture checks, not an installed recovery or physical UAT.
 
+[Targeted Windows validation 47612109821](https://github.com/binlabongbom/komi-report-v5/actions/runs/47612109821)
+passed at exact source `d63a268a426bb02e8d85b31d918e142cd675977f`: 78 cases
+across coverage/service, native choices, previous report/Excel, runtime config
+and coexistence, plus two existing Setup contracts, **80 passed / 0 skipped**.
+Cloud at equivalent local source `f82f04c728c8e1ec09fb64cbf0777d150ff58b35`
+passed 79 / skipped one Windows-only short/long namespace-path case; that case
+passed on Windows. All nine delivered file blobs match the local source.
+This is targeted evidence; no new full desktop/Web, installed test, build or
+cutover was performed. The earlier full-suite result still belongs to `cbd16993`.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old
