@@ -1,5 +1,8 @@
 # Settings operator review — pass 2
 
+> Latest code evidence: app **2226b08cef1c06896a124b200231e24f217eeedb** — the proven completion-wait defect is corrected in the test harness only. Existing full-run artifacts are strictly verified: **3,701 desktop pass / 1 Linux-only skip / zero fail**, plus 29 subtests. Scope 33, Web 22, acceptance 91, metadata 16 and Qt 125% 29 passed. The producer workflow's CI-shell failure is preserved; [evidence verifier 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223) succeeded without rerunning tests. This is not installed/native acceptance or release approval. Earlier failures and the limit on reconstructing the original worker state are retained below.
+
+
 This bounded pass follows `69543b71` (app `e1e49c80`). It changes presentation only; schedule execution, registration, Emergency grant verification, update authorization, backup/recovery handlers, charges, schema 35 and saved defaults are retained.
 
 | Normal navigation | Result | Evidence |
@@ -142,3 +145,20 @@ The run's overall conclusion is nevertheless **failure**: its Ubuntu `completene
 A separate evidence-only verifier pins producer run 47635776849/controller `d649429e78be43fac204eb6ca78fb50c06b01873`, the exact app/tree, all 12 successful execution-job conclusions, and the 12 immutable artifact IDs/digests. It downloads those existing artifacts with digest mismatches rejected, runs the unchanged strict completeness checker from app `2226b08c`, checks the single exact skip reason, and joins the scope/scale/metadata, root-kit and Web evidence. It never re-executes desktop tests or hides/changes the original run's failed conclusion. Its final result is recorded after verification completes.
 
 This CI-only work is isolated on `codex/komi-v5.3-roaming-completion-evidence-verifier`; changing the old full-workflow definition on this branch does not match the full-test branch trigger, so it does not launch a second full run.
+
+### Final strict verification and handoff
+
+[Evidence-only run 47638337223](https://github.com/binlabongbom/komi-report-v5/actions/runs/47638337223), controller `01922f06afe1cf7bdf7dd5ececc797cdfd464df6`, **succeeded**. It used the unchanged verifier from exact app `2226b08cef1c06896a124b200231e24f217eeedb`, tree `3988f923c7dfd713b5c6600d2ea368c44b21dfa4`, and checked all per-case outcomes and node IDs from the twelve pinned artifacts of producer run 47635776849. It confirmed every one of the 318 desktop files exactly once, 3,702 collected cases, 3,701 passed / one specified Linux-only skip / zero fail, with 29 passing subtests. It separately joined scope 33, Qt scale 29, Web 22 plus TypeScript, root acceptance 91 and metadata 16; all passed with no additional skips. **Zero tests were re-executed by the verifier.**
+
+The single skip remains `test_windows_boot_collector.py::test_real_cli_entry_refuses_unsupported_os_without_creating_database`, reason `Linux failure path only; Windows uses SID/vault checks`. The original success case and deterministic callback-boundary success case both pass alongside acquire/publication-denial controls. Production `source/services`, `source/ui` and `tools/lab` subtree hashes match the failed candidate: this is a test-harness correction, not a runtime, schema, defaults, lease/fencing or access change.
+
+| Preserved run | Meaning |
+| --- | --- |
+| 47632269986, app 2280afd0 | Original full run failed: completion signal empty in the old wait harness; original worker snapshot was not retained. |
+| 47635175056, diagnostic app 895cda67 | Windows diagnostic red proof: controlled original-wait case fails although the commit is on disk; twenty ordinary runs pass and are not treated as closure alone. |
+| 47635776849, corrected app 2226b08c | All execution jobs succeed, including all 612 cases in the former failing partition; overall workflow remains failed because of the introduced Bash/PowerShell aggregation mistake. |
+| 47638337223, CI-only verifier 01922f06 | Strictly verifies those same immutable artifacts and producer provenance successfully, without a desktop rerun, source overlay or relaxed assertions. |
+
+The observed and corrected defect is that an empty active-Slot set precedes delivery of completion notification. It is demonstrated using the actual collector boundary and durable evidence. The exact historical commit state in the first run remains unknown because it was not captured; no blanket “flaky” classification or claim of retrospective recovery is made. No genuine runtime defect was established or hidden by the correction: missing/rejected commits still fail the existing physical-state assertions.
+
+Installed Windows pre-sign-in, real two-node/authority deployment, private build/trust inputs, physical device/print and native Excel/DPI evidence remain separate gates. The unified source-only preflight still holds for `authorized_public_issuer_bundle_required`; native apply and collection defaults remain closed. No installer, signing action, real infrastructure, main merge or production release was performed.
