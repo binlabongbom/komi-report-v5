@@ -1,5 +1,72 @@
 # Settings operator review — pass 2
 
+## Follow-up: refresh completes inside Save As
+
+App source **ed05f9f986e1dc219d9817d68d8a0750bba3f323**, successor of
+`48b461e4` (tested source `c6d5ba25`). Scope is the existing report Export path,
+not a new import, activation or database handoff protocol.
+
+A new actual Qt/SQLite/workbook test covers a modal-picker event window that
+none of the earlier tests covered. Two disposable schema-35 databases both use
+Slot 0 and text account `007`, with the same selected day 01/07/2026: Synthetic A
+has 5 pages; Synthetic B has 7 and a distinct serial. The Save As answer pumps
+the normal background snapshot completion after changing the synthetic report
+DB scope. Date/save answers and message-box delivery are fixture-controlled;
+the page handler, loader, exporter and workbook writer are real production code.
+No deployed Settings cutover, Collector, network or customer database is used.
+
+Before the fix, a successful B refresh produced a coherent B workbook; this did
+**not** prove mixed monthly/daily arithmetic. More importantly, a failed B
+preview still allowed the already-open export handler to overwrite the existing
+file with B=7 and announce success, even though the normal Export button was
+now disabled and the B preview was unavailable. Reopening that workbook proved
+the write. The English failure case printed:
+`B_preview_failed=True, exported_pages=7, completion=['saved'], export_button_enabled=False`.
+The before-fix success/Thai and failure/English checks each failed the existing-
+file-preservation assertion. This is distinct from the earlier late-A tests,
+which start Export only after the selected B preview has finished.
+
+The fix captures the report context and export metadata before either picker,
+and rechecks the selected DB, preview revision, load generation, selected
+period, language and waste-display option after Save As, before creating an
+export worker or touching a destination. Changed context now returns a short
+Thai/English warning to review the report and export again; no saved-success
+message is issued and the existing workbook bytes are preserved. A failed new
+preview still requires the ordinary Retry. After a successful review/retry,
+clicking Export again creates a workbook matching B's displayed 7 pages, B's
+printer name, the selected day and text `007` in Users, Daily and Legacy users.
+Both source database hashes remain unchanged. The test reuses the earlier meter
+seed helper rather than adding another version/data fixture.
+
+Cloud Python 3.12: four new cases (success/failure × Thai/English) pass; the
+combined `test_everyday_report_context.py`, `test_reports_background_loading.py`
+and `test_report_export_job.py` slice passes **34 / 0 failed / 0 skipped**.
+Command: `QT_QPA_PLATFORM=offscreen KOMI_DISCOVERY_DISABLED=1 source/.venv/bin/python -m pytest -q source/tests/test_everyday_report_context.py source/tests/test_reports_background_loading.py source/tests/test_report_export_job.py --tb=short`.
+The full-suite inventory is increased by four to 3,714 planned cases, not a new
+full-suite result. Schema 35, billing rules, defaults and service activation are
+unchanged. No additional A→B→A test was added: this finding is the modal-export
+admission window, not evidence of a new late-result ordering defect.
+
+Windows Python 3.14.10: **34 passed / 0 failed / 0 skipped**, exact source
+`ed05f9f986e1dc219d9817d68d8a0750bba3f323`, controller
+`1f52ca95508101654950d2a5681e315b3cee7d39`.
+[Run 47654210616](https://github.com/binlabongbom/komi-report-v5/actions/runs/47654210616),
+job `146096807907`, passed the source/tree/ancestry checks and all three files.
+The emitted completion record confirms all 34 collected cases passed,
+`modal_picker_refresh_verified=true`, `installed_excel_proven=false` and
+`full_suite_rerun=false`.
+Only the isolated branch workflow changes trigger validation, with exact app
+SHA/tree, baseline ancestry and unchanged schema/activation checks. No build,
+installer, signing, upload, release or deployment step exists in this workflow.
+
+Limits: Qt pickers/message boxes are answered synthetically, not exercised as
+native Windows dialogs. This proves context-change refusal and the subsequent
+real workbook contents; it does not prove installed Excel rendering, physical
+printing, native DPI, or a frozen transaction shared with a running Collector.
+The existing worker reads its own safe read-only SQLite snapshot. Older full
+Windows evidence and its own scope remain recorded below; no new full suite is
+claimed for this bounded change.
+
 ## Late report A after B: actual Excel entry path
 
 Final test source **c6d5ba255364aa40d95883a6a9cf60acbabbabff**, isolated successor of the
