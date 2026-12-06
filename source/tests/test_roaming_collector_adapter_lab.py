@@ -6,7 +6,6 @@ import json
 from multiprocessing import get_context
 from pathlib import Path
 import sqlite3
-from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -92,13 +91,24 @@ def _collector(control, upstream, member, path, pending, scope, target):
         close(upstream)
 
 
+def _authority_with_test_clock(directory, control, sessions, scope, target, clock):
+    # Only this spawned synthetic authority uses controlled elapsed time.
+    # Normal authority/runtime clocks, lease TTL and fencing are unchanged.
+    import roaming_authority
+    roaming_authority.monotonic = lambda: clock.value
+    roaming_authority.serve(directory, control, sessions, scope, target)
+
+
 def test_two_process_fenced_return_outage_recovery_and_unique_report_delta(configured, tmp_path):
-    from roaming_authority import open_authority, serve
+    from roaming_authority import open_authority
     from roaming_cluster_lab import channel, close, exchange, receive, stop
     from roaming_restore_witness import read_record
 
     directory, scope, target = configured
     ctx = get_context("spawn")
+    # Advance only after completed request/reply barriers, not real scheduling
+    # time. No additional lock, protocol or persistent state is introduced.
+    clock = ctx.RawValue("d", 1000.0)
     paths = {m: tmp_path / (m + ".sqlite3") for m in ("A", "B")}
     for path in paths.values():
         with closing(sqlite3.connect(database.get_db_path())) as source, closing(sqlite3.connect(path)) as dest:
@@ -108,8 +118,8 @@ def test_two_process_fenced_return_outage_recovery_and_unique_report_delta(confi
         control, authority_control = channel(ctx)
         cleanup.callback(close, control)
         sessions = {m: channel(ctx) for m in paths}
-        service = ctx.Process(target=serve, args=(directory, authority_control,
-            [(m, pair[1]) for m, pair in sessions.items()], scope.document(), {scope.document(): target}))
+        service = ctx.Process(target=_authority_with_test_clock, args=(directory, authority_control,
+            [(m, pair[1]) for m, pair in sessions.items()], scope.document(), {scope.document(): target}, clock))
         service.start()
         cleanup.callback(stop, service)
         close(authority_control)
@@ -143,14 +153,10 @@ def test_two_process_fenced_return_outage_recovery_and_unique_report_delta(confi
         assert begin("A", "second") == {"phase": "reading"}
         assert begin("B", "second") == {"phase": "denied", "events": 1, "pending": 0}
         # A is paused inside its sensor callback (partition/process-stall model).
-        # B independently requests the same boundary until the central lease expires.
-        deadline = monotonic() + 10
-        while True:
-            result = begin("B", "second")
-            if result["phase"] == "reading":
-                break
-            assert result["phase"] == "denied" and monotonic() < deadline
-            sleep(.04)
+        # Expire the SAME two-second lease only at the intended partition
+        # boundary; a slow Windows process must not expire an earlier grant.
+        clock.value += 3
+        assert begin("B", "second") == {"phase": "reading"}
         assert resume("B") == {"phase": "complete", "events": 2, "pending": 0}
         assert resume("A") == {"phase": "Fenced", "events": 2, "pending": 1}
         # Authority dies AFTER the read starts. No accepted local evidence may

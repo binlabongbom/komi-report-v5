@@ -342,6 +342,25 @@ registration, report/Excel and acceptance coverage remains in the integrated
 inventory. The full non-release plan includes every desktop file exactly once;
 release/package assembly tests remain explicitly outside that plan.
 
+The first full integration run
+[47613471329](https://github.com/binlabongbom/komi-report-v5/actions/runs/47613471329)
+at `0fa35369dacf060fb9c6a06c85d75ac17da746c1` completed desktop collection with
+3623 passed / 1 failed / 1 Linux-only skip. Web 22, root acceptance 91 and
+metadata 16 passed, while completeness correctly rejected the failed shard.
+The failed case was the unchanged two-process Roaming lab fixture: its ordinary
+two-second lease could expire after the first commit before the next read. A
+local 2.2-second controller pause reproduced the same `denied` response at the
+same assertion. The authority/adapter correctly refused the expired grant.
+
+The bounded correction is test-only: this spawned synthetic authority now uses
+a test-owned elapsed-time value, advanced by three seconds only at the intended
+partition/request-reply boundary. Lease TTL, production/lab authority code,
+authorization and commit fencing are unchanged. The same injected controller
+pause then passes, including denial before takeover, stale-writer rejection,
+authority outage, restart/replay and unique Report/Excel delta. This does not
+weaken real expiry or establish deployed Roaming acceptance. Final full evidence
+must come from one corrected exact-source run, not a union of old/new SHAs.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old
