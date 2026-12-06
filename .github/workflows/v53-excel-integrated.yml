@@ -1,0 +1,375 @@
+name: V5.3 exact fc9f Excel integrated validation
+'on':
+  push:
+    branches:
+    - codex/komi-v5.3-excel-integrated
+    paths:
+    - .github/workflows/v53-excel-integrated.yml
+    - tests/acceptance/test_closed_pilot_workflow_proposal.py
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows desktop shard ${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard:
+        - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+        - 7
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ${{ env.APP_SOURCE_SHA }}
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+        cache: pip
+        cache-dependency-path: 'source/requirements-windows-x64.lock.txt
+
+          source/requirements-dev.lock.txt
+
+          '
+    - name: Verify exact clean app and complete inventory
+      run: 'python -c "import os,subprocess,hashlib; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
+        assert hashlib.sha256(Path(''tools/ci/integration_candidate_plan.json'').read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==os.environ[''PLAN_SHA256''];
+        assert not subprocess.check_output([''git'',''status'',''--porcelain'',''--untracked-files=all''],text=True).strip();
+        print(''Exact app checkout and complete source-owned inventory; no source overlay'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Exact source or inventory mismatch'' }
+
+        '
+    - name: Install locked test dependencies
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt
+        -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked dependency installation failed'' }
+
+        '
+    - name: Check runtime and integration tooling
+      run: 'python -m ruff check source --exclude tests --select F401,F811,F821,F822,F823,F841
+
+        if ($LASTEXITCODE -ne 0) { throw ''Runtime lint failed'' }
+
+        python -m ruff check tools/ci tools/acceptance tools/updates --select F401,F811,F821,F822,F823,F841
+
+        if ($LASTEXITCODE -ne 0) { throw ''Tooling lint failed'' }
+
+        '
+    - name: Run full isolated desktop partition
+      run: 'python -c "import subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5''"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Desktop source mismatch'' }
+
+        python tools/ci/run_integration_candidate.py --shard ${{ matrix.shard }} --output candidate-ci
+
+        if ($LASTEXITCODE -ne 0) { throw ''Desktop partition failed'' }
+
+        python -c "import json, xml.etree.ElementTree as ET; from pathlib import Path; p=Path(''candidate-ci/shard-${{ matrix.shard
+        }}''); d=json.loads((p/''results.json'').read_text()); s=[{''nodeids'':r[''planned_nodeids''], ''reasons'':[n.attrib.get(''message'',
+        '''') for n in ET.parse(p/(''batch-%03d.xml'' % r[''batch''])).findall(''.//skipped'')]} for r in d[''results''] if
+        r[''outcomes''][''counts''].get(''skipped'')]; result={''source_commit'':d[''source_commit''], ''skipped_cases'':s};
+        (p/''skip-summary.json'').write_text(json.dumps(result, indent=2)); print(json.dumps(result))"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Skip evidence could not be retained'' }
+
+        '
+    - name: Preserve partition evidence
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-excel-integrated-desktop-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+        retention-days: 14
+        if-no-files-found: error
+        path: 'candidate-ci/**/*.json
+
+          candidate-ci/**/*.xml
+
+          candidate-ci/**/*.log'
+  web:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      npm_config_update_notifier: 'false'
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        ref: ${{ env.APP_SOURCE_SHA }}
+        fetch-depth: 0
+    - name: Verify exact Web source
+      run: '$head = (git rev-parse HEAD).Trim()
+
+        if ($LASTEXITCODE -ne 0 -or $head -cne $env:APP_SOURCE_SHA) { throw ''Web source mismatch'' }
+
+        '
+    - uses: actions/setup-node@v7.1.0
+      with:
+        node-version-file: .node-version
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+    - name: Prepare pinned test toolchain
+      run: 'New-Item -ItemType Directory -Path web-ci | Out-Null
+
+        $npmSpec = node -p "JSON.parse(require(''fs'').readFileSync(''web/package.json'', ''utf8'')).packageManager"
+
+        if ($LASTEXITCODE -ne 0 -or $npmSpec -notmatch ''^npm@[0-9]+\.[0-9]+\.[0-9]+$'') { throw ''Unpinned npm toolchain''
+        }
+
+        npm install --global $npmSpec --ignore-scripts --no-audit --no-fund
+
+        if ($LASTEXITCODE -ne 0) { throw ''Pinned npm installation failed'' }
+
+        if ((node --version) -ne (''v'' + (Get-Content .node-version -Raw).Trim()) -or (npm --version) -ne $npmSpec.Substring(4))
+        { throw ''Web toolchain mismatch'' }
+
+        @(node --version; npm --version; git rev-parse HEAD) | Out-File -Encoding utf8 web-ci/toolchain.txt
+
+        '
+    - name: Install locked Web test dependencies without lifecycle scripts
+      run: 'npm --prefix web ci --ignore-scripts --no-fund --audit=false
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked Web dependencies failed'' }
+
+        '
+    - name: Run Web tests and TypeScript only
+      run: "$failed = $false\nforeach ($script in @('test:security', 'test:numeric', 'test:report-users', 'lint')) {\n  $log\
+        \ = 'web-ci/' + $script.Replace(':', '-') + '.log'\n  npm --prefix web run $script 2>&1 | Tee-Object -FilePath $log\n\
+        \  if ($LASTEXITCODE -eq 0) {\n    \"$script PASS\" | Out-File -Append -Encoding utf8 web-ci/results.txt\n  } else\
+        \ {\n    \"$script FAIL\" | Out-File -Append -Encoding utf8 web-ci/results.txt\n    $failed = $true\n  }\n}\nif ($failed)\
+        \ { throw 'Web tests or TypeScript failed' }\n"
+    - name: Preserve Web evidence
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-excel-integrated-web-${{ github.run_id }}-${{ github.run_attempt }}
+        retention-days: 14
+        if-no-files-found: error
+        path: 'web-ci/*.txt
+
+          web-ci/*.log'
+  acceptance-kit:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ${{ env.APP_SOURCE_SHA }}
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact clean app and complete inventory
+      run: 'python -c "import os,subprocess,hashlib; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
+        assert hashlib.sha256(Path(''tools/ci/integration_candidate_plan.json'').read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==os.environ[''PLAN_SHA256''];
+        assert not subprocess.check_output([''git'',''status'',''--porcelain'',''--untracked-files=all''],text=True).strip();
+        print(''Exact app checkout and complete source-owned inventory; no source overlay'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Exact source or inventory mismatch'' }
+
+        '
+    - name: Install locked metadata test dependencies
+      run: 'python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt
+        -r source/requirements-dev.lock.txt
+
+        if ($LASTEXITCODE -ne 0) { throw ''Locked test dependencies failed'' }
+
+        '
+    - name: Verify exact app tree complete inventory and closed defaults
+      run: 'python -c "import subprocess,hashlib,json; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5'';
+        assert subprocess.check_output([''git'',''rev-parse'',''HEAD^{tree}''],text=True).strip()==''02c3b2af410526ef39e3e03acc693b84aa3fd9b9'';
+        p=Path(''tools/ci/integration_candidate_plan.json''); assert hashlib.sha256(p.read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==''b51ea35639c26a191e1bbc84679757d6a77a0a535ab18dffd8ccb050e36f83fe'';
+        d=json.loads(p.read_text()); assert sum(x[''expected_collected''] for x in d[''shards''])==3580 and sum(len(x[''files''])
+        for x in d[''shards''])==306; print(''Exact Excel-review app with CI-only inventory: 3580 planned cases across every
+        306 desktop file'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Source or completeness inventory mismatch'' }
+
+        python -c "import sys; sys.path.insert(0,''source''); from migrations import CURRENT_SCHEMA_VERSION; from services.build_edition
+        import BUILD_EDITION,EMERGENCY_TRUST_BUNDLE_SHA256; from services.update_service import configured_policy; from services.collector_activation
+        import collection_permitted; from services.roaming_admission import protected_scopes; assert CURRENT_SCHEMA_VERSION==35
+        and BUILD_EDITION==''normal'' and EMERGENCY_TRUST_BUNDLE_SHA256=='''' and configured_policy() is None and collection_permitted()
+        is False and protected_scopes()==(); print(''Schema 35, real Emergency issuer absent, collection/update/authority
+        defaults closed'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Unexpected production activation'' }
+
+        '
+    - name: Exercise root-level acceptance CLI and read-only metadata fixtures
+      run: 'python -c "import os,subprocess,hashlib; from pathlib import Path; p=Path(''tests/acceptance/test_closed_pilot_workflow_proposal.py'');
+        raw=subprocess.check_output([''git'',''show'',os.environ[''CI_WORKFLOW_SHA'']+'':tests/acceptance/test_closed_pilot_workflow_proposal.py'']);
+        assert hashlib.sha256(raw.replace(b''\r\n'',b''\n'')).hexdigest()==os.environ[''ACCEPTANCE_FIXTURE_SHA256'']; p.write_bytes(raw);
+        print(''Reviewed test-only inventory pin for exact Excel-review; protected runtime/workflows unchanged'')"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Acceptance fixture provenance mismatch'' }
+
+        $evidence = Join-Path $env:RUNNER_TEMP ''komi-integrated-acceptance''
+
+        New-Item -ItemType Directory -Path $evidence | Out-Null
+
+        python -m unittest discover -s tests/acceptance -v *> "$evidence/tests.log"
+
+        $testExit = $LASTEXITCODE
+
+        Get-Content "$evidence/tests.log"
+
+        if ($testExit -ne 0) { throw ''Acceptance kit fixtures failed'' }
+
+        python tools/acceptance/windows_acceptance.py init --workspace "$evidence/dry-run" --mode dry_run
+
+        if ($LASTEXITCODE -ne 0) { throw ''Workspace creation failed'' }
+
+        python tools/acceptance/windows_acceptance.py make-fixture --workspace "$evidence/dry-run"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Synthetic fixture creation failed'' }
+
+        python tools/acceptance/windows_acceptance.py inspect-fixture --workspace "$evidence/dry-run" --database "$evidence/dry-run/data/synthetic-v7.sqlite3"
+        --source-release synthetic-v7 --sanitized-copy --output "$evidence/counts.json"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Read-only snapshot failed'' }
+
+        python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/simulated-record.json" --output "$evidence/dry-result.json"
+
+        if ($LASTEXITCODE -ne 0) { throw ''Dry-run validation failed'' }
+
+        python tools/acceptance/windows_acceptance.py check --record "$evidence/dry-run/record.json" --output "$evidence/pending-result.json"
+
+        if ($LASTEXITCODE -ne 2) { throw ''Pending evidence did not fail closed'' }
+
+        git rev-parse HEAD | Out-File -Encoding utf8 "$evidence/source-sha.txt"
+
+        '
+    - name: Check metadata and closed Update build profile without building
+      run: "# The complete inventory was checked above. Metadata preflight must see\n# the original clean app, without the\
+        \ desktop-only CI plan overlay.\ngit restore --source=HEAD --worktree -- tools/ci/integration_candidate_plan.json\
+        \ tests/acceptance/test_closed_pilot_workflow_proposal.py\nif ($LASTEXITCODE -ne 0) { throw 'Could not restore exact\
+        \ app metadata' }\n$dirty = git status --porcelain --untracked-files=all\nif ($LASTEXITCODE -ne 0 -or $dirty) { throw\
+        \ 'Metadata preflight requires the original clean app checkout' }\n$evidence = Join-Path $env:RUNNER_TEMP 'komi-integrated-acceptance'\n\
+        python tools/ci/run_prebuild_contracts.py --output \"$evidence/metadata\"\nif ($LASTEXITCODE -ne 0) { throw 'Metadata-only\
+        \ regression failed' }\nif ($env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE) { throw 'Negative preflight must have\
+        \ no real issuer build input' }\nPush-Location source\ntry {\n  python -m tools.version_gate\n  if ($LASTEXITCODE\
+        \ -ne 0) { throw 'Version metadata mismatch' }\n  $closed = python -m tools.build_windows_rc --closed-update-pilot\
+        \ --preflight-only --virtualized\n  $closedExit = $LASTEXITCODE\n  $closed | Out-File -Encoding utf8 \"$evidence/closed.json\"\
+        \n  $closed | Write-Output\n  if ($closedExit -ne 0) { throw 'Closed source-only preflight failed' }\n  $report =\
+        \ $closed | ConvertFrom-Json\n  if (!$report.pilot_build_ready -or $report.installer_built -or $report.production_go\
+        \ -or $report.native_installed_uat_proven) { throw 'Source preflight overclaimed acceptance' }\n  $unified = python\
+        \ -m tools.build_windows_rc --closed-update-pilot --unified --preflight-only --virtualized\n  $unifiedExit = $LASTEXITCODE\n\
+        \  $unified | Out-File -Encoding utf8 \"$evidence/unified-hold.json\"\n  $unified | Write-Output\n  if ($unifiedExit\
+        \ -ne 2) { throw 'Missing real issuer input did not hold Unified readiness' }\n  $report = $unified | ConvertFrom-Json\n\
+        \  if ($report.pilot_build_ready -or $report.installer_built -or $report.production_go -or $report.blockers -notcontains\
+        \ 'authorized_public_issuer_bundle_required') { throw 'Unified preflight did not fail closed' }\n} finally { Pop-Location\
+        \ }\n$global:LASTEXITCODE = 0\n"
+    - name: Preserve acceptance tool evidence only
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-excel-integrated-kit-${{ github.run_id }}-${{ github.run_attempt }}
+        retention-days: 14
+        if-no-files-found: error
+        path: '${{ runner.temp }}/komi-integrated-acceptance/tests.log
+
+          ${{ runner.temp }}/komi-integrated-acceptance/source-sha.txt
+
+          ${{ runner.temp }}/komi-integrated-acceptance/counts.json
+
+          ${{ runner.temp }}/komi-integrated-acceptance/dry-result.json
+
+          ${{ runner.temp }}/komi-integrated-acceptance/pending-result.json
+
+          ${{ runner.temp }}/komi-integrated-acceptance/metadata/*.json
+
+          ${{ runner.temp }}/komi-integrated-acceptance/metadata/*.log
+
+          ${{ runner.temp }}/komi-integrated-acceptance/closed.json
+
+          ${{ runner.temp }}/komi-integrated-acceptance/unified-hold.json
+
+          '
+  completeness:
+    if: always()
+    needs:
+    - windows
+    - web
+    - acceptance-kit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WINDOWS_RESULT: ${{ needs.windows.result }}
+      WEB_RESULT: ${{ needs.web.result }}
+      KIT_RESULT: ${{ needs['acceptance-kit'].result }}
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        ref: ${{ env.APP_SOURCE_SHA }}
+        fetch-depth: 0
+    - uses: actions/setup-python@v7.0.0
+      with:
+        python-version-file: .python-version
+    - name: Verify exact clean app and complete inventory
+      run: 'python -c "import os,subprocess,hashlib; from pathlib import Path; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
+        assert hashlib.sha256(Path(''tools/ci/integration_candidate_plan.json'').read_bytes().replace(b''\r\n'',b''\n'')).hexdigest()==os.environ[''PLAN_SHA256''];
+        assert not subprocess.check_output([''git'',''status'',''--porcelain'',''--untracked-files=all''],text=True).strip();
+        print(''Exact app checkout and complete source-owned inventory; no source overlay'')"
+
+        '
+    - uses: actions/download-artifact@v8.0.1
+      with:
+        pattern: v53-excel-integrated-desktop-*
+        path: candidate-artifacts
+    - name: Verify complete exact-head desktop union and Web result
+      run: 'python tools/ci/run_integration_candidate.py --verify candidate-artifacts --output integrated-ci/summary.json
+
+        python -c "import os; assert os.environ[''WINDOWS_RESULT''] == os.environ[''WEB_RESULT''] == os.environ[''KIT_RESULT'']
+        == ''success''"
+
+        python -c "import json; from pathlib import Path; p=Path(''integrated-ci/summary.json''); d=json.loads(p.read_text());
+        assert d[''head'']==''fc9f410b3a25e7e0e4c645f89c92da9f72a593d5'' and d[''collected'']==3580 and d[''all_desktop_files_included''];
+        d.update(windows_web=''success'', acceptance_kit_and_metadata=''success'', installed_lab_proven=False, client_go=False,
+        private_unified_build=''HOLD: approved public issuer input and explicit build authorization still required'', native_apply_enabled=False);
+        p.write_text(json.dumps(d, indent=2))"
+
+        '
+    - name: Preserve integrated evidence
+      if: always()
+      uses: actions/upload-artifact@v7.0.1
+      with:
+        name: v53-excel-integrated-summary-${{ github.run_id }}-${{ github.run_attempt }}
+        retention-days: 14
+        if-no-files-found: error
+        path: integrated-ci/*.json
+env:
+  APP_SOURCE_SHA: fc9f410b3a25e7e0e4c645f89c92da9f72a593d5
+  CI_WORKFLOW_SHA: ${{ github.sha }}
+  PLAN_SHA256: b51ea35639c26a191e1bbc84679757d6a77a0a535ab18dffd8ccb050e36f83fe
+  ACCEPTANCE_FIXTURE_SHA256: f7e5feccd677315f380e454af0991f43eee0433b67eeff180793ebae88439fcd

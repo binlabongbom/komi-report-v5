@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed exact bcf7c4eb app inventory: bounded Web evidence display; no reset/runtime/trust change.
+# Reviewed exact fc9f410b app inventory: incomplete category export fix; runtime defaults/trust unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = 'fd7eccc1a436ca6b45d4d9811f52e663431bd0f5e2c403990f4b17b5e5999f37'
+PROTECTED_INVENTORY_SHA256 = '65e383c6bd6ad8a61931de302982ed4ab68acdd9d31000698e6ae9fb9248909d'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
