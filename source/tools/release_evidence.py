@@ -48,7 +48,7 @@ CLOSED_PILOT_RUNTIME_SHA256 = MappingProxyType({
     "source/ui/settings/page.py": "9904bdeb1610f062cb37848d3c679237fe4e400742f109734fb26620b354cba3",
     "source/services/update_service.py": "db3fe1184a95b999a55e7169b0acc9bf50180454fcc2b19e18d477adbc4489ad",
     "source/services/update_coordinator.py": "a8f66a3a9e874ce4a02b542f2a45b65d6bc5071d3557d25fabc0412661cd5df6",
-    "source/ui/update_panel.py": "214bf0c196650a1aa2789887b97fd73365d045069d8c891a691b00e660e5bc77",
+    "source/ui/update_panel.py": "7e6a992e88a640e03dc840b0fd9a11ad37b06c9c4ec99bf71dc443baed74b9dd",
 })
 PILOT_UPDATE_STATE = "closed-pilot-no-policy-no-native-apply"
 REQUIREMENT_RE = re.compile(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)")
