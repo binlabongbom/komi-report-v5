@@ -293,6 +293,55 @@ passed on Windows. All nine delivered file blobs match the local source.
 This is targeted evidence; no new full desktop/Web, installed test, build or
 cutover was performed. The earlier full-suite result still belongs to `cbd16993`.
 
+## Next launch after Settings saves a different database path
+
+The integrated source is a linear successor of the verified Users performance
+line `cbd16993`, Excel integration/handoff `eaf86111`, path fix `72e980fe` /
+handoff `02a00b26`, and coverage guard `d63a268a` / handoff `e6dcbc5b`. No
+duplicate cherry-pick, main merge, runtime protocol, schema/default change or
+new persistent review state is needed to bring those changes together.
+
+Before path save, Settings checks owned/readable snapshot coverage, presents the
+default-Keep native choice, creates a new separate copy only after explicit
+selection, and rechecks current/copy evidence before atomically saving the
+next-start path. It does not change `database.get_db_path()` in the running
+process, stop its Collector or rewrite its database. Existing configuration is
+unchanged on cancellation or refused recheck.
+
+At a fresh process bootstrap, runtime configuration resolves environment > TOML
+> defaults. `config.DB_PATH` and the database module capture that selected path.
+**There is no new launch-time comparison with the previous live database.**
+No former-path/evidence receipt is persisted by the advisory guard. A synthetic
+test explicitly saves an accepted ten-page copy, commits two later pages to the
+still-current original, then starts a fresh bootstrap/report reader: it selects
+the ten-page copy, while a fresh read-only review can prove the original's
+additional interval. Saving the path is therefore not an activation-time
+freshness guarantee; even a successful full CI result cannot close this gap.
+Adding such a guarantee needs a reviewed cutover/writer-exclusion contract, not
+an implicit rewrite or an inferred historical charge.
+
+The real `app.py` entry checks namespace ownership, the **selected DB's** desktop
+lock, maintenance admission, and release of the **selected DB's** agent before
+constructing MainWindow. These are per-path gates; they do not compare snapshot
+coverage or fence a second database containing the same printer. An existing
+desktop-to-agent handoff separately pins its current path through the existing
+`KOMI_V53_DB_PATH` environment binding. Production collection remains closed by
+the unchanged `collection_permitted()` gate. Native boot/task binding and a real
+cross-path or cross-host cutover still need installed evidence and approval.
+
+Five additional executable synthetic cases cover cancellation, the stale-copy
+bootstrap above, and actual `app.py` rejection for damaged ownership, pending
+maintenance and a selected agent that has not drained. A passive existing
+QLocalServer/QLockFile owner for the old DB remains listening/locked with no stop
+request; its database/config bytes stay intact. Drain refusal addresses only the
+selected path. The failure children execute the real entry and real per-path
+stop primitive, with OS autostart refresh stubbed and no MainWindow, polling or
+network started. This proves routing/refusal behavior, not live installed
+Collector uptime or Windows service behavior. Existing boot, handoff, tray,
+registration, report/Excel and acceptance coverage remains in the integrated
+inventory. The full non-release plan includes every desktop file exactly once;
+release/package assembly tests remain explicitly outside that plan.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old

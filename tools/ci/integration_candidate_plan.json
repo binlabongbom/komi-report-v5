@@ -41,9 +41,12 @@
         "test_web_usage_projection.py",
         "test_web_user_names.py",
         "test_side_by_side_contract.py",
-        "test_user_waste_view.py"
+        "test_user_waste_view.py",
+        "test_next_database_launch.py",
+        "test_older_backup_history_ui.py",
+        "test_restore_coverage_ui.py"
       ],
-      "expected_collected": 375
+      "expected_collected": 405
     },
     {
       "index": 1,
@@ -83,9 +86,10 @@
         "test_ui_consistency.py",
         "test_usage.py",
         "test_v5_2_contract.py",
-        "test_v5_2_legacy_transport_gate.py"
+        "test_v5_2_legacy_transport_gate.py",
+        "test_restore_coverage.py"
       ],
-      "expected_collected": 382
+      "expected_collected": 394
     },
     {
       "index": 2,
@@ -216,7 +220,7 @@
         "test_legacy_public_intersection.py",
         "test_update_file_pin.py"
       ],
-      "expected_collected": 438
+      "expected_collected": 440
     },
     {
       "index": 5,
