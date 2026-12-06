@@ -601,6 +601,7 @@ class PageManual(QWidget):
                 ("Device information", [
                     self._txt("Each device card shows model, serial number, Total Meter, available toner, paper-tray status and raw counters."),
                     self._txt("Closing the window may keep KOMI Report running in System Tray. Choose Exit to stop the application completely."),
+                    self._txt("If no system tray is available, closing the window asks whether to keep running or quit. Keep running cancels closing; quitting stops collection, so meter usage cannot be separated for the closed interval."),
                 ]),
             ]),
             self._english_manual_section("Reports", [
@@ -769,7 +770,7 @@ class PageManual(QWidget):
             self._txt("ค่าเริ่มต้นเมื่อกดปิดหน้าต่าง โปรแกรมยังทำงานต่อใน System Tray เพื่ออ่านข้อมูลตามเวลา", bold=True),
             self._step(1, "ต้องการเปิดหน้าต่างอีกครั้ง ให้คลิกไอคอน KOMI Report ใน System Tray"),
             self._step(2, "ต้องการหยุดโปรแกรมจริง ให้เลือก Exit / ออกจากโปรแกรมจากเมนู System Tray"),
-            self._step(3, "ปรับพฤติกรรมนี้ได้ใน Settings → การตั้งค่าขั้นสูง → โปรแกรม Log และการบำรุงรักษา"),
+            self._step(3, "หากไม่มี System Tray การปิดหน้าต่างจะแสดงคำเตือน เลือกเปิดทำงานต่อเพื่อยกเลิกการปิด หรือปิดโปรแกรมเพื่อหยุดจริง ระหว่างปิดจะไม่สามารถแยกมิเตอร์ได้"),
             self._tip("ก่อน Backup, Restore หรือลบ Database ควร Exit โปรแกรมให้หยุดสนิท"),
         ]))
 
