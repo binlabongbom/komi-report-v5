@@ -20,9 +20,11 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +50,7 @@ from runtime_config import RUNTIME_SETTINGS, load_runtime_settings, save_runtime
 from services.support_diagnostics import with_diagnostic
 from tools.check_parser import load_profiles
 from tools.db_recovery import backup_database, inspect_database
+from ui.review_components import TechnicalDetails
 from ui.numeric_inputs import NumericDoubleSpinBox as QDoubleSpinBox
 from ui.numeric_inputs import NumericSpinBox as QSpinBox
 from ui.parser_editor import _parser_editor_windows
@@ -55,7 +58,7 @@ from ui.styles import buttons as buttons_styles
 from ui.styles import settings as settings_styles
 from ui.styles import surfaces as surfaces_styles
 from ui.styles import text as text_styles
-from ui.styles.tokens import C_ACCENT, C_ORANGE, C_PURPLE, C_TEXT, C_TEXT2, C_TEXT3, F_LG, F_MD, F_SM, F_XS, SLOT_COLORS
+from ui.styles.tokens import C_ACCENT, C_ORANGE, C_PURPLE, C_TEXT, C_TEXT2, C_TEXT3, F_LG, F_MD, F_XS, SLOT_COLORS
 from widgets import btn, fnt, hline, make_table, mk_card, sec_title, sub_title, tbl_item
 
 log = logging.getLogger(__name__)
@@ -260,7 +263,16 @@ class PageSettings(QWidget):
         self._btn_save_billing_day = b_day
 
         # ── 4. Log การเปลี่ยนแปลง Pricelist
+        self.config_log_toggle = QToolButton(self)
+        self.config_log_toggle.setProperty('i18n_data', True)
+        self.config_log_toggle.setCheckable(True)
+        self.config_log_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.config_log_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.config_log_toggle.hide()
+        lay.addWidget(self.config_log_toggle)
         c_log = mk_card(); c_log.setMaximumWidth(700)
+        self.config_log_card = c_log
+        self.config_log_toggle.toggled.connect(self._toggle_config_history)
         l_log = QVBoxLayout(c_log); l_log.setContentsMargins(20,16,20,16); l_log.setSpacing(12)
         l_log.addWidget(sub_title("📋  ประวัติการเปลี่ยนแปลงการตั้งค่า"))
 
@@ -276,7 +288,19 @@ class PageSettings(QWidget):
         # ── 5. Database path
         c3 = mk_card(); c3.setMaximumWidth(700)
         l3 = QVBoxLayout(c3); l3.setContentsMargins(20,16,20,16); l3.setSpacing(10)
-        l3.addWidget(sub_title("🗄  Database"))
+        self.database_card = c3
+        c3.setObjectName('settings_database_review')
+        c3.setStyleSheet(settings_styles.review_panel_qss('settings_database_review'))
+        self.db_title = sub_title('')
+        self.db_title.setProperty('i18n_data', True)
+        l3.addWidget(self.db_title)
+        self.db_summary = QLabel()
+        self.db_summary.setProperty('i18n_data', True)
+        self.db_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.db_summary.setWordWrap(True)
+        self.db_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.db_summary.hide()
+        l3.addWidget(self.db_summary)
         self.db_lbl = QLabel()
         self.db_lbl.setFont(fnt(F_XS))
         self.db_lbl.setWordWrap(True)
@@ -288,7 +312,7 @@ class PageSettings(QWidget):
         b_ch.clicked.connect(self._change_db)
         self._btn_change_db_path = b_ch
         l3.addWidget(self.db_lbl)
-        l3.addWidget(b_ch, 0, Qt.AlignmentFlag.AlignLeft)
+
         self._v5_db_migration_note = QLabel(
             "การเปลี่ยน Path หรือนำ Backup กลับมาใช้ จะสร้างสำเนาที่ตรวจสอบแล้ว "
             "และมีผลเมื่อเปิดโปรแกรมครั้งถัดไป ฐานข้อมูลที่กำลังใช้จะไม่ถูกทับ"
@@ -299,22 +323,24 @@ class PageSettings(QWidget):
         )
         self._v5_db_migration_note.hide()
         l3.addWidget(self._v5_db_migration_note)
-        db_actions = QHBoxLayout(); db_actions.setSpacing(8)
+        db_actions = QGridLayout(); db_actions.setSpacing(8)
         self._btn_check_db = btn("ตรวจสอบ Database", "outline")
         self._btn_check_db.clicked.connect(self._inspect_database)
         self._btn_backup_db = btn("สำรอง Database", "outline")
         self._btn_backup_db.clicked.connect(self._backup_database)
         self._btn_restore_db = btn("นำ Backup กลับมาใช้", "outline")
         self._btn_restore_db.clicked.connect(self._stage_database_restore)
-        db_actions.addWidget(self._btn_check_db)
-        db_actions.addWidget(self._btn_backup_db)
-        db_actions.addWidget(self._btn_restore_db)
-        db_actions.addStretch()
+        for index, action in enumerate((b_ch, self._btn_check_db, self._btn_backup_db, self._btn_restore_db)):
+            action.setMinimumWidth(0); action.setMaximumWidth(16777215)
+            action.setStyleSheet(settings_styles.review_action_qss())
+            db_actions.addWidget(action, index // 2, index % 2)
         l3.addLayout(db_actions)
         self._refresh_db_path_label()
 
         # ── Imported folder path
-        l3.addWidget(QLabel("โฟลเดอร์เก็บไฟล์สำรอง (Imported):", font=fnt(F_SM)))
+        self.imported_heading = QLabel()
+        self.imported_heading.setProperty('i18n_data', True)
+        l3.addWidget(self.imported_heading)
         default_imported = str(Path(get_cfg("db_path", str(DB_PATH))).parent / "imported")
         self.imported_lbl = QLabel(get_cfg("imported_path", default_imported))
         self.imported_lbl.setFont(fnt(F_XS))
@@ -335,6 +361,16 @@ class PageSettings(QWidget):
         imported_actions.addStretch()
         l3.addLayout(imported_actions)
 
+        self.imported_change_button = b_ch2
+        self.imported_open_button = b_open_imported
+        for action in (b_ch2, b_open_imported):
+            action.setMinimumWidth(0); action.setMaximumWidth(16777215)
+            action.setStyleSheet(settings_styles.review_action_qss())
+        self.db_details = TechnicalDetails('', self)
+        self.db_details.hide()
+        l3.addWidget(self.db_details)
+        self._refresh_db_path_label()
+        self._apply_i18n_visibility(None)
         lay.addWidget(c3)
 
         # ── 6. Parser tuning
@@ -499,6 +535,13 @@ class PageSettings(QWidget):
         """Show/hide protected settings widgets based on authentication"""
         for w in getattr(self, '_protected_widgets', []):
             w.setVisible(visible)
+        if getattr(self, '_v5_embed_mode', False):
+            self.config_log_toggle.setVisible(visible)
+            self.config_log_card.setVisible(visible and self.config_log_toggle.isChecked())
+
+    def _toggle_config_history(self, expanded: bool) -> None:
+        self.config_log_card.setVisible(expanded and self._authenticated)
+        self.config_log_toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
 
     def set_v5_embed_mode(self) -> None:
         """Prepare legacy support tools for the simplified V5 Settings page."""
@@ -523,6 +566,10 @@ class PageSettings(QWidget):
         title_item = self.layout().itemAt(0) if self.layout() is not None else None
         if title_item is not None and title_item.widget() is not None:
             title_item.widget().hide()
+        # Put the everyday database action before optional settings history.
+        layout = self.layout()
+        layout.removeWidget(self.database_card)
+        layout.insertWidget(layout.indexOf(self.config_log_toggle), self.database_card)
         self._refresh_db_path_label()
 
     def ensure_unlocked(self) -> bool:
@@ -997,6 +1044,43 @@ class PageSettings(QWidget):
             text = f"กำลังใช้งาน: {active}\nหลังเปิดโปรแกรมครั้งถัดไป: {configured}"
         self.db_lbl.setText(text)
         self.db_lbl.setToolTip(text)
+        if hasattr(self, 'db_details'):
+            embedded = getattr(self, '_v5_embed_mode', False)
+            self.db_lbl.setVisible(not embedded)
+            self.imported_lbl.setVisible(not embedded)
+            self.db_summary.setVisible(embedded)
+            self.db_details.setVisible(embedded)
+            summary = tr('ใช้งานอยู่: {name}', 'Active database: {name}').format(name=active.name)
+            if configured != active:
+                summary += '\n' + tr('เลือกไว้เปิดครั้งถัดไป: {name} · ยังไม่เปิดใช้',
+                    'Selected for next launch: {name} · not active').format(name=configured.name)
+                if configured.name == active.name:
+                    summary += '\n' + tr('ชื่อไฟล์เหมือนกัน · เปิดรายละเอียดเพื่อตรวจโฟลเดอร์',
+                        'The filenames match. Open details to review their folders.')
+            self.db_summary.setText(summary)
+            self.db_details.text = text + '\nImported: ' + self.imported_lbl.text()
+            self.db_details.findChild(QPlainTextEdit).setPlainText(self.db_details.text)
+
+    def _apply_i18n_visibility(self, _language):
+        if not hasattr(self, 'db_details'):
+            return
+        self.db_title.setText(tr('ฐานข้อมูลและสำเนาสำรอง', 'Database and backups'))
+        self.config_log_toggle.setText(tr('ดูประวัติการเปลี่ยนแปลงการตั้งค่า', 'View settings change history'))
+        self.imported_heading.setText(tr('ไฟล์ต้นฉบับที่นำเข้า (Imported)', 'Imported original files'))
+        labels = ((self._btn_change_db_path, 'เลือกฐานข้อมูล…', 'Choose database…'),
+            (self._btn_check_db, 'ตรวจฐานข้อมูล', 'Check database'),
+            (self._btn_backup_db, 'สร้างสำเนาสำรอง', 'Create backup'),
+            (self._btn_restore_db, 'เปิดสำเนาสำรอง…', 'Use a backup copy…'),
+            (self.imported_change_button, 'เลือกโฟลเดอร์ต้นฉบับ…', 'Choose originals folder…'),
+            (self.imported_open_button, 'ดูไฟล์ต้นฉบับ', 'View original files'))
+        for widget, th, en in labels:
+            widget.setProperty('i18n_data', True); widget.setText(tr(th, en))
+        self.db_details.toggle.setText(tr('รายละเอียดตำแหน่งไฟล์', 'File location details'))
+        self.db_details.findChild(QPushButton).setText(tr('คัดลอกตำแหน่งไฟล์', 'Copy file locations'))
+        self._v5_db_migration_note.setProperty('i18n_data', True)
+        self._v5_db_migration_note.setText(tr('เลือกฐานหรือสำเนาสำรองจะเตรียมสำเนาสำหรับเปิดครั้งถัดไป · ยังไม่เปลี่ยนฐานที่กำลังใช้ ฐานข้อมูลที่กำลังใช้จะไม่ถูกทับ',
+            'Choosing a database or backup prepares a copy for the next launch. The active database is not changed or overwritten.'))
+        self._refresh_db_path_label()
 
     def _change_imported_path(self):
         current = get_cfg("imported_path", "")
@@ -1004,6 +1088,7 @@ class PageSettings(QWidget):
         p = QFileDialog.getExistingDirectory(self, "เลือกโฟลเดอร์เก็บไฟล์สำรอง", start)
         if p:
             self.imported_lbl.setText(p)
+            self._refresh_db_path_label()
             set_cfg("imported_path", p)
             QMessageBox.information(self, "บันทึกแล้ว",
                 f"โฟลเดอร์ Imported:\n{p}\n\nมีผลทันทีกับการ import ครั้งถัดไป")

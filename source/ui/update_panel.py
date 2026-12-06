@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import Qt, QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from database import get_db_path
 from i18n import tr
@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 def failure_message(code):
     """Operator actions only; no retry, acceptance or apply policy is changed."""
+    if code == 'policy_unavailable':
+        return tr('ยังไม่มีแหล่งอัปเดตที่อนุมัติ ให้ผู้ดูแลเตรียมแหล่งไฟล์และสิทธิ์ก่อนตรวจ รุ่นปัจจุบันยังไม่เปลี่ยน',
+                  'No approved update source is configured. Ask an administrator to provision the source and authorization before checking. The current version is unchanged.')
     if code in {'incomplete_artifact', 'artifact_size_mismatch'}:
         return tr(
             'คัดลอกไฟล์ไม่ครบหรือขนาดไม่ตรงกับรุ่นที่อนุมัติ รอไฟล์ที่ครบแล้วลองตรวจอีกครั้ง รุ่นปัจจุบันยังไม่เปลี่ยน',
@@ -121,25 +124,36 @@ def start_automatic_checks(window):
 class UpdatePanel(QWidget):
     def __init__(self, parent=None, *, registration=None):
         super().__init__(parent)
+        self.setObjectName('approved_update_panel')
+        from ui.styles.settings import review_panel_qss
+        self.setStyleSheet(review_panel_qss('approved_update_panel'))
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr("อัปเดตโปรแกรม", "Application updates")))
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(9)
+        self.title = QLabel()
+        layout.addWidget(self.title)
         self.checks = ReleaseChecks(self, registration=registration)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
-        actions = QHBoxLayout()
-        self.check = btn(tr("ตรวจและเตรียมรุ่นที่อนุมัติ", "Check and prepare an approved release"), "outline")
-        self.cancel = btn(tr("ยกเลิกรุ่นที่เตรียมไว้", "Withdraw prepared release"), "outline")
-        actions.addWidget(self.check)
-        actions.addWidget(self.cancel)
-        actions.addStretch()
-        layout.addLayout(actions)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.check = btn('', 'outline')
+        self.cancel = btn('', 'outline')
+        for widget in (self.title, self.status, self.note, self.check, self.cancel):
+            widget.setProperty('i18n_data', True)
+        for button in (self.check, self.cancel):
+            layout.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
         self.check.clicked.connect(lambda: self._submit(False))
         self.cancel.clicked.connect(lambda: self._submit(True))
         self.checks.completed.connect(self._completed)
-        if hasattr(registration, "status_changed"):
+        if hasattr(registration, 'status_changed'):
             registration.status_changed.connect(self.refresh_availability)
+        self._presentation = ('unconfigured', '', False)
         self.refresh_availability()
+        self._apply_i18n_visibility(None)
 
     def refresh_availability(self, *_):
         if self.checks.work is not None:
@@ -148,26 +162,63 @@ class UpdatePanel(QWidget):
         online = available and self.checks.online()
         self.check.setEnabled(online)
         self.cancel.setEnabled(available)
+        state = 'ready' if online else 'registration'
         if not available:
-            self.status.setText(tr("ยังไม่ได้กำหนดแหล่งรุ่นและผู้ลงนามที่อนุมัติ", "An approved release source and signer have not been provisioned."))
-        elif not online:
-            self.status.setText(tr("พักการตรวจรุ่นขณะใช้งานออฟไลน์", "Release checks are paused while offline."))
-        else:
-            self.status.setText(tr("ตรวจรุ่นที่อนุมัติจากตำแหน่งในเครื่องโดยอัตโนมัติ", "Approved releases are checked automatically in the configured local folder."))
+            state = 'unconfigured'
+        elif is_offline_edition():
+            state = 'offline'
+        elif not online and self.checks.registration is not None:
+            try:
+                if self.checks.registration.snapshot().get('mode') == 'offline':
+                    state = 'offline'
+            except Exception:
+                pass
+        self._presentation = (state, '', False)
+        self._render_status()
 
     def _submit(self, withdraw):
         self.check.setEnabled(False)
         self.cancel.setEnabled(False)
-        self.status.setText(tr("กำลังดำเนินการ…", "Working…"))
+        self._presentation = ('working', '', False)
+        self._render_status()
         self.checks.submit(withdraw=withdraw)
 
     def _completed(self, value, ok):
         available = configured_policy() is not None
         self.check.setEnabled(available and self.checks.online())
         self.cancel.setEnabled(available)
-        if ok and value:
-            self.status.setText(tr(f"ตรวจสอบรุ่น {value} และสร้างข้อมูลสำรองแล้ว", f"Release {value} verified and backed up."))
+        self._presentation = ('result', value, ok)
+        self._render_status()
+
+    def _render_status(self):
+        state, value, ok = self._presentation
+        copy = {
+            'unconfigured': ('ยังไม่มีแหล่งอัปเดตที่อนุมัติ · ยังไม่เริ่มตรวจรุ่น ให้ผู้ดูแลเตรียมแหล่งไฟล์และสิทธิ์ก่อน',
+                'No approved update source is configured. Checks have not started. Ask an administrator to provision the source and authorization.'),
+            'offline': ('พักการตรวจรุ่นในโหมดออฟไลน์ · รุ่นปัจจุบันยังใช้งานได้ตามสิทธิ์เดิม',
+                'Release checks are paused in offline mode. The current version retains its existing authorization.'),
+            'registration': ('ยังยืนยันโหมดการลงทะเบียนไม่ได้ · ให้ผู้ดูแลตรวจการลงทะเบียนก่อน',
+                'The registration mode is not confirmed. Ask an administrator to review registration first.'),
+            'ready': ('พร้อมตรวจชุดรุ่นที่ได้รับอนุมัติ · ระบบยังต้องตรวจไฟล์และสิทธิ์ทุกครั้ง',
+                'Ready to check an approved release. Files and authorization are verified on every check.'),
+            'working': ('กำลังตรวจและเตรียมชุดไฟล์… กรุณารอผล', 'Checking and preparing files… Please wait for the result'),
+        }
+        if state != 'result':
+            text = tr(*copy[state])
+        elif ok and value:
+            text = tr('ตรวจสอบรุ่น {version} และสร้างข้อมูลสำรองแล้ว · ยังไม่ติดตั้ง',
+                      'Release {version} verified and backed up. It has not been installed.').format(version=value)
         elif ok:
-            self.status.setText(tr("ยกเลิกรุ่นที่เตรียมไว้แล้ว เก็บข้อมูลสำรองไว้แล้ว", "The prepared release was withdrawn. Its backup was retained."))
+            text = tr('ถอนชุดที่เตรียมไว้แล้ว · เก็บข้อมูลสำรองเดิมไว้',
+                      'The prepared release was withdrawn. Its existing backup was retained.')
         else:
-            self.status.setText(failure_message(value))
+            text = failure_message(value)
+        self.status.setText(text)
+
+    def _apply_i18n_visibility(self, _language):
+        self.title.setText(tr('อัปเดตโปรแกรม', 'Application updates'))
+        self.note.setText(tr('ตรวจชุดไฟล์จากโฟลเดอร์ในเครื่องเท่านั้น · ไม่ดาวน์โหลดหรือติดตั้งรุ่นให้โดยอัตโนมัติ',
+            'Checks use a local folder only. This panel does not automatically download or install a release.'))
+        self.check.setText(tr('ตรวจและเตรียมอัปเดต', 'Check and prepare update'))
+        self.cancel.setText(tr('ถอนชุดที่เตรียมไว้', 'Withdraw prepared update'))
+        self._render_status()

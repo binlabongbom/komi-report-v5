@@ -141,10 +141,13 @@ class ScheduleSection:
         )
 
     def refresh_summary(self) -> None:
+        self.schedule.setProperty('i18n_data', True)
         try:
             windows = self.values()
         except ValueError:
-            windows = ()
+            self.schedule.setText(tr('มีค่าตารางเวลาที่ต้องตรวจ · ยังไม่บันทึกหรือเปลี่ยนตารางเดิม เปิดรายละเอียดเพื่อตรวจวันและเวลา',
+                'The draft schedule needs review. The saved schedule is unchanged. Open details to check days and times.'))
+            return
         if windows:
             first_start = min(window.start for window in windows)
             last_end = max(window.end for window in windows)
@@ -161,7 +164,7 @@ class ScheduleSection:
                 "ยังไม่ได้ตั้งเวลาอ่านข้อมูลอัตโนมัติ",
                 "No automatic reading schedule is configured",
             )
-        default_prefix = tr("ใช้ค่าแนะนำของระบบ · ", "Using recommended defaults · ") if self.using_defaults else ""
+        default_prefix = tr("ใช้ค่าแนะนำของระบบ · ยังไม่บันทึกตารางใหม่\n", "Using recommended defaults. A new schedule has not been saved.\n") if self.using_defaults else ""
         self.schedule.setText(f"{default_prefix}{summary}")
 
     def replace_windows(self, windows: tuple[ScheduleWindow, ...]) -> None:

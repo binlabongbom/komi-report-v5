@@ -90,9 +90,10 @@
         "test_v5_2_legacy_transport_gate.py",
         "test_restore_coverage.py",
         "test_history_preview_presentation.py",
-        "test_everyday_report_context.py"
+        "test_everyday_report_context.py",
+        "test_settings_operator_presentation.py"
       ],
-      "expected_collected": 410
+      "expected_collected": 431
     },
     {
       "index": 2,

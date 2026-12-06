@@ -657,13 +657,23 @@ class PagePipelineLog(QWidget):
         policy = self._policy()
         snmp_minutes = max(1, int(get_cfg("snmp_interval_minutes", "5") or 5))
         rows = build_daily_timeline(policy, snmp_minutes=snmp_minutes)
-        mode = schedule_mode_at(now.timetz().replace(tzinfo=None), policy)
-        self.timeline_status.setText(
-            f"วันนี้ {now.strftime('%d/%m/%Y')} · ตอนนี้ {now.strftime('%H:%M:%S')} น. · โหมด {mode} · "
-            f"SNMP ทุก {snmp_minutes} นาที"
-        )
+        from services.collector_activation import collection_permitted
+        permitted = collection_permitted()
+        self.timeline_status.setProperty('i18n_data', True)
+        self.next_poll_label.setProperty('i18n_data', True)
+        self.timeline_status.setText(tr('แผนเวลาวันที่ {day} · ดูความถี่ของแต่ละช่วงด้านล่าง',
+            'Plan for {day} · Reading intervals are shown for each window').format(day=now.strftime('%d/%m/%Y')))
         self._render_schedule_band(rows, policy, now, snmp_minutes)
-        self.next_poll_label.setText(self._next_poll_text(now, snmp_minutes))
+        if policy.schedule_windows == ():
+            note = tr('ไม่มีช่วงอ่านอัตโนมัติที่บันทึกไว้ · ไม่ใช่สถานะรออ่าน',
+                'No reading windows are saved. This is not a waiting-for-reading state.')
+        elif not permitted:
+            note = tr('ยังไม่เปิดการอ่านอัตโนมัติ · ให้ผู้ดูแลตรวจความพร้อมก่อน',
+                'Automatic collection is not enabled. Ask an administrator to review readiness first.')
+        else:
+            note = tr('ตารางนี้ไม่ยืนยันว่าตัวอ่านกำลังทำงาน · ตรวจผลล่าสุดที่สถานะอ่าน',
+                'The plan does not confirm a running collector. Check the latest result in Reading status.')
+        self.next_poll_label.setText(note)
         self.timeline_table.setRowCount(len(rows))
         current_clock = now.hour * 60 + now.minute
         for row, entry in enumerate(rows):
@@ -722,21 +732,29 @@ class PagePipelineLog(QWidget):
             if widget is not None:
                 widget.deleteLater()
         current_clock = now.hour * 60 + now.minute
-        self.schedule_summary.setText(
-            f"00:00 — 24:00 · SNMP ทุก {snmp_minutes} นาที · "
-            f"Web ช่วงปกติทุก {int(policy.web_interval.total_seconds() // 60)} นาที"
-        )
+        self.schedule_summary.setProperty('i18n_data', True)
+        self.schedule_summary.setText(tr('ความถี่ของแผนที่แสดง · สีเน้นหมายถึงเวลาขณะนี้ ไม่ยืนยันผลอ่านสำเร็จ',
+            'Intervals in the displayed plan. Highlighting marks the current time, not a successful reading.'))
         peak_index = 0
         for entry in rows[1:]:
             active = self._range_contains(entry.time_range, current_clock)
+            start_text, end_text = entry.time_range.split('–')
+            start_h, start_m = map(int, start_text.split(':'))
+            end_h, end_m = map(int, end_text.split(':'))
+            midpoint = (start_h * 60 + start_m + end_h * 60 + end_m) // 2
+            at = now.replace(hour=midpoint // 60, minute=midpoint % 60, second=0, microsecond=0)
+            interval = policy.snmp_interval_at(at, timedelta(minutes=snmp_minutes))
+            window = policy.window_at(at)
             if entry.mode == "Normal":
-                background, border, title = "#F1F5F9", "#CBD5E1", "Normal"
+                background, border, title = "#F1F5F9", "#CBD5E1", tr('ช่วงปกติ', 'Normal window')
             elif entry.mode == "Peak":
                 peak_index += 1
-                title = "ช่วงเริ่มงาน" if peak_index == 1 else "ช่วงเลิกงาน"
+                title = tr('ช่วงเริ่มงาน', 'Start of work') if peak_index == 1 else tr('ช่วงเลิกงาน', 'End of work')
                 background, border = "#E8F0FE", "#B7CAE8"
             else:
                 background, border, title = "#E8F7F0", "#A9D8BC", entry.mode
+            if policy.schedule_windows is not None:
+                title = window.label if window else tr('ไม่ได้ตั้งเวลาอ่าน', 'Not scheduled')
             if active:
                 border = C_GREEN
             segment = QFrame()
@@ -751,11 +769,21 @@ class PagePipelineLog(QWidget):
             span.setStyleSheet(text_styles.label('#475569', font_size='11px'))
             segment_layout.addWidget(span)
             name = QLabel(title)
+            name.setProperty('i18n_data', True)
+            name.setTextFormat(Qt.TextFormat.PlainText)
             name.setAlignment(Qt.AlignmentFlag.AlignCenter)
             name.setWordWrap(True)
             name.setFont(fnt(F_SM, True))
             segment_layout.addWidget(name)
-            web = QLabel(entry.web.replace("เมื่อ Total เพิ่ม · ", "Web "))
+            if interval is None:
+                reading_text = tr('ไม่มีรอบอ่านในช่วงนี้', 'No readings in this window')
+            else:
+                snmp = interval.total_seconds() / 60
+                web_minutes = policy.web_interval_at(at).total_seconds() / 60
+                reading_text = tr('SNMP ทุก {snmp:g} นาที\nWeb เมื่อยอดเพิ่ม\nห่างอย่างน้อย {web:g} นาที',
+                    'SNMP every {snmp:g} min\nWeb when totals rise\nat least {web:g} min apart').format(snmp=snmp, web=web_minutes)
+            web = QLabel(reading_text)
+            web.setProperty('i18n_data', True)
             web.setAlignment(Qt.AlignmentFlag.AlignCenter)
             web.setWordWrap(True)
             web.setStyleSheet(text_styles.label('#475569', font_size='11px'))

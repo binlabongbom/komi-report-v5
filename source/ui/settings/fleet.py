@@ -893,21 +893,7 @@ class PageFleetSettings(QWidget):
         )
         if registration is None:
             registration = self._autostart_registration_status()
-        automatic = registration is True or self.autostart.isChecked()
-        schedule_prefix = tr("กำลังแก้ไข · ", "Editing · ") if {
-            "schedule",
-            "autostart",
-        } & self._dirty_sections else ""
-        automatic_text = tr("เปิดพร้อมระบบ", "Starts at sign-in") if automatic else tr(
-            "เปิดแอปด้วยตนเอง", "Open the app manually"
-        )
-        self.schedule_task_summary.setText(
-            schedule_prefix
-            + tr(
-                f"{automatic_text} · ใช้ตารางเวลา {len(self._schedule_row_controls)} ช่วง",
-                f"{automatic_text} · {len(self._schedule_row_controls)} reading windows",
-            )
-        )
+        self._render_schedule_task_summary(registration)
         if device_count == 0:
             self.support_summary.setText(
                 tr(
@@ -918,10 +904,21 @@ class PageFleetSettings(QWidget):
         else:
             self.support_summary.setText(
                 tr(
-                    "Database, Backup, Log และ Parser Mapping",
-                    "Database, backup, logs, and parser mapping",
+                    "สำรองและเลือกฐานข้อมูล · เครื่องมือสำหรับผู้ดูแล",
+                    "Backups and database selection · Administrator tools",
                 )
             )
+
+    def _render_schedule_task_summary(self, registered):
+        self.schedule_task_summary.setProperty('i18n_data', True)
+        prefix = tr('กำลังแก้ไข · ยังไม่บันทึก · ', 'Editing · Not saved · ') if {
+            'schedule', 'autostart'} & self._dirty_sections else ''
+        state = (tr('พบรายการเปิดเมื่อเข้าสู่ระบบ', 'Sign-in entry exists') if registered is True else
+                 tr('ยังไม่พบรายการเปิดเมื่อเข้าสู่ระบบ', 'No sign-in entry found') if registered is False else
+                 tr('ยังตรวจรายการเปิดเมื่อเข้าสู่ระบบไม่ได้', 'Sign-in entry could not be checked'))
+        plan = tr('ค่าแนะนำ', 'Recommended plan') if self.schedule_section.using_defaults else tr('ตารางที่แสดง', 'Displayed plan')
+        self.schedule_task_summary.setText(prefix + state + tr(' · ยังไม่ยืนยันการทำงาน · ', ' · Operation is not confirmed · ')
+            + tr('{plan} {count} ช่วง', '{plan}: {count} windows').format(plan=plan, count=len(self._schedule_row_controls)))
 
     @staticmethod
     def _autostart_registration_status() -> bool | None:

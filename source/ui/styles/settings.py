@@ -3,6 +3,21 @@
 from . import tokens
 
 
+def review_panel_qss(name):
+    return f'''QWidget#{name} {{ background:white; border:1px solid #D9E2EA; border-radius:8px; }}
+QWidget#{name} QLabel {{ background:transparent; border:0; color:#334155; }}
+QWidget#{name} QToolButton {{ color:#1677C8; background:transparent; border:0; padding:5px; }}
+QWidget#{name} QToolButton:focus {{ border:1px solid #1677C8; }}'''
+
+
+def review_action_qss():
+    return '''QPushButton { background:white; color:#123262; border:1px solid #D9E2EA;
+border-radius:6px; padding:7px 12px; min-height:26px; }
+QPushButton:hover { background:#EEF5FB; border-color:#1677C8; }
+QPushButton:focus { border-color:#1677C8; }
+QPushButton:disabled { background:#F1F4F7; color:#66788A; }'''
+
+
 def settings_font(family: str) -> str:
     # Keep the rest of the app on its default font; retain the Settings
     # controls' existing font sizes and weights.

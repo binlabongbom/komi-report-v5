@@ -69,7 +69,7 @@ class PageSettingsV5(QWidget):
         for item_index in range(support_layout.count()):
             hide_existing(support_layout.itemAt(item_index))
 
-        advanced_notice = QLabel(
+        self.advanced_notice = advanced_notice = QLabel(
             "จัดการ Database, Backup, Log และ Parser Mapping · "
             "รายการที่ลบหรือรีเซ็ตข้อมูลจะสำรองข้อมูลและขอยืนยันก่อนเสมอ"
         )
@@ -190,6 +190,19 @@ class PageSettingsV5(QWidget):
         self.section_tabs.currentChanged.connect(self._section_changed)
         content.changed.connect(self._refresh_schedule_preview)
         apply_language(self)
+
+    def _apply_i18n_visibility(self, _language):
+        self.updates._apply_i18n_visibility(_language)
+        self.advanced_notice.setProperty('i18n_data', True)
+        self.advanced_notice.setText(tr('สำรองก่อนเปลี่ยนหรือลบข้อมูล · อ่านผลตรวจและคำยืนยันก่อนดำเนินการ',
+            'Back up before changing or removing data. Review the check result and confirmation before proceeding.'))
+        content = self.fleet_content
+        content.autostart_section.apply_language()
+        content._render_schedule_task_summary(getattr(content.autostart_section, 'registered', None))
+        content.schedule_section.refresh_summary()
+        content.registration_section.emergency_button.setProperty('i18n_data', True)
+        content.registration_section.emergency_button.setText(tr('ขอใช้โหมดฉุกเฉิน…', 'Request Emergency mode…'))
+        content.registration_section.emergency_button.setAccessibleName(tr('เปิดขั้นตอนขอใช้โหมดฉุกเฉิน', 'Open the Emergency mode request steps'))
 
     def _section_changed(self, index: int) -> None:
         content = self.fleet_content
