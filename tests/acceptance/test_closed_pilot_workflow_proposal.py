@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed exact 5153 app inventory: bounded Users gross/net view fix and synthetic CI; trust/native gates unchanged.
+# Reviewed exact d1133aee app inventory: bilingual tray help only since 624ac128; trust/native gates unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '79e36b8b1f61f4811f06fe62fed7d9c48e171febf1e5639ad500069504139bb6'
+PROTECTED_INVENTORY_SHA256 = 'f89b9b09269974869309776a816aac569d5b2858d1eaca9987ca6e52ccf8b5e3'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',
