@@ -94,7 +94,7 @@
         "test_everyday_report_context.py",
         "test_settings_operator_presentation.py"
       ],
-      "expected_collected": 431
+      "expected_collected": 435
     },
     {
       "index": 2,

@@ -135,3 +135,139 @@ def test_selected_database_hides_the_previous_database_even_for_the_same_dates(p
         assert center.users_table.item(0, 12).text() == '16'
     finally:
         release.set()
+
+
+@pytest.mark.parametrize('language', ['th', 'en'])
+@pytest.mark.parametrize('failure', [False, True])
+def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, tmp_path, language, failure):
+    """Real SQLite readers + Qt controls/export, only A completion is delayed."""
+    import json
+    from datetime import date
+    from hashlib import sha256
+    from openpyxl import load_workbook
+    import database
+    from services.device_config import DeviceConfig, DeviceConfigRepository
+    from services.billing_ledger import post_daily_record
+    from services.pricing import PriceList, PricingRepository
+    from services.report_export_options import ReportExportSelection, ALL_REPORT_SECTIONS
+    from test_billing_ledger import _daily
+
+    devices = (DeviceConfig(0, 'Synthetic A', '192.0.2.10', serial='RACE-A'),
+               DeviceConfig(1, 'Synthetic B', '192.0.2.11', serial='RACE-B'))
+    DeviceConfigRepository().replace_all(devices)
+    for device in devices:
+        PricingRepository().set_prices(device.slot, date(2026, 7, 1), PriceList(a4_color=1))
+    for day, slot, pages in (('2026-07-01', 0, 5), ('2026-07-02', 1, 7)):
+        device = devices[slot]
+        source = json.dumps({'device_identity': {'serial': device.serial, 'name': device.name}})
+        with database._open() as conn:
+            row = _daily(conn, {'reconciliation': {'billing_safe': True}}, slot=slot, record_date=day)
+            conn.execute('UPDATE daily_meter_records SET delta_json=?,category_json=? WHERE id=?',
+                         (json.dumps({'counter.total.total': pages, 'counter.print.full_color.a4': pages}),
+                          json.dumps({'counter.total.total': 'no_charge', 'counter.print.full_color.a4': 'a4_color'}), row))
+            conn.execute('''INSERT INTO daily_subject_records(device_slot,record_date,subject_type,subject_id,subject_name,
+                opening_total,closing_total,delta_total,sample_count,source_json,created_at)
+                VALUES(?,?,'user','007','',0,?,?,2,?,?)''',
+                (slot, day, pages, pages, source, day))
+            conn.execute('''INSERT INTO daily_raw_counter_records(device_slot,record_date,canonical_field,label,
+                subject_type,subject_id,subject_name,opening_value,closing_value,delta_value,device_serial_snapshot,created_at,updated_at)
+                VALUES(?,?,'counter.print.full_color.a4','A4','user','007','',0,?,?,?, ?,?)''',
+                (slot, day, pages, pages, device.serial, day, day))
+        post_daily_record(row)
+    source_before = sha256(database.get_db_path().read_bytes()).hexdigest()
+    center = page.report_center
+    set_language(language)
+    center.tabs.setCurrentIndex(1)
+    original = report_page.load_report_snapshot
+    # Set the ordinary initial preview to A, before exercising overlapping loads.
+    def initial(index, period, **kwargs):
+        return original(index, ('2026-07-01', '2026-07-01'), **kwargs)
+    monkeypatch.setattr(report_page, 'load_report_snapshot', initial)
+    page.refresh_visible_cached()
+    wait_until(lambda: center.has_data and center.users_table.item(0, 12) is not None)
+    assert center.users_table.item(0, 12).text() == '5'
+    started, release, returned = Event(), Event(), Event()
+    order = []
+    reject_b = [failure]
+    def overlapping(index, period, **kwargs):
+        if period == ('2026-07-01', '2026-07-01'):
+            # Read the real A snapshot first; emulate a provider returning its
+            # completed value late even after cooperative cancellation.
+            kwargs = {**kwargs, 'cancelled': Event()}
+            result = original(index, period, **kwargs)
+            started.set()
+            assert release.wait(8), 'Synthetic A was not released'
+            order.append('A'); returned.set()
+            return result
+        if period == ('2026-07-02', '2026-07-02'):
+            order.append('B')
+            if reject_b[0]:
+                raise OSError('synthetic B unavailable')
+        return original(index, period, **kwargs)
+    monkeypatch.setattr(report_page, 'load_report_snapshot', overlapping)
+    try:
+        page.refresh_visible()
+        wait_until(started.is_set)
+        center.period_edit_pairs[0][0].setDate(QDate(2026, 7, 2))
+        if failure:
+            wait_until(lambda: 'synthetic B unavailable' in center.error_label.text())
+            release.set(); wait_until(returned.is_set)
+            wait_until(lambda: not page._snapshot_jobs)
+            assert not center.has_data and not center.users_table.isVisible()
+            assert not center.export_button.isEnabled()
+            selections = []
+            monkeypatch.setattr(report_page.ReportExportPeriodDialog, 'get_selection', lambda *a, **k: selections.append(True))
+            center.export_button.click()
+            assert not selections and not list(tmp_path.glob('*.xlsx'))
+            assert ('ลองอีกครั้ง' if language == 'th' else 'Retry') in center.retry_button.text()
+            assert ('ลอง' if language == 'th' else 'Retry') in center.error_label.text()
+            reject_b[0] = False
+            center.retry_button.click()
+        wait_until(lambda: center.has_data and center.users_table.item(0, 12).text() == '7')
+        release.set(); wait_until(returned.is_set)
+        wait_until(lambda: not page._snapshot_jobs)
+        assert order.index('B') < order.index('A')
+        assert center.current_period() == ('2026-07-02', '2026-07-02')
+        assert center.users_table.item(0, 12).text() == '7'
+        assert center.users_table.item(0, 0).text() == '007'
+        center.user_printers_button.click()
+        table = center.users_table
+        assert 'Synthetic B' in dict((k, name) for k, name, _ in table._printer_groups)['slot:1']
+        start_b, _ = table.printer_columns['slot:1']
+        start_a, _ = table.printer_columns['slot:0']
+        assert table.item(0, start_b + 3).text() == '7'
+        assert table.item(0, start_a + 3).text() != '5'
+        target = tmp_path / 'b-selected.xlsx'
+        selections = []
+        def select(_parent, start, end, **kwargs):
+            selections.append((start, end))
+            return ReportExportSelection(start, end, ALL_REPORT_SECTIONS)
+        monkeypatch.setattr(report_page.ReportExportPeriodDialog, 'get_selection', select)
+        monkeypatch.setattr(report_page.QFileDialog, 'getSaveFileName', lambda *a, **k: (str(target), ''))
+        messages = []
+        monkeypatch.setattr(report_page.QMessageBox, 'information', lambda *a: messages.append('saved'))
+        monkeypatch.setattr(report_page.QMessageBox, 'critical', lambda *a: messages.append('failed'))
+        center.export_button.click()
+        wait_until(lambda: getattr(page, '_export_controller', None) is not None and not page._export_controller.busy, timeout=8)
+        assert messages == ['saved'] and selections == [(date(2026, 7, 2), date(2026, 7, 2))]
+        book = load_workbook(target, data_only=True)
+        users = book['มุมมองผู้ใช้' if language == 'th' else 'Users']
+        assert users['C5'].value == '007' and users['C5'].data_type == 's'
+        assert users.cell(5, users.max_column-1).value == 7
+        daily = book['มุมมองรายวัน' if language == 'th' else 'Daily usage']
+        assert daily['A5'].value.date() == date(2026, 7, 2) and daily.max_row == 5
+        assert 'Synthetic B' in str([[c.value for c in row] for row in daily])
+        # The export intentionally retains both configured printer groups;
+        # A's header must not be mistaken for an A observation in B's period.
+        assert daily.cell(3, 2).value == 'Synthetic A'
+        assert daily.cell(3, 27).value == 'Synthetic B'
+        assert daily.cell(5, 25).value is None
+        assert daily.cell(5, 50).value == 7
+        assert book['Legacy-ผู้ใช้' if language == 'th' else 'Legacy users']['B5'].value == 7
+        book.close()
+        assert sha256(database.get_db_path().read_bytes()).hexdigest() == source_before
+    finally:
+        release.set()
+        controller = getattr(page, '_export_controller', None)
+        if controller is not None:
+            controller.shutdown()

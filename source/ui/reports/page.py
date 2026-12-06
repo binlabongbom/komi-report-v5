@@ -365,7 +365,10 @@ class PageHistoryV5(PageHistory):
             except Exception as error:
                 if selected:
                     self.report_center.set_loading(False)
-                    self.report_center.show_error(f"โหลดรายงานไม่สำเร็จ · {type(error).__name__}: {error} · ลองใหม่ได้")
+                    self.report_center.show_error(
+                        tr("อ่านรายงานช่วงที่เลือกไม่สำเร็จ · กดลองอีกครั้ง หรือเปลี่ยนช่วงวันที่",
+                           "Could not load the selected report · Choose Retry or change the date range")
+                        + f"\n{type(error).__name__}: {error}")
                 continue
             self._snapshot_cache[(index, requested_period)] = snapshot
             self._snapshot_cache[(index, snapshot.data["period"])] = snapshot
