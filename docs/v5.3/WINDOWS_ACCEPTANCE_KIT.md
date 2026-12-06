@@ -469,6 +469,16 @@ revision changes neither runtime nor those conclusions.
 
 ## Historical preview presentation review
 
+The integrated successor of `d7efb5ea`, `ce4abcf6` and handoff `2b1c18b4`
+keeps their linear ancestry; no cherry-pick or merge into main is required.
+A follow-up changes only two authored Thai strings: a shorter preview-only
+notice and plain Thai wording for verified test-copy provenance. English text,
+copyable raw evidence, approval/validation state and comparison/export logic
+are unchanged. Cloud offscreen checks at 100% and 125%, including an 800-pixel
+logical window, passed 6/6 each: the main Thai notice fits one line, both labels
+fit vertically, and keyboard/disclosure behavior stays intact. These are not
+native Windows DPI or installed acceptance results.
+
 Reports > Review historical usage retains its checked-copy admission,
 scope/date selection, comparison model and explicit review-draft export.
 Presentation changes are confined to this dialog: shared report palette,

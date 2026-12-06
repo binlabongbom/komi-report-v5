@@ -54,6 +54,17 @@ def test_actual_preview_uses_summary_and_explicit_keyboard_technical_details(cop
             assert field.mapTo(dialog, field.rect().bottomRight()).x() < dialog.width()
         assert len({field.height() for field in (dialog.printers, dialog.accounts, dialog.start_date, dialog.end_date)}) == 1
         assert dialog.printers.accessibleName() == ('เครื่อง' if language == 'th' else 'Printer')
+        if language == 'th':
+            notice = next(widget for widget, _setter, labels in dialog._texts
+                          if labels[1].startswith('Preview from a copy only.'))
+            assert 'source' not in dialog.origin_label.text()
+            assert 'ไม่แก้ฐานหรือบัญชี' in notice.text()
+            assert 'ไม่ยืนยันยอดเต็มวันหรือค่าใช้จ่าย' in notice.text()
+            for label in (notice, dialog.origin_label):
+                bounds = label.fontMetrics().boundingRect(
+                    label.contentsRect(), Qt.TextFlag.TextWordWrap.value, label.text())
+                assert bounds.height() <= label.height(), 'Thai notice is clipped'
+            assert notice.height() < notice.fontMetrics().lineSpacing() * 1.5
         dialog.printers.setFocus()
         QTest.keyClick(dialog.printers, Qt.Key.Key_Tab)
         assert dialog.accounts.hasFocus()

@@ -87,9 +87,10 @@
         "test_usage.py",
         "test_v5_2_contract.py",
         "test_v5_2_legacy_transport_gate.py",
-        "test_restore_coverage.py"
+        "test_restore_coverage.py",
+        "test_history_preview_presentation.py"
       ],
-      "expected_collected": 394
+      "expected_collected": 400
     },
     {
       "index": 2,
@@ -261,9 +262,10 @@
         "test_snmp_probe_v5.py",
         "test_subject_counter_review.py",
         "test_tray_lifecycle.py",
-        "test_ui_module_boundaries.py"
+        "test_ui_module_boundaries.py",
+        "test_update_transfer_status.py"
       ],
-      "expected_collected": 400
+      "expected_collected": 407
     },
     {
       "index": 6,

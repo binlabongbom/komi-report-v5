@@ -302,12 +302,12 @@ class HistoryPreviewDialog(QDialog):
         layout.setSpacing(8)
         layout.addWidget(
             self._plain(
-                "พรีวิวจากสำเนาเท่านั้น · ยังไม่แก้ฐานหรือบัญชี · ไม่ยืนยันยอดเต็มวันหรือค่าใช้จ่าย",
+                "ดูสำเนาเท่านั้น · ไม่แก้ฐานหรือบัญชี · ไม่ยืนยันยอดเต็มวันหรือค่าใช้จ่าย",
                 "Preview from a copy only. No database/account changes, full-day approval or billing.",
             )
         )
         self.origin_label = self._plain(
-            "ขณะนี้รับตัวอย่าง source ที่ตรวจแหล่งมาแล้ว รุ่นติดตั้งจริงที่ยังไม่ยืนยันจะไม่ผ่าน",
+            "รับเฉพาะสำเนาทดสอบที่ยืนยันที่มาแล้ว · ไม่รับสำเนารุ่นติดตั้งที่ยังไม่ยืนยันที่มา",
             "Currently accepts checked source fixtures. Unverified installed-copy provenance is rejected.",
         )
         self.origin_label.setStyleSheet(text_styles.label(C_TEXT2))
