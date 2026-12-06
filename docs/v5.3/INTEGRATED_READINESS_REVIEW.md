@@ -1,5 +1,150 @@
 # Integrated 5.3.0 readiness review
 
+## Full validation after report-context / Save As fix
+
+Exact app **786dac3e3aaeaff294f50bd7aab2b35bba511eff**, tree
+`1734a726a87cae3609673513bbdfd388760c495a`, isolated branch
+`codex/komi-v5.3-report-export-integrated`. This is a linear successor of the
+full-tested `fdfb2ee9`, latest report fix `ed05f9f9` and handoff `e4493754`.
+All application source is byte-identical to `ed05f9f9`; the single source-
+preparation change updates the strict acceptance-test inventory hash to
+`a5c2cb0ca713bb09944495b4a010dbf10068f47fae0b0b50d214d97cab6d04ae`.
+It does not change the inventory guard's protected paths or clean-tree checks.
+
+Before dispatch, the GitHub ancestry/diff review found only one application
+runtime file changed since `fdfb2ee9`: `source/ui/reports/page.py` (localized
+failed-read guidance and the modal export-context recheck). The other changes
+are the existing synthetic report UI regression, exact case inventory, CI and
+handoff documents, plus that test-only inventory pin. Services, database/schema,
+config/runtime defaults, packaging, Web, issuer/update/lab tooling and toolchain
+pins are unchanged. Schema is 35; collection, protected authority and native
+Update apply remain closed. No new application fix was introduced into that frozen full-run source; the
+subsequent correction is recorded separately below.
+
+One full validation run, attempt 1:
+[47655076011](https://github.com/binlabongbom/komi-report-v5/actions/runs/47655076011),
+controller `2ba94f10c3cd8d0be6cdcdb5f68d1ce6bdae618e`. Every job checks out the
+app SHA above rather than the workflow-controller SHA. The plan covers all
+319 non-release desktop files exactly once, **3,714 planned cases** (eight more than the
+previous full run: late-A/B/export and Save As refresh × success/failure ×
+Thai/English). Its canonical-LF SHA-256 is
+`6ffaf0c8d35b0d9f4c93a0e9003983388e8b1a3f8dc2b2780ffa88d43f9d8f85`.
+
+**Full-run status: NOT PASS.** All 319 files / 3,714 cases executed; the actual
+result is **3,712 passed / 1 failed / 1 skipped**, plus **29 passed subtests**.
+Seven desktop shards passed; shard 7 failed. The sole skip is the same Linux-only
+unsupported-OS CLI case documented below, with reason `Linux failure path only;
+Windows uses SID/vault checks`. It is not native boot proof.
+
+| Same-source suite at `786dac3e` | Actual result |
+| --- | --- |
+| Desktop full / eight shards | 3,712 passed, 1 failed, 1 skipped; 29 subtests passed |
+| Web | 22 passed: security 10, numeric/date 4, report users 8; TypeScript passed |
+| Root acceptance / PowerShell fixture | 110 passed, no skip; the native PowerShell metadata probe ran against synthetic fixture metadata |
+| Metadata-only contracts | 16 passed; source-only preflight kept installer_built=false and release_decision=HOLD; Unified-no-real-issuer rejected as expected |
+| Qt 125% | 47 passed: prior Settings 29 plus the whole report-context file's 18; native_DPI_proven=false |
+| Existing completion / fencing scope | 33 passed, no skip; no production Roaming authority activation |
+
+These scopes overlap desktop cases and are not summed into a grand total.
+Every job's exact source/tree and clean-checkout guard passed. The
+[original completeness job 146107173462](https://github.com/binlabongbom/komi-report-v5/actions/runs/47655076011/job/146107173462)
+correctly rejected the failed shard with `ValueError: Incomplete, failed or
+different-head shard`. Its subsequent summary upload also failed because no
+success summary had been generated. That secondary upload error is not an
+additional application failure or a missing desktop artifact: all eight
+partition artifacts were retained.
+
+### Reproduced application regression and bounded correction
+
+[Failed shard 7 / job 146100107990](https://github.com/binlabongbom/komi-report-v5/actions/runs/47655076011/job/146100107990),
+batch 202, failed the existing
+`test_history_v5_current.py::test_report_center_replaces_legacy_reports_with_cloud_overview_users_and_printers`.
+The top-level symptom was a missing `_export_controller`. Captured Qt stderr
+identified the cause earlier in the clicked Export handler: `export_context()`
+accessed `_snapshot_generation`, which exists only after async/staged setup.
+The supported default synchronous `PageHistoryV5(staged=False)` constructor
+never initializes it. The main app uses `staged=True`; this finding does not
+claim that every user's normal async report page had the same exception.
+
+The same existing test failed on Cloud with the identical AttributeError before
+the fix. This is a reproduced source regression introduced by the new report
+context guard, not a timing or missing-worker assumption. The correction reads
+the generation only for staged pages and uses None for the synchronous page,
+which continues to check its real data revision, DB, period, language and waste
+selection. Staged pages still require their actual generation; no cancellation,
+context-change refusal, file protection, billing or permission gate is bypassed.
+No new test fixture or test count was added: the existing red case supplies the
+regression, together with the prior real Export/Save As cases.
+
+Corrected app **f5cf36dbe14916999c3b9c671121e23171084b37**, tree
+`5e0affe342e97eed527242d29c5fd4b8c4f9da06`, is a linear successor of the full-run
+controller. Its only production diff is that conditional generation read;
+the reviewed acceptance inventory is updated to
+`4b8796565d28cd41e68f5ef576380e010992f878c0c354647f3e756c325bc380`.
+Cloud: the original failure and inventory guard pass (2), and the context / late
+result / real workbook regression slice passes (34), with no failures or skips.
+Windows exact corrected source: **36 passed / 0 failed / 0 skipped** in
+[47657089621](https://github.com/binlabongbom/komi-report-v5/actions/runs/47657089621),
+[job 146105912771](https://github.com/binlabongbom/komi-report-v5/actions/runs/47657089621/job/146105912771),
+controller `147027b72fb13b539cf3a1babdad1a1d94e0741e`.
+This ran only the original failing node, the existing inventory node, and the
+34 context/export cases, in isolated synthetic homes. No full suite was rerun.
+**The corrected SHA has no same-head full PASS yet.** Results from the failed
+full source and the corrected narrow source must not be combined into one green
+full result or used as private-build approval.
+
+### Read-only completeness audit of the original failed run
+
+[Audit 47657542166](https://github.com/binlabongbom/komi-report-v5/actions/runs/47657542166),
+[job 146107333819](https://github.com/binlabongbom/komi-report-v5/actions/runs/47657542166/job/146107333819),
+controller `96846c4d12853f566197fb84171d54869b6be480`, downloaded only the eight
+original synthetic artifacts for run 47655076011. It checked their source SHA,
+plan/file sets, collection and actual executed node IDs, per-batch outcomes,
+unique global union, source-owned exclusions, skip reason, and subtest counts.
+It confirms execution_complete=true, all_desktop_files_included=true, 3,714
+unique cases / 319 files, the counts above, exactly the one failed node and the
+one documented skip. It also calls the unchanged strict success verifier and
+requires it to reject this failed run: successful=false. The audit job's success
+means the failed-run evidence reconciles; it does not turn the original full
+run green. tests_rerun=false; no tests, app runtime, build or installer run there.
+Direct materialization of one downloaded artifact into Cloud returned URLError;
+no network/VPN change or retry was made. The hosted read-only audit closed that
+evidence-access gap without relying on scratch files or rerunning the suite.
+
+
+The five release/packaging files excluded by the existing desktop runner remain
+excluded; the separate 16-node metadata selection does not run their build
+fixtures. No desktop file or case was newly excluded.
+
+The Ubuntu union verifier checks identical app SHA, expected file and node-ID
+sets, exact collected counts, successful execution of every batch, no duplicate
+case or shard, and success of Desktop/Web/acceptance/UI/fencing jobs. Linux Bash
+aggregation syntax and every Python step were checked before launch. Artifacts
+contain only synthetic validation logs/JSON/XML; no workbook binaries, customer
+evidence, installer, signing output or private build file is uploaded.
+
+Cloud validation is separate: root acceptance ran 110 cases, 109 passed and one
+skipped (`Native PowerShell metadata probe requires hosted Windows`). The earlier
+scoped source `ed05f9f9` passed 34 Windows checks in run 47654210616. Neither is
+substituted for the full run above.
+
+### Native gates remaining after this code check
+
+The detailed end-of-code checklist below still applies. **Installed lab/client
+GO stays HOLD**: private build authorization and real public trust/signing/
+private-recipient inputs; actual side-by-side upgrade/import evidence for
+5.2.4/5.2.12/5.2.16/5.2.17; latest WAL-safe data/baselines and approved maintenance
+handoff (next-launch automatic switching remains HOLD); same-DB pre-sign-in
+commit with independent session timing, legacy Startup/task/service exclusion
+after the ordinary user's sign-in and first poll; deployed authority/enrollment
+and two-host failover/rejoin with unique deltas/pending attribution intervals;
+native Windows tray Exit/drain, DPI and licensed Excel checks; independently
+confirmed physical Account Track jobs and the five-day observation window.
+An unresolved queue/unnamed error is still HOLD and must not be reprinted just
+to obtain a green result. No real VM, printer, installed runtime or customer data
+was accessed for this validation. No installer/build/install/deploy/sign/release
+or main merge occurred. Metadata commands run preflight-only.
+
 ## End-of-code checkpoint: combined setup wording and offline evidence kit
 
 Candidate app **fdfb2ee96885a3e4517ea474a222b2132d76d8dd**, isolated branch
