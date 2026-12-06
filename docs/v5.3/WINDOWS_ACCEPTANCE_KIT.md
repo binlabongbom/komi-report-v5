@@ -389,6 +389,61 @@ preflight HOLD remain unchanged. No installer, native update or installed
 Collector/cutover was exercised. A later documentation-only handoff does not
 change the tested app source or close the freshness gap described above.
 
+### Why the existing handoff cannot authorize a next-start path switch
+
+Review on the successor of `5e4f76c8` / documentation `bdd00d9f` found no
+durable staged database-switch contract to reuse. This review changes tests
+and documentation only; it does **not** implement a launch-time fallback.
+
+| Existing mechanism | Actual boundary | Missing for this switch |
+| --- | --- | --- |
+| `runtime_config.save_runtime_database_path` | Atomically replaces the selected `db_path` in TOML, preserving unrelated keys; environment still takes precedence | No previous effective path, reviewed stream facts, consent scope or pending activation is retained |
+| `AgentHandoff` / `background_agent.main` | Temporary `ready`/`commit`/`cancel` rendezvous and existing per-path locks; child environment pins the still-active database | No durable switch across reboot, comparison of two databases, or exclusion of another path containing the same physical scope |
+| `maintenance_admission` / update coordinator | Checks the selected database's existing update journal; native apply requires a trusted broker and remains closed | An update transaction is not database-selection consent; reusing its journal would conflate recovery and path activation |
+| `tools/acceptance/collector_cutover.py` | Synthetic-only read-only plan, final-snapshot and writer-fence requirements | Explicitly cannot activate, stop a writer or enroll a real target |
+| Windows boot definition | Explicit original `--database` plus owner SID; read-only preflight requires that path to equal runtime configuration | Saving another path does not retarget the task or prove that its original database stopped changing |
+
+The existing stale-copy test now joins the actual Settings save, fresh report
+bootstrap and boot CLI preflight. A disabled synthetic task definition still
+points to the original. After the old stream advances 10 to 12, two fresh
+report processes select the saved copy at 10, while the original task's real
+`--check` refuses `desktop_database_mismatch`. Its `--run` remains blocked by
+the unchanged production collection gate. Only identity is substituted in the
+diagnostic child; no SID command, credential/vault access, network, task
+registration or polling occurs. Original/candidate/config bytes and pending
+cache bytes remain unchanged; the passive old owner receives no stop request.
+This exposes both stale selection and the task/profile disagreement. It does
+not prove a successful scheduled Collector resume or physical writer exclusion.
+
+Closing this boundary needs an explicitly reviewed persistent **selection**
+contract, even if stored outside SQLite: previous effective path, candidate,
+canonical reviewed evidence and consent meaning, with crash-safe preparation,
+cancellation and consumption shared by desktop and boot entry points. Recheck
+must run before binding/opening the candidate; environment overrides and an
+unreadable original cannot silently manufacture consent. A fingerprint recheck
+alone still has a race while an old writer can commit. Final drain/snapshot and
+cross-path writer exclusion must be established through the approved cutover
+contract. No such new state, lock or protocol is introduced by this review.
+
+Keeping the current path until that checked cutover avoids a stale automatic
+switch; changing every existing saved selection to a refusal or choosing an old
+path heuristically would break legitimate same-path/independent deployments.
+Existing explicit independent-database consent must stay distinct from a
+same-stream recovery. Do not infer a former path from names, timestamps, totals,
+an arbitrary neighboring database or task arguments. Do not copy missing pages
+or absolute cumulative counters into the candidate as an automatic repair.
+
+Native follow-up, on disposable installed copies only: capture the old task's
+disabled definition and verified effective path, confirm a new separate copy,
+commit a known later same-stream observation on the old path, then compare the
+next desktop selection and read-only task preflight. Record stale selection and
+`desktop_database_mismatch` as **HOLD**, not a successful transfer. Include
+cancel/recheck refusal, same-path ordinary launch, explicitly independent
+selection, restart and crash windows; original/pending baselines must remain
+available and replay must add no posting. Existing cancellation/entry-refusal,
+runtime-config precedence, agent handoff and boot duplicate-owner regressions
+are reused; they cannot close the missing persistent activation contract.
+
 ## Prompt and numeric/date fixture review at cbd16993
 
 The restored original Cloud checkout was checked against GitHub, without old
@@ -418,6 +473,45 @@ This is glyph/geometry/offscreen and workbook-structure evidence, not native
 Windows display, DPI scaling, Office font rendering, installed GUI or physical
 proof. Those remain operator acceptance requirements; no font installation,
 runtime/Collector activation, customer data or lab machine was used here.
+
+### Planned native Excel font-substitution and date check
+
+**Unexecuted native acceptance:** use a clean, licensed Windows Excel profile
+with Prompt **not pre-installed**. Record Windows/Excel versions, display scale
+and that starting font state privately. The app loads its bundled Prompt into
+its own Qt process; this does not install a system font or supply Prompt to
+Excel. An `.xlsx` cell declaring `Prompt` does not embed the font or prove which
+font Excel renders. Do not register fonts globally to make this check pass.
+
+Use one synthetic data set and **one workbook exported through the ordinary
+Reports route**, without changing cells, copying sheets or adding hidden date
+conversion logic. Compare that same workbook with both Thai and English app
+views; record the export's selected language separately. Include Thai stacked
+vowel/tone-mark text (for example `ผู้ใช้ กุ้ง น้ำ ขึ้น`) in an ordinary label/name,
+English text and text account ID `007`. Use verified same-stream daily rows on
+30/11/2026, **04/12/2026**, and 05/12/2026 with quantities 1, 5 and 7, at an
+explicit price of 2.00 and zero waste/discount for this isolated fixture:
+expected quantities 13 and charge 26.00. The December 4 row must show
+`04/12/2026` in both app languages and Excel (Gregorian, Arabic digits), quantity
+5, charge 10.00; the ID must remain text `007` after close/reopen. These are
+fixture expectations, not readings from a printer or a change to app defaults.
+
+In native Excel, retain a screenshot of the same Thai cells at normal zoom and
+a larger zoom, note the font declaration **and separately observed substitution**
+where available, and inspect vowel/tone marks for clipping, overlap or unreadable
+shaping. A substituted font can pass legibility; an unverified actual font stays
+unknown. App Prompt glyph/offscreen evidence cannot stand in for this result.
+
+Use Excel's normal date sort/filter controls on that workbook: ascending must
+be Nov 30, Dec 4, Dec 5; descending the reverse; filtering Dec 4 must return
+quantity 5 / charge 10.00, and clearing the filter restores 13 / 26.00. Record
+cell value type and number format, numeric quantity/cost types, and filter
+behavior. A date-looking string that only sorts lexically, a text quantity or
+silent zero replacing unknown fails this row; do not manually convert it and
+report the original export as passed. Save/reopen the same workbook and repeat
+ID/date/numeric checks. Preserve its hash and private screenshots with the
+selected app revision/locale. No workbook or native Excel/font result has been
+produced by preparing this plan.
 
 ## Same-DB minimized/reboot evidence sheet
 

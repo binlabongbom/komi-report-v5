@@ -87,8 +87,41 @@ print(json.dumps({'selected':str(Path(database.get_db_path()).resolve()),'pages'
 '''
 
 
+BOOT_REVIEW = r'''
+import json,sys
+from pathlib import Path
+from services import background_agent,windows_boot_collector as boot
+from services.collector_activation import collection_permitted
+from database import get_db_path
+assert collection_permitted() is False
+# Identity only is synthetic; actual profile comparison and CLI gating run.
+boot.current_user_sid=lambda:sys.argv[2]
+def forbidden(**kwargs):
+    raise AssertionError('A diagnostic or closed boot task started collection')
+background_agent.main=forbidden
+arguments=['--database',sys.argv[1],'--owner-sid',sys.argv[2]]
+checked=boot.main(['--check',*arguments])
+started=boot.main(['--run',*arguments])
+print(json.dumps({'selected':str(Path(get_db_path()).resolve()),
+                  'check_exit':checked,'run_exit':started}))
+'''
+
+
 def test_fresh_bootstrap_can_still_select_stale_copy_after_later_old_database_commit(snapshots, monkeypatch, tmp_path):
     current, _, same, writer = snapshots
+    from xml.etree import ElementTree as ET
+    from services import collector_activation, windows_boot_collector as boot
+    sid = 'S-1-5-21-100-200-300-1001'
+    # Pure, disabled task definition prepared for the original DB. No export,
+    # registration, SID query, native vault or task execution takes place.
+    with monkeypatch.context() as closed:
+        closed.setattr(collector_activation, 'collection_permitted', lambda: False)
+        definition = boot.task_xml(current, sid)
+    task = ET.fromstring(definition)
+    ns = {'t': boot.TASK_NAMESPACE}
+    assert task.find('t:Settings/t:Enabled', ns).text == 'false'
+    task_arguments = task.find('t:Actions/t:Exec/t:Arguments', ns).text
+    assert str(current) in task_arguments
     with old_owner(current) as (lock, server):
         page, _, config, _, target, _, warnings, _ = restore(monkeypatch, tmp_path, same, "use")
         try:
@@ -96,6 +129,8 @@ def test_fresh_bootstrap_can_still_select_stale_copy_after_later_old_database_co
             saved = config.read_bytes()
             writer.interval(3, 10, 12)  # AFTER final Settings recheck/path save.
             before = current.read_bytes(), target.read_bytes()
+            cache_before = {p.relative_to(current.parent): p.read_bytes()
+                            for p in (current.parent / 'runtime-cache').rglob('*.json')}
             result = child(PROBE, config)
             assert result.returncode == 0, result.stdout + result.stderr
             proof = json.loads(result.stdout)
@@ -103,6 +138,22 @@ def test_fresh_bootstrap_can_still_select_stale_copy_after_later_old_database_co
             assert proof["collection_enabled"] is False
             review = review_restore(current, target)
             assert review.status == "missing_intervals" and any(i.closing-i.opening == 2 for i in review.missing)
+            # The saved path does not retarget an existing boot definition.
+            # Its real read-only CLI refuses the config/path mismatch, while
+            # --run remains closed even before identity/vault/agent access.
+            assert str(target) not in task_arguments
+            checked = child(BOOT_REVIEW, config, current, sid)
+            assert checked.returncode == 0, checked.stdout + checked.stderr
+            assert json.loads(checked.stdout) == {
+                'selected': str(target.resolve()), 'check_exit': 3, 'run_exit': 3}
+            assert [json.loads(line) for line in checked.stderr.splitlines()] == [
+                {'status': 'blocked', 'code': 'desktop_database_mismatch'},
+                {'status': 'blocked', 'code': collector_activation.HOLD_REASON}]
+            reopened = child(PROBE, config)
+            assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+            assert json.loads(reopened.stdout) == proof  # No additive reading/replay.
+            assert {p.relative_to(current.parent): p.read_bytes()
+                    for p in (current.parent / 'runtime-cache').rglob('*.json')} == cache_before
             assert config.read_bytes() == saved and (current.read_bytes(), target.read_bytes()) == before
             intact(lock, server)
         finally:
