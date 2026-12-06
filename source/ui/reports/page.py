@@ -536,6 +536,16 @@ class PageHistoryV5(PageHistory):
         if controller is not None and (controller.busy or controller.closed):
             return
         cloud = self.report_center
+        def export_context():
+            # Modal pickers process Qt events: a refresh may replace the preview
+            # or fail while the operator is choosing dates/a destination.
+            return (get_db_path(), cloud._data_revision, self._snapshot_generation,
+                    cloud.current_period(), get_language(), cloud.include_waste_adjustment())
+
+        context = export_context()
+        export_inputs = dict(database_path=context[0], devices=tuple(cloud._devices),
+            last_sync_at=cloud._last_sync_at, language=context[4],
+            include_waste_adjustment=context[5])
         # Use the already loaded summary to offer dates immediately. Never read
         # the full daily/user/Raw history just to open the date selector.
         available_records = tuple(cloud._monthly_records)
@@ -578,6 +588,12 @@ class PageHistoryV5(PageHistory):
         )
         if not path:
             return
+        if export_context() != context:
+            QMessageBox.warning(self,
+                tr("รายงานเปลี่ยนแล้ว", "Report changed"),
+                tr("ข้อมูลรายงานเปลี่ยนระหว่างเลือกไฟล์ โปรดตรวจรายงานแล้วส่งออกอีกครั้ง ไฟล์เดิมยังไม่ถูกแก้ไข",
+                   "The report changed while choosing the file. Review the report and export again. The existing file has not been changed."))
+            return
         from functools import partial
 
         from services.report_export_job import export_report_selection
@@ -588,10 +604,8 @@ class PageHistoryV5(PageHistory):
             controller.failed.connect(self._report_export_failed)
             controller.succeeded.connect(self._report_export_succeeded)
         controller.start(partial(export_report_selection, path, start, end,
-            database_path=get_db_path(), devices=tuple(cloud._devices),
-            monthly_records=available_records, last_sync_at=cloud._last_sync_at,
-            sections=selected.sections, language=get_language(),
-            include_waste_adjustment=cloud.include_waste_adjustment()))
+            monthly_records=available_records, sections=selected.sections,
+            **export_inputs))
 
     def _report_export_failed(self, error) -> None:
         from services.report_export_job import EmptyReportError

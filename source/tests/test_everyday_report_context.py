@@ -137,27 +137,20 @@ def test_selected_database_hides_the_previous_database_even_for_the_same_dates(p
         release.set()
 
 
-@pytest.mark.parametrize('language', ['th', 'en'])
-@pytest.mark.parametrize('failure', [False, True])
-def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, tmp_path, language, failure):
-    """Real SQLite readers + Qt controls/export, only A completion is delayed."""
+def _seed_export_context(devices, readings):
+    """Committed synthetic meter/account evidence, using the billing path."""
     import json
     from datetime import date
-    from hashlib import sha256
-    from openpyxl import load_workbook
     import database
-    from services.device_config import DeviceConfig, DeviceConfigRepository
+    from services.device_config import DeviceConfigRepository
     from services.billing_ledger import post_daily_record
     from services.pricing import PriceList, PricingRepository
-    from services.report_export_options import ReportExportSelection, ALL_REPORT_SECTIONS
     from test_billing_ledger import _daily
 
-    devices = (DeviceConfig(0, 'Synthetic A', '192.0.2.10', serial='RACE-A'),
-               DeviceConfig(1, 'Synthetic B', '192.0.2.11', serial='RACE-B'))
     DeviceConfigRepository().replace_all(devices)
     for device in devices:
         PricingRepository().set_prices(device.slot, date(2026, 7, 1), PriceList(a4_color=1))
-    for day, slot, pages in (('2026-07-01', 0, 5), ('2026-07-02', 1, 7)):
+    for day, slot, pages in readings:
         device = devices[slot]
         source = json.dumps({'device_identity': {'serial': device.serial, 'name': device.name}})
         with database._open() as conn:
@@ -174,6 +167,22 @@ def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, 
                 VALUES(?,?,'counter.print.full_color.a4','A4','user','007','',0,?,?,?, ?,?)''',
                 (slot, day, pages, pages, device.serial, day, day))
         post_daily_record(row)
+
+
+@pytest.mark.parametrize('language', ['th', 'en'])
+@pytest.mark.parametrize('failure', [False, True])
+def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, tmp_path, language, failure):
+    """Real SQLite readers + Qt controls/export, only A completion is delayed."""
+    from datetime import date
+    from hashlib import sha256
+    from openpyxl import load_workbook
+    import database
+    from services.device_config import DeviceConfig
+    from services.report_export_options import ReportExportSelection, ALL_REPORT_SECTIONS
+
+    devices = (DeviceConfig(0, 'Synthetic A', '192.0.2.10', serial='RACE-A'),
+               DeviceConfig(1, 'Synthetic B', '192.0.2.11', serial='RACE-B'))
+    _seed_export_context(devices, (('2026-07-01', 0, 5), ('2026-07-02', 1, 7)))
     source_before = sha256(database.get_db_path().read_bytes()).hexdigest()
     center = page.report_center
     set_language(language)
@@ -271,6 +280,104 @@ def test_late_period_a_cannot_replace_b_or_its_clicked_excel(page, monkeypatch, 
         assert sha256(database.get_db_path().read_bytes()).hexdigest() == source_before
     finally:
         release.set()
+        controller = getattr(page, '_export_controller', None)
+        if controller is not None:
+            controller.shutdown()
+
+
+@pytest.mark.parametrize('language', ['th', 'en'])
+@pytest.mark.parametrize('failure', [False, True])
+def test_save_picker_refresh_requires_review_before_replacing_workbook(page, monkeypatch, tmp_path, language, failure):
+    """A modal save picker still processes refresh completions on Qt."""
+    from datetime import date
+    from hashlib import sha256
+    from openpyxl import load_workbook
+    import database
+    from services.device_config import DeviceConfig
+    from services.report_export_options import ReportExportSelection, ALL_REPORT_SECTIONS
+
+    set_language(language)
+    first = database.get_db_path()
+    _seed_export_context((DeviceConfig(0, 'Synthetic A', '192.0.2.10', serial='RACE-A'),),
+                         (('2026-07-01', 0, 5),))
+    second = tmp_path / 'independent-b.sqlite3'
+    database.set_db_path(second); database.init_db()
+    _seed_export_context((DeviceConfig(0, 'Synthetic B', '192.0.2.11', serial='RACE-B'),),
+                         (('2026-07-01', 0, 7),))
+    hashes = {path: sha256(path.read_bytes()).hexdigest() for path in (first, second)}
+    database.set_db_path(first)
+    center = page.report_center
+    center.tabs.setCurrentIndex(1)
+    reader = report_page.load_report_snapshot
+    reject_b = [failure]
+    def read(index, period, **kwargs):
+        if Path(kwargs['database_path']) == second and reject_b[0]:
+            raise OSError('synthetic B unavailable')
+        return reader(index, ('2026-07-01', '2026-07-01'), **kwargs)
+    monkeypatch.setattr(report_page, 'load_report_snapshot', read)
+    page.refresh_visible_cached()
+    wait_until(lambda: center.has_data and center.users_table.item(0, 12) is not None)
+    assert center.users_table.item(0, 12).text() == '5'
+    target = tmp_path / 'existing.xlsx'
+    from openpyxl import Workbook
+    previous = Workbook()
+    previous.active['A1'] = 'Previously reviewed A: 5 pages'
+    previous.save(target); previous.close()
+    original_book = target.read_bytes()
+    monkeypatch.setattr(report_page.ReportExportPeriodDialog, 'get_selection',
+                        lambda _p, start, end, **kw: ReportExportSelection(start, end, ALL_REPORT_SECTIONS))
+    warnings, completions = [], []
+    monkeypatch.setattr(report_page.QMessageBox, 'warning', lambda *a: warnings.append(a[-1]))
+    monkeypatch.setattr(report_page.QMessageBox, 'information', lambda *a: completions.append('saved'))
+    monkeypatch.setattr(report_page.QMessageBox, 'critical', lambda *a: completions.append('failed'))
+    def save_after_refresh(*a, **kw):
+        database.set_db_path(second)
+        page.refresh_visible_cached()
+        if failure:
+            wait_until(lambda: 'synthetic B unavailable' in center.error_label.text())
+            assert not center.has_data and not center.export_button.isEnabled()
+        else:
+            wait_until(lambda: center.has_data and center.users_table.item(0, 12).text() == '7')
+            assert center._devices[0].name == 'Synthetic B'
+        return str(target), ''
+    monkeypatch.setattr(report_page.QFileDialog, 'getSaveFileName', save_after_refresh)
+    try:
+        center.export_button.click()
+        controller = getattr(page, '_export_controller', None)
+        if controller is not None:
+            wait_until(lambda: not controller.busy, timeout=8)
+        # On an unguarded build this diagnostic reads the actual wrong-success
+        # workbook even when B has failed and the visible Export is disabled.
+        if target.read_bytes() != original_book:
+            book = load_workbook(target, data_only=True)
+            users = book['มุมมองผู้ใช้' if language == 'th' else 'Users']
+            print({'B_preview_failed': failure, 'exported_pages': users.cell(5, users.max_column-1).value,
+                   'completion': completions, 'export_button_enabled': center.export_button.isEnabled()})
+            book.close()
+        assert target.read_bytes() == original_book
+        assert not completions and len(warnings) == 1
+        assert ('ส่งออกอีกครั้ง' if language == 'th' else 'export again') in warnings[0]
+        # Reopen after reviewing the new scope; normal export remains available.
+        reject_b[0] = False
+        if failure:
+            center.retry_button.click()
+        wait_until(lambda: center.has_data and center.users_table.item(0, 12).text() == '7')
+        monkeypatch.setattr(report_page.QFileDialog, 'getSaveFileName', lambda *a, **kw: (str(target), ''))
+        center.export_button.click()
+        wait_until(lambda: getattr(page, '_export_controller', None) is not None and not page._export_controller.busy, timeout=8)
+        assert completions == ['saved']
+        book = load_workbook(target, data_only=True)
+        users = book['มุมมองผู้ใช้' if language == 'th' else 'Users']
+        daily = book['มุมมองรายวัน' if language == 'th' else 'Daily usage']
+        assert users['C5'].value == '007' and users['C5'].data_type == 's'
+        assert users.cell(5, users.max_column-1).value == 7
+        assert daily.cell(3, 2).value == 'Synthetic B'
+        assert daily['A5'].value.date() == date(2026, 7, 1)
+        assert daily.cell(5, 25).value == 7
+        assert book['Legacy-ผู้ใช้' if language == 'th' else 'Legacy users']['B5'].value == 7
+        book.close()
+        assert {p: sha256(p.read_bytes()).hexdigest() for p in hashes} == hashes
+    finally:
         controller = getattr(page, '_export_controller', None)
         if controller is not None:
             controller.shutdown()
