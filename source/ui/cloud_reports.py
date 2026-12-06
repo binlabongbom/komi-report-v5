@@ -737,6 +737,7 @@ class CloudReportsWidget(QWidget):
         for _layout, controls in self._period_toolbars:
             controls[0].setText(tr("ช่วงรายงาน · สูงสุด 12 เดือน", "Report period · up to 12 months"))
         if hasattr(self, "usage_monthly_table"):
+            self.usage_waste_checkbox.setToolTip(self._waste_adjustment_help())
             self.usage_filter_title.setText(tr("เครื่องพิมพ์ที่แสดง", "Displayed printers"))
             table = self.usage_monthly_table
             heading = {"D": tr("วัน", "Day"), "M": tr("เดือน", "Month"), "Y": tr("ปี", "Year")}[self.usage_granularity]
@@ -1202,10 +1203,7 @@ class CloudReportsWidget(QWidget):
         self.usage_waste_checkbox.setAccessibleName(
             "คิดค่าใช้จ่ายหลังรวมเปอร์เซ็นต์กระดาษเสีย"
         )
-        self.usage_waste_checkbox.setToolTip(
-            "เปิด: ใช้ยอดสุทธิหลังคิด % กระดาษเสียจาก Billing Ledger\n"
-            "ปิด: ใช้ยอดก่อนคิด % กระดาษเสีย โดยจำนวนหน้าไม่เปลี่ยน"
-        )
+        self.usage_waste_checkbox.setToolTip(self._waste_adjustment_help())
         self.usage_waste_checkbox.toggled.connect(self._set_waste_adjustment)
         head.addWidget(self.usage_waste_checkbox)
         view_label = QLabel("มุมมอง")
@@ -2309,6 +2307,13 @@ class CloudReportsWidget(QWidget):
         if len(billing_month) == 7:
             return f"{billing_month[5:7]}/{billing_month[:4]}", billing_month
         return parsed.strftime("%m/%Y"), parsed.strftime("%Y-%m")
+
+    @staticmethod
+    def _waste_adjustment_help() -> str:
+        return tr('เปิด: แสดงค่าใช้จ่ายสุทธิหลังหัก % กระดาษเสียที่บันทึกไว้\n'
+                  'ปิด: แสดงค่าใช้จ่ายก่อนหักส่วนนี้ จำนวนหน้าไม่เปลี่ยน',
+                  'On: Show net cost after the recorded waste percentage\n'
+                  'Off: Show cost before this adjustment. Page counts do not change')
 
     def include_waste_adjustment(self) -> bool:
         """Return the report-wide cost view selected by the user."""

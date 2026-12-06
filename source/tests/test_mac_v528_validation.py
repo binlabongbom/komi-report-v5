@@ -35,11 +35,18 @@ def test_deferred_navigation_loads_all_pages_after_event_loop(window):
     from ui.reports.page import PageHistoryV5
     from ui.settings.page import PageSettingsV5
 
+    from ui.pages.overview import PageOverview
+    from ui.pages.device_overview import PageDeviceOverview
+    assert isinstance(window.pg_overview, PageOverview)
+    assert not window.findChildren(PageDeviceOverview)
     for index, expected in zip((2, 3), (PageHistoryV5, PageSettingsV5), strict=True):
         window._nav(window.nav_btns[index])
         QTest.qWait(250)
         assert window.stack.currentIndex() == index
         assert isinstance(window._page_widgets[index], expected)
+        if index == 2:
+            assert window.pg_history._staged
+            assert not hasattr(window.pg_history, 'report_printers')
 
 
 def test_settings_draft_survives_async_navigation(window, monkeypatch):
@@ -229,5 +236,8 @@ def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tm
     assert len(errors) == 1
     actual_title, actual_message = errors[0]
     assert actual_title == title
-    assert actual_message.startswith(f"{message}\nsynthetic read failure")
+    heading, marker, details = actual_message.partition('KOMI Diagnostic v1\n')
+    assert marker and heading.startswith(message)
+    assert 'synthetic read failure' not in heading
+    assert 'synthetic read failure' in details
     assert not output.exists()

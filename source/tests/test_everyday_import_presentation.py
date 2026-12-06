@@ -17,6 +17,7 @@ def test_copy_review_uses_readable_summary_and_collapsible_exact_evidence(old, m
         view.resize(width, 780)
         check(view, old, monkeypatch)
         capture(view, f'import-{language}-{width}-review')
+        assert not view.status.visibleRegion().isEmpty()
         raw = view.details.toPlainText()
         assert 'Source ref:' in raw and 'Snapshot SHA-256:' in raw
         assert not view.details.isVisible()

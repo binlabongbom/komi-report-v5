@@ -79,6 +79,9 @@ def test_users_waste_toggle_matches_excel_for_mixed_rates_and_missing_evidence(t
     try:
         widget.set_data(**snapshot.data, tab_index=1)
         assert widget.usage_waste_checkbox.isChecked()
+        help_text = widget.usage_waste_checkbox.toolTip()
+        assert 'Billing Ledger' not in help_text
+        assert ('จำนวนหน้าไม่เปลี่ยน' if language == 'th' else 'Page counts do not change') in help_text
         for net, amount in ((True, 503.43), (False, 510.57), (True, 503.43)):
             with monkeypatch.context() as guard:
                 guard.setattr('services.report_excel_export.build_daily_category_costs',

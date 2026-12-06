@@ -266,9 +266,10 @@
         "test_tray_lifecycle.py",
         "test_ui_module_boundaries.py",
         "test_update_transfer_status.py",
-        "test_everyday_import_presentation.py"
+        "test_everyday_import_presentation.py",
+        "test_report_operator_feedback.py"
       ],
-      "expected_collected": 411
+      "expected_collected": 423
     },
     {
       "index": 6,

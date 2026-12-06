@@ -53,7 +53,7 @@ from services.report_period_policy import (
 from services.report_scope import report_slots
 from services.report_snapshot import SnapshotDataCache, load_report_snapshot
 from services.subject_history import SubjectDailyCacheStore, SubjectPeriodUsage, load_subject_history
-from services.support_diagnostics import with_diagnostic
+from services.support_diagnostics import safe_text, with_diagnostic
 from services.usage import default_usage_groups, latest_counters
 from ui.cloud_reports import CloudReportsWidget
 from ui.reports.export_dialog import ReportExportPeriodDialog
@@ -597,7 +597,13 @@ class PageHistoryV5(PageHistory):
         else:
             title = tr('ส่งออกไม่สำเร็จ', 'Export failed')
             message = tr('ไม่สามารถสร้างไฟล์ Excel ได้', 'Could not create the Excel workbook')
-            QMessageBox.critical(self, title, with_diagnostic(f'{message}\n{error}', error, title))
+            advice = (tr('ปิดไฟล์ Excel ที่เปิดอยู่ หรือเลือกโฟลเดอร์ที่บันทึกได้ แล้วลองใหม่',
+                         'Close the open Excel file or choose a writable folder, then try again')
+                      if isinstance(error, PermissionError) else
+                      tr('ลองใหม่ หากยังไม่สำเร็จ ให้ผู้ดูแลดูรายละเอียด · ยังไม่ยืนยันการส่งออกครั้งนี้',
+                         'Please try again. If it still fails, ask an administrator to review the details · This export is not confirmed'))
+            detail = with_diagnostic(f'{message}\n{advice}', error, title)
+            QMessageBox.critical(self, title, detail + '\n\nException: ' + safe_text(error))
 
     def _report_export_succeeded(self, saved) -> None:
         QMessageBox.information(
