@@ -1,4 +1,4 @@
-name: V5.3 everyday screens exact d59a72a9
+name: V5.3 operator follow-up exact e1e49c80
 'on':
   push:
     branches:
@@ -8,7 +8,7 @@ name: V5.3 everyday screens exact d59a72a9
 permissions:
   contents: read
 env:
-  APP_SOURCE_SHA: d59a72a9fe9d21bd28bc1a4eaff79e313edb20ff
+  APP_SOURCE_SHA: e1e49c800bb6bcfbff6f5b311a1418ef6133cabd
 jobs:
   windows-ui:
     runs-on: windows-latest
@@ -39,15 +39,14 @@ jobs:
         '
     - name: Verify exact bounded source and unchanged closed gates
       run: 'python -c "import os,subprocess; assert subprocess.check_output([''git'',''rev-parse'',''HEAD''],text=True).strip()==os.environ[''APP_SOURCE_SHA''];
-        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''358dad7cd4feff27cd5e9f44bec2b6673cfb64ca'',''HEAD''],text=True).splitlines());
-        assert paths==set([''docs/v5.3/EVERYDAY_UI_PASS1.md'', ''source/tests/test_copy_import_ui.py'', ''source/tests/test_everyday_collector_status.py'',
-        ''source/tests/test_everyday_import_presentation.py'', ''source/tests/test_everyday_report_context.py'', ''source/ui/cloud_reports.py'',
-        ''source/ui/copy_import.py'', ''source/ui/pages/activity.py'', ''source/ui/reports/page.py'', ''source/ui/styles/history_preview.py'',
-        ''source/ui/styles/reports.py'', ''tools/ci/integration_candidate_plan.json'', ''.github/workflows/v53-everyday-ui-validation.yml'']),paths"
+        assert not subprocess.check_output([''git'',''status'',''--porcelain''],text=True).strip(); paths=set(subprocess.check_output([''git'',''diff'',''--name-only'',''e550caa40cb838c75f8e44fa97fedb453d75fec7'',''HEAD''],text=True).splitlines());
+        assert paths==set([''docs/v5.3/EVERYDAY_UI_PASS1.md'', ''source/tests/test_everyday_import_presentation.py'', ''source/tests/test_mac_v528_validation.py'',
+        ''source/tests/test_report_operator_feedback.py'', ''source/tests/test_user_waste_view.py'', ''source/ui/cloud_reports.py'',
+        ''source/ui/copy_import.py'', ''source/ui/reports/page.py'', ''tools/ci/integration_candidate_plan.json'']),paths"
 
         if ($LASTEXITCODE -ne 0) { throw ''Exact source or bounded scope differs'' }
 
-        git merge-base --is-ancestor 358dad7cd4feff27cd5e9f44bec2b6673cfb64ca HEAD
+        git merge-base --is-ancestor e550caa40cb838c75f8e44fa97fedb453d75fec7 HEAD
 
         if ($LASTEXITCODE -ne 0) { throw ''Integrated ancestry missing'' }
 
@@ -59,8 +58,8 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw ''Default gate changed'' }
 
         python -c "import sys; sys.path.insert(0,''tools/ci''); from run_integration_candidate import load_plan; s=load_plan();
-        assert sum(x[''expected_collected''] for x in s)==3658 and sum(len(x[''files'']) for x in s)==315; print(''Complete
-        315-file inventory: 3656 planned cases'')"
+        assert sum(x[''expected_collected''] for x in s)==3670 and sum(len(x[''files'']) for x in s)==316; print(''Complete
+        316-file inventory: 3670 planned cases'')"
 
         if ($LASTEXITCODE -ne 0) { throw ''Incomplete inventory'' }
 
@@ -84,19 +83,19 @@ jobs:
     - name: Repeat changed interaction fixtures at Qt scale 125 percent
       run: '$env:QT_SCALE_FACTOR = ''1.25''
 
-        python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir everyday-scale-ci --files test_everyday_report_context.py
-        test_everyday_import_presentation.py test_everyday_collector_status.py
+        python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir everyday-scale-ci --files test_report_operator_feedback.py
+        test_everyday_import_presentation.py
 
         if ($LASTEXITCODE -ne 0) { throw ''Scale fixtures failed'' }
 
         python -c "import json,os; from pathlib import Path; d=json.loads(Path(''everyday-scale-ci/results.json'').read_text());
-        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==20 and d[''counts''][''passed'']==20
+        assert d[''source_commit'']==os.environ[''APP_SOURCE_SHA''] and d[''collected'']==16 and d[''counts''][''passed'']==16
         and d[''counts''][''skipped'']==0 and d[''complete''] and d[''successful'']; print(json.dumps({''source_commit'':d[''source_commit''],''counts'':d[''counts''],''installed_acceptance_proven'':False}))"
 
         if ($LASTEXITCODE -ne 0) { throw ''Incomplete exact-source evidence'' }
 
         '
-      if: matrix.label == 'contracts'
+      if: matrix.label == 'feedback'
     - name: Retain synthetic text evidence only
       if: always()
       uses: actions/upload-artifact@v7.0.1
@@ -114,30 +113,17 @@ jobs:
 
           everyday-scale-ci/*.xml
 
-          everyday-scale-ci/*.log
-
-          everyday-gates-ci/*.json
-
-          everyday-gates-ci/*.xml
-
-          everyday-gates-ci/*.log'
+          everyday-scale-ci/*.log'
     name: Windows UI ${{ matrix.label }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         include:
-        - label: reports
-          files: test_everyday_report_context.py test_cloud_reports_ui.py test_cloud_reports_staged.py test_history_preview_presentation.py
-            test_report_ui_states.py test_report_locale.py test_users_report_views.py test_reports_background_loading.py test_report_ui_batch.py
-            test_report_excel_export.py
-          cases: 101
-        - label: import
-          files: test_everyday_import_presentation.py test_copy_import_ui.py
-          cases: 52
-        - label: settings
-          files: test_everyday_collector_status.py test_sync_log_page.py test_settings_v5.py test_settings_navigation.py
-          cases: 52
-        - label: contracts
-          files: test_prebuild_pilot_contracts.py
-          cases: 42
+        - label: copy
+          files: test_everyday_import_presentation.py test_copy_import_ui.py test_history_preview_presentation.py
+          cases: 58
+        - label: feedback
+          files: test_report_operator_feedback.py test_user_waste_view.py test_mac_v528_validation.py test_printer_report_roster.py
+            test_report_ui_states.py
+          cases: 45
