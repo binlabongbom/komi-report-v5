@@ -1,0 +1,176 @@
+{
+  "synthetic": true,
+  "offscreen_only": true,
+  "app_source": "cbd169939326d933618633134863081661867939",
+  "qt_platform": "offscreen",
+  "font_checks": [
+    {
+      "bold": false,
+      "family": "Prompt",
+      "missing_characters": [],
+      "font_height": 24.1875,
+      "layout_height": 25.0,
+      "glyph_run_families": [
+        "Prompt"
+      ]
+    },
+    {
+      "bold": true,
+      "family": "Prompt",
+      "missing_characters": [],
+      "font_height": 24.1875,
+      "layout_height": 25.0,
+      "glyph_run_families": [
+        "Prompt"
+      ]
+    }
+  ],
+  "font_assets_sha256": {
+    "Prompt-Regular.ttf": "dbd497803cec3caffbc6b7f599ca6fed8beea0ed7e0ad1e098130c5ebbc4fd42",
+    "Prompt-Bold.ttf": "02813ca4f93c1df27e271f10fef3db6e34e66751ae1f4a3ed82ae06cb20150ea"
+  },
+  "fixture_unchanged": true,
+  "fixture_sha256": "895b33a4fa59e5fc3e18e64ea23617185a4b0ed13d2d8d2585ff9caf93afd09d",
+  "blocked_operations": [],
+  "not_installed_gui_or_physical_proof": true,
+  "cloud_ui_tests": {
+    "source_commit": "88f3fc23d2bc1a370ce8e27b953b0c986dbd544e",
+    "collected": 17,
+    "counts": {
+      "passed": 17,
+      "failed": 0,
+      "skipped": 0,
+      "error": 0,
+      "xfailed": 0,
+      "xpassed": 0
+    },
+    "complete": true,
+    "successful": true
+  },
+  "production_source_tree": "5812e4be7cef53839900440dda80291dbb70087d",
+  "cloud_ui_test_head_note": "Local CI-only history differs; production source and font asset tree pointers were checked against exact GitHub cbd16993 before the review.",
+  "resolved_cell_families": [
+    "Prompt"
+  ],
+  "views": [
+    {
+      "language": "th",
+      "viewport": [
+        1440,
+        900
+      ],
+      "actual_size": [
+        1440,
+        900
+      ],
+      "screenshot": "users-th-1440x900.png",
+      "screenshot_sha256": "8bdcb6d81899126ed99f2a91350c18db291fc106d7095e34951a70a741ce4474",
+      "ui_equals_excel": true,
+      "leading_zero_ids_are_text": true,
+      "gregorian_arabic_dates": true,
+      "horizontal_scroll_review": null,
+      "workbook_prompt_font": true,
+      "height_proxy_flags": []
+    },
+    {
+      "language": "th",
+      "viewport": [
+        800,
+        700
+      ],
+      "actual_size": [
+        800,
+        700
+      ],
+      "screenshot": "users-th-800x700.png",
+      "screenshot_sha256": "2db278e8603ac660624086e3fbcff61f49e03e89a58f64104082bf11a410652e",
+      "ui_equals_excel": true,
+      "leading_zero_ids_are_text": true,
+      "gregorian_arabic_dates": true,
+      "horizontal_scroll_review": {
+        "maximum": 17,
+        "last_cost_text": "64.00",
+        "last_cost_fully_visible": true,
+        "cell_rect": [
+          455,
+          0,
+          66,
+          33
+        ],
+        "viewport": [
+          522,
+          183
+        ],
+        "screenshot": "users-th-800x700-right.png",
+        "screenshot_sha256": "08e76a7bdcb064fe663f82ee314c6f5a046c97153c8dae3224fa1692ab7050ac"
+      },
+      "workbook_prompt_font": true,
+      "height_proxy_flags": []
+    },
+    {
+      "language": "en",
+      "viewport": [
+        1440,
+        900
+      ],
+      "actual_size": [
+        1440,
+        900
+      ],
+      "screenshot": "users-en-1440x900.png",
+      "screenshot_sha256": "360f854910ba4915ec89ee3d8a369654b1f3c2ecdd13badb60edb59d5b68dca3",
+      "ui_equals_excel": true,
+      "leading_zero_ids_are_text": true,
+      "gregorian_arabic_dates": true,
+      "horizontal_scroll_review": null,
+      "workbook_prompt_font": true,
+      "height_proxy_flags": []
+    },
+    {
+      "language": "en",
+      "viewport": [
+        800,
+        700
+      ],
+      "actual_size": [
+        800,
+        700
+      ],
+      "screenshot": "users-en-800x700.png",
+      "screenshot_sha256": "46678e8122d7e51b2b66f63f1bf33b8666c6737c7089344dcaef2e0ac8aca381",
+      "ui_equals_excel": true,
+      "leading_zero_ids_are_text": true,
+      "gregorian_arabic_dates": true,
+      "horizontal_scroll_review": {
+        "maximum": 135,
+        "last_cost_text": "64.00",
+        "last_cost_fully_visible": true,
+        "cell_rect": [
+          469,
+          0,
+          52,
+          33
+        ],
+        "viewport": [
+          522,
+          183
+        ],
+        "screenshot": "users-en-800x700-right.png",
+        "screenshot_sha256": "45172cba501abf726995fcc18dbfe6103502c1422cebfb99cd1c980a1642b064"
+      },
+      "workbook_prompt_font": true,
+      "height_proxy_flags": []
+    }
+  ],
+  "independent_fixture_expectation": {
+    "pages_per_user": 32,
+    "cost_per_user_thb": 64,
+    "user_id_text": [
+      "007",
+      "008"
+    ]
+  },
+  "visual_inspection": "No obvious missing or clipped Thai marks in the viewed synthetic wide/narrow Thai and narrow English captures; this is offscreen evidence only.",
+  "native_windows_dpi_or_office_proven": false,
+  "ui_production_change": false
+}

@@ -139,6 +139,36 @@ Task result codes for an actively running task are recorded without pretending
 they are completion codes. Capture executable and log hashes before/after the
 window under new output filenames; retain all originals.
 
+## Prompt and numeric/date fixture review at cbd16993
+
+The restored original Cloud checkout was checked against GitHub, without old
+scratch dependencies. App `cbd169939326d933618633134863081661867939` is integrated
+by fast-forward on the existing `codex/komi-v5.3-excel-integrated` line, preserving
+`fc9f410b` and `60e47129`. Full validation is pinned to that exact app in
+[run 47606325703](https://github.com/binlabongbom/komi-report-v5/actions/runs/47606325703);
+its hosted result does not attest the native rows below.
+
+Cloud Linux offscreen review reused the established report fixtures. Existing
+locale/responsive/numeric tests passed 17/17. Prompt Regular/Bold loaded from the
+bundled assets; the tested Thai vowels/tone marks had no missing glyphs and the
+sample runs resolved to Prompt. Four TH/EN views at 1440x900 and 800x700 had no
+vertical ink-height proxy flags. Viewed offscreen captures showed no obvious
+missing/clipped Thai marks. At 800px, intentional horizontal scrolling exposes
+the complete final cost cell in both languages; a partial viewport is not a
+changed numeric value.
+
+For the unchanged two-user/two-device/two-day fixture, 8 counters x 2 days x 2
+devices gives 32 pages/user, at 2 THB/page gives 64.00; UI and Excel agree. IDs
+`007`/`008` stay text, dates stay Gregorian `01/07/2026`-`02/07/2026` with Arabic
+digits, and workbook cells declare Prompt. Source fixture hashes stay unchanged.
+No narrowly reproduced product defect was found, so production UI was not changed.
+See [redacted synthetic evidence](evidence/users-integrated-prompt-review.json).
+
+This is glyph/geometry/offscreen and workbook-structure evidence, not native
+Windows display, DPI scaling, Office font rendering, installed GUI or physical
+proof. Those remain operator acceptance requirements; no font installation,
+runtime/Collector activation, customer data or lab machine was used here.
+
 ## Same-DB minimized/reboot evidence sheet
 
 Use this section within the existing acceptance record, not a second checklist
