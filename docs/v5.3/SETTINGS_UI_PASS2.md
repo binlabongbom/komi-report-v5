@@ -1,5 +1,72 @@
 # Settings operator review — pass 2
 
+## Late report A after B: actual Excel entry path
+
+Final test source **c6d5ba255364aa40d95883a6a9cf60acbabbabff**, isolated successor of the
+verified `fdfb2ee9` line via handoff `4c250e82`. No stale-data calculation defect
+was found in this sequence. Production code is unchanged from
+`ac14523a084354b9675921e13a02bc7e4187319d`; the final test refinement drives the
+visible Users date controls and verifies both displayed endpoints. The runtime change only localizes the selected
+report's read-failure guidance: English previously displayed a hardcoded Thai
+error/advice line despite an English Retry button. Both languages now lead with
+the failed selected report and the next action, Retry or change the date range;
+the existing exception detail and blocking behavior are preserved.
+
+Existing coverage was reviewed first: `test_reports_background_loading.py`
+already rejects a late result, but its snapshot contains no quantities;
+`test_everyday_report_context.py` tests a changed date and direct fixture export,
+while `test_report_export_job.py` separately tests the actual background writer.
+None joined a delayed A, completed/failed B and a click on the normal Export
+button. One parametrized integration test adds that missing intersection, with
+success/failure × Thai/English, reusing the real page fixture and SQLite readers.
+
+Synthetic schema-35 database: A is 01/07/2026, device `Synthetic A`, 5 pages;
+B is 02/07/2026, device `Synthetic B`, 7 pages. The unnamed account is text ID
+`007`. Daily meter category/pricing snapshots and per-account raw evidence are
+explicit fixture inputs, not reconstructed from a current physical meter.
+Only provider completion of the already-read A snapshot is held; B completes
+first through the real reader, then A returns. No Collector or network runs.
+
+| Normal operation checked | Result |
+| --- | --- |
+| B succeeds before A returns | B's selected day and 7-page account remain after A returns; By printer view assigns 7 to B and does not restore A's 5 |
+| Click Export → selected preview dates → save | Actual `PageHistoryV5` handler, background `export_report_selection`, real SQLite reads and workbook writer run. Only the date/save pickers and completion message are answered by the fixture. Reopened Users and Legacy users show 7; Daily shows 02/07/2026 and B=7. `007` remains Excel text |
+| B fails before late A succeeds | Old quantities remain hidden, has_data=false, normal Export disabled. Clicking it opens no picker and creates no workbook. The same selected period/error survives A's late return; it is not shown as zero or a successful export |
+| Retry after B failure | Normal Retry reloads B and permits export only after its 7-page result is displayed. The reopened workbook matches that B scope |
+| Names / configured groups | UI and workbook intentionally retain both configured printer headings. A's heading is not an A observation: the selected Daily row has A unavailable and B=7. This test does not redefine per-printer visual filters as an export policy |
+| Source preservation | Closed SQLite input SHA-256 is unchanged after the reads/export; no source repair, schema/default change or billable posting during reporting |
+
+Before the text change the completed fixture produced **3 passed / 1 failed**:
+only the English B-failure next-action assertion failed. Afterward all four
+new cases passed; the pre-refinement context/background-loading slice passed
+**20 / 0 failed / 0 skipped on Cloud Python 3.12**. The final visible-control
+refinement separately passed all four new Cloud cases, and the complete 20-case
+slice passed on Windows at the final source below. Earlier prototype mistakes
+about the UI name column, configured Excel headings and incomplete category
+snapshots were corrected in the fixture; they are not reported as product bugs.
+The source-owned inventory adds four cases to the existing file (3710 planned
+desktop cases, still 319 files), not a new full-suite execution claim.
+
+The initial [Windows run 47652475242](https://github.com/binlabongbom/komi-report-v5/actions/runs/47652475242)
+failed before dependency installation or tests: checkout depth 2 omitted the
+required `fdfb2ee9` ancestor, so the unchanged ancestry assertion returned
+`fatal: Not a valid commit name`. The correction changes only checkout to full
+history and retains that assertion, exact app/tree and allowed-diff checks.
+This is a CI setup failure, not a product test failure or a suppressed result.
+The corrected [Windows run 47652634474 / job 146091897663](https://github.com/binlabongbom/komi-report-v5/actions/runs/47652634474/job/146091897663)
+passed all 20 cases at `ac14523a`. The final visible-control test refinement
+uses the same production code. Its own pinned [Windows run 47653016296 / job
+146093081488](https://github.com/binlabongbom/komi-report-v5/actions/runs/47653016296/job/146093081488)
+passed **20 / 0 failed / 0 skipped** at exact source `c6d5ba25`, controller
+`920b72694289f2c16ee3a0ee93773207e3812266`. Source/tree, unchanged services,
+schema 35, closed production collection and the final test-only delta are
+checked before execution. No full regression was rerun.
+This tests rapid **period** changes with different printer evidence on each
+day. It does not prove every visual printer-checkbox/export combination,
+live Collector changes while exporting, physical printing, installed Windows
+interaction or licensed Microsoft Excel rendering. Previous full regression
+remains the exact `fdfb2ee9` run; it is not relabeled as testing this text delta.
+
 ## First launch and registration copy follow-up
 
 Application source: **4464e9d9c348fce500431ca4be91dd0806dadb5e**; predecessor
