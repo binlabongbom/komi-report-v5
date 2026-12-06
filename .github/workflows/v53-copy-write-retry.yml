@@ -1,0 +1,71 @@
+name: V5.3 partial SQLite write and import retry
+"on":
+  push:
+    branches: [codex/komi-v5.3-copy-write-retry]
+permissions:
+  contents: read
+jobs:
+  windows-validation:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ui
+            expected: 167
+            files: test_copy_import_ui.py test_history_preview_ui.py test_history_draft_export_ui.py test_import_preview.py
+          - name: staging
+            expected: 63
+            files: test_copy_import_staging.py
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+      KOMI_DISCOVERY_DISABLED: '1'
+      EXPECTED_CASES: ${{ matrix.expected }}
+      OUTPUT_DIR: write-retry-ci-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - name: Install locked validation dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r source/requirements-windows-x64.lock.txt -r source/requirements-dev.lock.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed' }
+      - name: Verify presentation-only scope and closed defaults
+        run: |
+          python -c "import os,subprocess; assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA']; p=subprocess.check_output(['git','diff','--name-only','042de6ab8c9b9d92dd9d63761f56226b9a54ed76','HEAD','--','source',':!source/tests'],text=True).splitlines(); assert p==['source/ui/copy_import.py'],p; n=subprocess.check_output(['git','diff','--numstat','042de6ab8c9b9d92dd9d63761f56226b9a54ed76','HEAD','--','source/ui/copy_import.py'],text=True).split(); assert n[:2]==['6','0'],n"
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected runtime scope' }
+          git diff --exit-code 042de6ab8c9b9d92dd9d63761f56226b9a54ed76 HEAD -- source/services source/migrations.py source/database.py source/config.py source/runtime_config.py source/tools packaging/windows web tools/issuer tools/lab tools/updates .python-version .node-version LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'Backend, schema, defaults, trust or packaging changed' }
+          python -c "import sys; sys.path.insert(0,'source'); from migrations import CURRENT_SCHEMA_VERSION; from services.collector_activation import collection_permitted; from services.update_service import configured_policy; assert CURRENT_SCHEMA_VERSION==35 and collection_permitted() is False and configured_policy() is None; print('Schema 35 and production collection/update holds unchanged')"
+          if ($LASTEXITCODE -ne 0) { throw 'Default activation changed' }
+          python -m ruff check source/ui/copy_import.py source/tests/test_copy_import_ui.py --select F401,F811,F821,F822,F823,F841
+          if ($LASTEXITCODE -ne 0) { throw 'UI/test lint failed' }
+      - name: Validate synthetic recovery and ordinary retry
+        run: |
+          $files = '${{ matrix.files }}'.Split(' ')
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir $env:OUTPUT_DIR --files @files
+          if ($LASTEXITCODE -ne 0) { throw 'Copy retry regression failed' }
+          python -c "import json,os; from pathlib import Path; d=json.loads((Path(os.environ['OUTPUT_DIR'])/'results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==d['counts']['passed']==int(os.environ['EXPECTED_CASES']) and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_recovery_proven':False,'backend_validation_changed':False}))"
+          if ($LASTEXITCODE -ne 0) { throw 'Incomplete exact-source evidence' }
+      - name: Preserve synthetic text evidence only
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: v53-write-retry-${{ matrix.name }}-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ env.OUTPUT_DIR }}/*.json
+            ${{ env.OUTPUT_DIR }}/*.xml
+            ${{ env.OUTPUT_DIR }}/*.log

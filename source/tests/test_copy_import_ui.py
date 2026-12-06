@@ -535,6 +535,105 @@ def test_failed_migration_shows_actionable_error_and_leaves_destination_absent(o
         assert not list(target.parent.glob(service.PREFIX + "*"))
 
 
+@pytest.mark.parametrize("old", ("5.2.4", "5.2.12"), indirect=True)
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_partial_sqlite_backup_failure_retries_same_destination_without_additive_reports(
+    old, tmp_path, monkeypatch, language
+):
+    from test_copy_import_staging import assert_inactive_reports_and_excel
+    from test_history_draft_export_ui import choose_files
+    from test_history_preview_ui import preview
+    from PyQt6.QtCore import QDate
+
+    set_language(language)
+    active = Path(database.get_db_path())
+    effective = active.read_bytes()
+    original = service.projection(old / "data/baseline.sqlite3")
+    before = fingerprint(old)
+    faults = []
+    connect = sqlite3.connect
+
+    class PartialBackup(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            path = Path(target.execute("PRAGMA database_list").fetchone()[2])
+            if path.parent.name == "data" and path.parent.parent.name.startswith(service.PREFIX):
+                def fail_after_page(status, remaining, total):
+                    assert total > remaining > 0  # A real SQLite page copy, not a migration stub.
+                    assert path.is_file() and (path.parent.parent / "recovery/source.sqlite3").is_file()
+                    assert not (path.parent.parent / "receipt.json").exists()
+                    faults.append((remaining, total))
+                    raise sqlite3.OperationalError("disk I/O error")
+
+                return super().backup(target, pages=1, progress=fail_after_page)
+            return super().backup(target, **kwargs)
+
+    def partial_connect(*args, **kwargs):
+        kwargs.setdefault("factory", PartialBackup)
+        return connect(*args, **kwargs)
+
+    with dialog() as (page, view):
+        check(view, old, monkeypatch)
+        page.report_center.history_preview_action.trigger()
+        history = page._history_preview_dialog
+        choose_files(history, old, monkeypatch)
+        history.accounts.setCurrentIndex(next(i for i in range(history.accounts.count())
+            if history.accounts.itemData(i).kind == "device" and history.accounts.itemData(i).slot == 0))
+        history.start_date.setDate(QDate(2026, 8, 31))
+        history.end_date.setDate(QDate(2026, 9, 1))
+        preview(history)
+        expected = [(5, 5, "matched"), (3, 3, "matched")]
+        assert [(r.old_value, r.new_value, r.status) for r in history.view.rows] == expected
+        target = destination(view, tmp_path, monkeypatch, tmp_path.name + "-write-retry")
+        view.confirmed.setChecked(True)
+        with monkeypatch.context() as failing:
+            failing.setattr(sqlite3, "connect", partial_connect)
+            view.create_button.click()
+            wait_until(lambda: view.future is None)
+        assert len(faults) == 1
+        assert view.phase == "error" and view.error_code == "staging_copy_unavailable"
+        assert ("สิทธิ์เขียน" if language == "th" else "write access") in view.status.text()
+        assert ("ตรวจปลายทางใหม่" if language == "th" else "Check new destination") in view.status.text()
+        assert view.receipt is None and view.destination is None and not view.confirmed.isChecked()
+        assert not view.create_button.isEnabled() and view.validate_button.isEnabled()
+        assert not target.exists() and not list(target.parent.glob(service.PREFIX + "*"))
+        screenshot(view, f"write-failure-{language}-{json.loads((old / 'baseline.json').read_text())['version']}")
+        assert fingerprint(old) == before and active.read_bytes() == effective
+        preview(history)
+        assert [(r.old_value, r.new_value, r.status) for r in history.view.rows] == expected
+
+        # Ordinary retry: same dialog, same new folder, recheck and reconfirm.
+        # No source restoration, pending-directory adoption, or database switch.
+        view.validate_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.phase == "ready" and view.destination == target
+        assert not view.confirmed.isChecked() and not view.create_button.isEnabled()
+        view.confirmed.setChecked(True)
+        view.create_button.click()
+        wait_until(lambda: view.future is None)
+        assert view.phase == "created", view.status.text()
+        receipt = service.inspect_staging(target)
+        assert receipt["source_version"] == json.loads((old / "baseline.json").read_text())["version"]
+        assert receipt["target_schema"] == 35 and receipt["all_original_rows_retained"]
+        assert not any(receipt[k] for k in ("database_activated", "collector_started", "history_apply_allowed"))
+        service.verify_retention(original, service.projection(target / "data/database.sqlite3", original))
+        screenshot(view, f"write-retry-completed-{language}-{receipt['source_version']}")
+        retained = fingerprint(target)
+        view.close()
+        # New report widgets and Excel are opened twice on the completed copy.
+        # Existing assertions cover device/day 5+3 and 7+4, users 8/11, Decimal
+        # 19.00 and distinct text ID 007. Reopening cannot add another delta.
+        for attempt in range(2):
+            with monkeypatch.context() as reporting:
+                assert_inactive_reports_and_excel(
+                    target / "data/database.sqlite3", tmp_path / f"retry-{attempt}.xlsx", language, reporting
+                )
+            assert fingerprint(target) == retained
+        preview(history)
+        assert [(r.old_value, r.new_value, r.status) for r in history.view.rows] == expected
+        assert fingerprint(old) == before and active.read_bytes() == effective
+        assert database.get_db_path() == active
+
+
 def test_locale_changes_do_not_reread_or_mutate_checked_data(old, tmp_path, monkeypatch):
     with dialog() as (page, view):
         check(view, old, monkeypatch)

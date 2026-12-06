@@ -49,6 +49,10 @@ ERRORS = {
         "อัปเกรดสำเนาไม่สำเร็จ ยังไม่สร้างปลายทาง โปรดตรวจสำเนาใหม่",
         "Copy upgrade failed. No destination was published; check the copy again",
     ),
+    "staging_copy_unavailable": (
+        "สร้างชุดแยกไม่สำเร็จ ตรวจสิทธิ์อ่านสำเนา สิทธิ์เขียนและพื้นที่ว่างปลายทาง เมื่อแก้แล้วกด “ตรวจปลายทางใหม่” และยืนยันอีกครั้ง อย่าแก้ฐานต้นฉบับ",
+        "Could not create the separate package. Check copy read access, destination write access and free space. After resolving the problem, click Check new destination and confirm again. Do not alter the original database",
+    ),
     "source_rows_not_preserved": (
         "เก็บแถวข้อมูลเดิมได้ไม่ครบ จึงไม่สร้างชุดแยก",
         "Original rows could not all be retained; no package was published",
@@ -428,6 +432,8 @@ class CopyImportDialog(QDialog):
                 self.confirmed.setChecked(False)
         except Exception as error:
             code = str(error) if isinstance(error, PreviewBlocked) else "operation_unavailable"
+            if self.operation == "create" and code == "copy_or_record_unavailable":
+                code = "staging_copy_unavailable"
             self.set_error(code)
             if self.operation == "review":
                 self.review = None
