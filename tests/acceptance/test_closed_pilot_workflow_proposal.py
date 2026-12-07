@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
 # Reviewed historical UI clarity successor; trust/defaults/signing unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = 'a2dd244134a1168d81077d1203826ae7ffcc498120818d74df5d10ab8d849eab'
+PROTECTED_INVENTORY_SHA256 = '9d99bbbe0cc8b0df9d0e02e582889d0a4a57db81621aa57ac49a6e02e1766adf'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

@@ -85,7 +85,13 @@ def test_actual_preview_uses_summary_and_explicit_keyboard_technical_details(cop
         assert dialog.accounts.hasFocus()
         raw = dialog.evidence.toPlainText()
         assert view.rows[0].evidence_text in raw
-        dialog.evidence_toggle.setFocus()
+        dialog.table.setFocus()
+        QTest.keyClick(dialog.table, Qt.Key.Key_Down)
+        assert dialog.table.currentRow() == 1
+        QTest.keyClick(dialog.table, Qt.Key.Key_Up)
+        assert dialog.table.currentRow() == 0 and dialog.evidence.toPlainText() == raw
+        QTest.keyClick(dialog.table, Qt.Key.Key_Tab)
+        assert dialog.evidence_toggle.hasFocus(), 'Tab must leave the read-only table for evidence controls'
         QTest.keyClick(dialog.evidence_toggle, Qt.Key.Key_Space)
         assert dialog.evidence_summary.isVisible()
         assert dialog.evidence_summary.text() == summary
@@ -94,11 +100,18 @@ def test_actual_preview_uses_summary_and_explicit_keyboard_technical_details(cop
         dialog.technical.toggle.setFocus()
         QTest.keyClick(dialog.technical.toggle, Qt.Key.Key_Space)
         assert dialog.evidence.isVisible() and dialog.evidence.isReadOnly()
+        QTest.keyClick(dialog.technical.toggle, Qt.Key.Key_Tab)
+        assert dialog.evidence.hasFocus()
+        QApplication.processEvents()
+        viewport = dialog.body_scroll.viewport()
+        assert viewport.rect().contains(dialog.evidence.mapTo(viewport, dialog.evidence.rect().center()))
         dialog.evidence.selectAll()
         assert dialog.evidence.textCursor().selectedText()
         assert dialog.evidence.toPlainText() == raw and dialog.view is view
+        dialog.technical.toggle.setFocus()
         QTest.keyClick(dialog.technical.toggle, Qt.Key.Key_Space)
         assert not dialog.evidence.isVisible()
+        dialog.body_scroll.verticalScrollBar().setValue(0)
         capture(dialog, f'preview-{language}-{width}')
         if width == 1060 and language == 'th' and os.environ.get('V53_HISTORY_POLISH_SCREENSHOTS'):
             previous_size = dialog.size()

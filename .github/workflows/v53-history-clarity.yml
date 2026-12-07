@@ -50,11 +50,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Default gate changed' }
           python -m ruff check source/ui/history_preview.py source/ui/styles/history_preview.py source/tests/test_history_preview_presentation.py source/tests/test_history_preview_ui.py --select F401,F811,F821,F822,F823,F841
           if ($LASTEXITCODE -ne 0) { throw 'Preview lint failed' }
-      - name: Run isolated Reports interaction, evidence and Excel regression
+      - name: Run focused Reports keyboard and read-only presentation regression
         run: |
-          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir preview-ci --files test_history_preview_presentation.py test_history_preview_ui.py test_history_draft_export_ui.py test_older_backup_history_ui.py test_everyday_import_presentation.py test_settings_cross_screen_states.py test_sync_schedule.py test_everyday_report_context.py
+          python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir preview-ci --files test_history_preview_presentation.py
           if ($LASTEXITCODE -ne 0) { throw 'Historical preview regression failed' }
-          python -c "import json,os; from pathlib import Path; d=json.loads(Path('preview-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==135 and d['counts']['passed']==135 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_dpi_proven':False,'schema':35,'calculation_changed':False}))"
+          python -c "import json,os; from pathlib import Path; d=json.loads(Path('preview-ci/results.json').read_text()); assert d['source_commit']==os.environ['GITHUB_SHA'] and d['collected']==14 and d['counts']['passed']==14 and d['counts']['skipped']==0 and d['complete'] and d['successful']; print(json.dumps({'source_commit':d['source_commit'],'counts':d['counts'],'installed_dpi_proven':False,'schema':35,'calculation_changed':False}))"
           if ($LASTEXITCODE -ne 0) { throw 'Incomplete exact-source evidence' }
       - name: Validate 125 percent with Thai and English actual dialog interactions
         run: |

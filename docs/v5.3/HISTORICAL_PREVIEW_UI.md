@@ -183,3 +183,20 @@ Native Windows per-monitor DPI, licensed Excel font substitution, real installed
 backup provenance and physical collection/printing remain unverified here.
 Schema 35, calculations, report/export data fields, defaults and trust gates are
 unchanged; automatic next-launch database cutover stays on HOLD.
+
+### Keyboard follow-up
+
+A final actual-widget check reproduced another bounded UX issue: Tab stayed in
+read-only table cells instead of reaching the evidence controls. The table now
+uses `setTabKeyNavigation(False)`; Up/Down still selects records, Tab reaches the
+evidence disclosure and then the technical disclosure, and the focused read-only
+raw text scrolls into view. Copying it keeps the exact raw text. The one-case
+regression was red before the one-line production fix; all 14 presentation cases
+then passed on Cloud, without replacing any earlier failure evidence.
+
+The existing 135-case Windows run on `60e1dd97` is preserved. Its nonvisual
+keyboard-only successor uses the same validation workflow for 14 presentation
+cases at each scale plus 23 closed-pilot guards; it does not repeat the broader
+135-case selection. No report/export/model code or schema changes in the
+follow-up. The original visual screenshots remain labelled with their exact
+capture source, `60e1dd97`; keyboard-follow-up captures are separately retained.
