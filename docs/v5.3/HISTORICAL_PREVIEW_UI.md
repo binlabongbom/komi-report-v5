@@ -200,3 +200,19 @@ cases at each scale plus 23 closed-pilot guards; it does not repeat the broader
 135-case selection. No report/export/model code or schema changes in the
 follow-up. The original visual screenshots remain labelled with their exact
 capture source, `60e1dd97`; keyboard-follow-up captures are separately retained.
+
+### Confirmed Windows results
+
+| Exact app source | Validation run | 100% | 125% | Closed-pilot checks |
+| --- | --- | --- | --- | --- |
+| [`60e1dd977b6e67b9b81af1d1b926a8f8984353c3`](https://github.com/binlabongbom/komi-report-v5/commit/60e1dd977b6e67b9b81af1d1b926a8f8984353c3) | [47742131568](https://github.com/binlabongbom/komi-report-v5/actions/runs/47742131568), job 146375502048 | 135 passed | 14 passed | 23 passed |
+| [`f13690b98587b7412ec62ff26f070403a37f1929`](https://github.com/binlabongbom/komi-report-v5/commit/f13690b98587b7412ec62ff26f070403a37f1929) — keyboard successor | [47743344013](https://github.com/binlabongbom/komi-report-v5/actions/runs/47743344013), job 146379420033 | 14 passed | 14 passed | 23 passed |
+
+Both runs finished successfully with zero failed/skipped cases, exact-source
+completeness checks, schema/default/refusal guards and synthetic text evidence.
+The 135-case selection was not rerun for the one-line keyboard-only follow-up;
+only its affected presentation cases were repeated. This is scoped Windows CI,
+not a new full desktop regression or installed Windows acceptance. The main Thai
+comparison, narrow insufficient view and full-height image reproduced
+byte-identically after the keyboard change, so existing saved visual evidence is
+retained with its original capture revision rather than uploaded again.
