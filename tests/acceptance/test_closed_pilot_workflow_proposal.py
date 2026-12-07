@@ -9,9 +9,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'docs/v5.3/proposals/closed-pilot-build-only.yml.example'
-# Reviewed report-context/export successor inventory; trust/defaults/signing unchanged.
+# Reviewed historical UI clarity successor; trust/defaults/signing unchanged.
 # Works in shallow checkouts without fetching unrelated local-only commits.
-PROTECTED_INVENTORY_SHA256 = '4b8796565d28cd41e68f5ef576380e010992f878c0c354647f3e756c325bc380'
+PROTECTED_INVENTORY_SHA256 = 'a2dd244134a1168d81077d1203826ae7ffcc498120818d74df5d10ab8d849eab'
 PINS = {
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
     'actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97',

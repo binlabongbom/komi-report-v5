@@ -7,9 +7,13 @@ def dialog_qss(object_name='historical_usage_preview'):
     return f'''
 {root} {{ background:#F3F6F8; color:{tokens.C_TEXT}; }}
 {root} QWidget#copy_import_body {{ background:#F3F6F8; }}
+{root} QWidget#history_preview_body {{ background:#F3F6F8; }}
 {root} QLabel {{ background:transparent; border:0; }}
 {root} QWidget#history_scope_controls,
+{root} QWidget#history_usage_comparison,
 {root} QWidget#history_evidence_card {{ background:{reports.PANEL}; border:1px solid {reports.LINE}; border-radius:8px; }}
+{root} QLabel#history_preview_notice {{ color:{reports.NAVY}; font-weight:600; }}
+{root} QLabel#history_usage_value {{ color:{reports.NAVY}; font-size:22pt; font-weight:600; padding:2px 0; }}
 {root} QLabel#history_field_label {{ color:{reports.SLATE}; font-weight:600; }}
 {root} QLineEdit, {root} QComboBox, {root} QDateEdit {{
     background:{reports.PANEL}; color:{tokens.C_TEXT}; border:1px solid {reports.LINE};

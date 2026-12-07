@@ -453,7 +453,7 @@ def test_untrusted_html_or_report_cannot_supply_a_provenance_path(copied, tmp_pa
         dialog.inspect_button.click()
         wait_until(lambda: dialog.future is None)
         assert dialog.checked is None and dialog.table.rowCount() == 0 and not dialog.preview_button.isEnabled()
-        assert "เปิดตัวอย่างไม่ได้" in dialog.status.text()
+        assert "ตรวจสำเนาไม่ได้" in dialog.status.text()
 
 
 def test_native_file_picker_refuses_a_file_outside_the_selected_copy(copied, tmp_path, monkeypatch):

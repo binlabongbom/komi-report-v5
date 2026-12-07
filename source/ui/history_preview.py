@@ -15,19 +15,23 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QInputDialog,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -296,22 +300,56 @@ class HistoryPreviewDialog(QDialog):
         self._field_labels.append((widget, label))
         return host
 
+    def _disclosure(self, thai, english, content):
+        toggle = self._authored(QToolButton(), thai, english)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setCheckable(True)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
+        content.hide()
+        def expand(checked):
+            content.setVisible(checked)
+            toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
+        toggle.toggled.connect(expand)
+        return toggle
+
     def _build(self):
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        body = QWidget()
+        body.setObjectName('history_preview_body')
+        self.body_scroll.setWidget(body)
+        outer.addWidget(self.body_scroll, 1)
+        layout = QVBoxLayout(body)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(8)
-        layout.addWidget(
-            self._plain(
-                "ดูสำเนาเท่านั้น · ไม่แก้ฐานหรือบัญชี · ไม่ยืนยันยอดเต็มวันหรือค่าใช้จ่าย",
-                "Preview from a copy only. No database/account changes, full-day approval or billing.",
-            )
+        self.preview_notice = self._plain(
+            "ตัวอย่างจากสำเนา · ยังไม่ได้แก้ยอดจริง",
+            "Preview from a copy · Actual usage is unchanged",
         )
+        self.preview_notice.setObjectName('history_preview_notice')
+        layout.addWidget(self.preview_notice)
         self.origin_label = self._plain(
             "รับเฉพาะสำเนาทดสอบที่ยืนยันที่มาแล้ว · ไม่รับสำเนารุ่นติดตั้งที่ยังไม่ยืนยันที่มา",
             "Currently accepts checked source fixtures. Unverified installed-copy provenance is rejected.",
         )
         self.origin_label.setStyleSheet(text_styles.label(C_TEXT2))
-        layout.addWidget(self.origin_label)
+        self.copy_limits = QWidget()
+        limits_layout = QVBoxLayout(self.copy_limits)
+        limits_layout.setContentsMargins(12, 0, 12, 6)
+        limits_layout.addWidget(self.origin_label)
+        self.limits_notice = self._plain(
+            "ไม่แก้ฐานหรือบัญชี · ไม่ยืนยันยอดเต็มวันหรือค่าใช้จ่าย",
+            "No database/account changes, full-day approval or billing.",
+        )
+        limits_layout.addWidget(self.limits_notice)
+        self.copy_details_toggle = self._disclosure(
+            'เกี่ยวกับสำเนาและข้อจำกัด', 'About the copy and limits', self.copy_limits)
+        layout.addWidget(self.copy_details_toggle)
+        layout.addWidget(self.copy_limits)
         self.source_panel = QWidget()
         source_layout = QVBoxLayout(self.source_panel)
         source_layout.setContentsMargins(0, 0, 0, 0)
@@ -385,9 +423,9 @@ class HistoryPreviewDialog(QDialog):
         self.start_date, self.end_date = _ScopeDate(), _ScopeDate()
         for editor in (self.start_date, self.end_date):
             editor.setCalendarPopup(True)
-            editor.setMinimumWidth(135)
+            editor.setMinimumWidth(170)
             editor.dateChanged.connect(self._dates_changed)
-        self.preview_button = self._button("เปิดตัวอย่าง", "Open preview", self.preview)
+        self.preview_button = self._button("เปรียบเทียบยอด", "Compare usage", self.preview)
         self.preview_button.setObjectName('history_preview_open')
         for editor in (self.printers, self.accounts, self.start_date, self.end_date):
             editor.setMinimumHeight(42)
@@ -408,6 +446,33 @@ class HistoryPreviewDialog(QDialog):
         results_layout = QVBoxLayout(self.results_panel)
         results_layout.setContentsMargins(0, 0, 0, 0)
         results_layout.setSpacing(6)
+        self.comparison = QWidget()
+        self.comparison.setObjectName('history_usage_comparison')
+        comparison_layout = QVBoxLayout(self.comparison)
+        comparison_layout.setContentsMargins(14, 10, 14, 10)
+        comparison_layout.setSpacing(4)
+        self.selected_day = self._plain()
+        comparison_layout.addWidget(self.selected_day)
+        values = QHBoxLayout()
+        self.old_usage, self.new_usage = self._plain(), self._plain()
+        for label, value in ((('ยอดเดิม', 'Old usage'), self.old_usage),
+                             (('ยอดจากหลักฐาน', 'Usage from evidence'), self.new_usage)):
+            column = QVBoxLayout()
+            column.addWidget(self._plain(*label))
+            value.setObjectName('history_usage_value')
+            value.setFont(fnt(22, True))
+            value.ensurePolished()
+            value.setMinimumHeight(value.fontMetrics().lineSpacing() + 10)
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+            column.addWidget(value)
+            values.addLayout(column, 1)
+        comparison_layout.addLayout(values)
+        self.usage_interval_note = self._plain(
+            'เฉพาะช่วงที่มีหลักฐาน · — คือยังยืนยันไม่ได้ ไม่ใช่ 0',
+            'Observed intervals only · — means unverified, not zero',
+        )
+        comparison_layout.addWidget(self.usage_interval_note)
+        results_layout.addWidget(self.comparison)
         self.table = QTableWidget(0, 6)
         self.table.setMinimumHeight(140)
         self.table.setProperty("i18n_data", True)
@@ -427,11 +492,11 @@ class HistoryPreviewDialog(QDialog):
         evidence_layout = QVBoxLayout(self.evidence_card)
         evidence_layout.setContentsMargins(14, 10, 14, 10)
         evidence_layout.setSpacing(4)
-        self.evidence_label = self._plain('สรุปหลักฐานของรายการที่เลือก', 'Selected evidence summary')
-        self.evidence_label.setFont(fnt(F_MD, True))
         self.evidence_summary = self._plain()
         self.evidence_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard)
-        evidence_layout.addWidget(self.evidence_label)
+        self.evidence_toggle = self._disclosure(
+            'ดูค่ามิเตอร์ต้น–ปลายและที่มาของยอด', 'Meter endpoints and usage evidence', self.evidence_summary)
+        evidence_layout.addWidget(self.evidence_toggle)
         evidence_layout.addWidget(self.evidence_summary)
         results_layout.addWidget(self.evidence_card)
         self.technical = technical_details('', self)
@@ -458,7 +523,8 @@ class HistoryPreviewDialog(QDialog):
         layout.addWidget(self.results_panel, 1)
         self._show_result_widgets(False)
         footer = QHBoxLayout()
-        self.export_button = self._button("ส่งออกร่าง Excel…", "Export review draft…", self.export_draft)
+        footer.setContentsMargins(20, 0, 20, 18)
+        self.export_button = self._button("บันทึก Excel สำหรับตรวจทาน…", "Save review Excel…", self.export_draft)
         self.cancel_export_button = self._button("ยกเลิกส่งออก", "Cancel export", self.cancel_export)
         self.cancel_export_button.hide()
         footer.addWidget(self.export_button)
@@ -466,7 +532,7 @@ class HistoryPreviewDialog(QDialog):
         footer.addStretch()
         self.close_button = self._button("ปิด", "Close", self.reject)
         footer.addWidget(self.close_button)
-        layout.addLayout(footer)
+        outer.addLayout(footer)
         scope_controls = (self.printers, self.accounts, self.start_date, self.end_date)
         for editor in scope_controls:
             editor.ensurePolished()
@@ -474,7 +540,7 @@ class HistoryPreviewDialog(QDialog):
         for editor in scope_controls:
             editor.setFixedHeight(control_height)
         order = (self.printers, self.accounts, self.start_date, self.end_date, self.preview_button,
-                 self.table, self.evidence_summary, self.technical.toggle, self.evidence,
+                 self.table, self.evidence_toggle, self.evidence_summary, self.technical.toggle, self.evidence,
                  self.technical_copy, self.export_button, self.cancel_export_button, self.close_button)
         for previous, following in zip(order, order[1:]):
             self.setTabOrder(previous, following)
@@ -499,7 +565,7 @@ class HistoryPreviewDialog(QDialog):
         try:
             name = relative_name(Path(selected).absolute().relative_to(root).as_posix())
         except ValueError:
-            self._set_status("blocked", code="path_outside_scope")
+            self._set_status("check_blocked", code="path_outside_scope")
             return
         (self.database_path if family == "database" else self.provenance_path).setText(name)
 
@@ -519,13 +585,17 @@ class HistoryPreviewDialog(QDialog):
         self.table.setRowCount(0)
         self.evidence.clear()
         self.evidence_summary.clear()
+        self.selected_day.clear()
+        self.old_usage.clear()
+        self.new_usage.clear()
+        self.evidence_toggle.setChecked(False)
         self.technical.text = ''
         self.technical.toggle.setChecked(False)
         self.draft_path.clear()
         self._show_result_widgets(False)
 
     def _show_result_widgets(self, visible):
-        for widget in (self.table, self.evidence_card, self.technical, self.export_scope):
+        for widget in (self.comparison, self.table, self.evidence_card, self.technical, self.export_scope):
             widget.setVisible(visible)
         self.draft_path.setVisible(visible and bool(self.draft_path.text()))
 
@@ -761,7 +831,8 @@ class HistoryPreviewDialog(QDialog):
             if self._operation == "export":
                 self._set_status("draft_reload")
             else:
-                self._set_status("blocked", code=code if code in REASONS else "copy_or_record_unavailable")
+                self._set_status("check_blocked" if self._operation == "check" else "blocked",
+                                 code=code if code in REASONS else "copy_or_record_unavailable")
         self._update_enabled()
 
     def _populate_printers(self):
@@ -829,7 +900,7 @@ class HistoryPreviewDialog(QDialog):
 
     def _render_status(self):
         messages = {
-            "choose": ("เลือกสำเนาและตรวจแหล่งที่มาก่อนเปิดตัวอย่าง", "Choose and check a copy before opening a preview"),
+            "choose": ("เลือกสำเนาแล้วกดตรวจสำเนา ก่อนเปรียบเทียบยอด", "Choose a copy, then check it before comparing usage"),
             "checking": ("กำลังตรวจสำเนาและขอบเขตหลักฐาน…", "Checking the copy and evidence scope…"),
             "reading": ("กำลังอ่านหลักฐานย้อนหลัง…", "Reading historical evidence…"),
             "exporting": (
@@ -855,16 +926,23 @@ class HistoryPreviewDialog(QDialog):
                 "ตรวจสำเนาแล้ว แต่ยังไม่มีขอบเขตหลักฐานที่ระบุเครื่องได้",
                 "Copy checked, but no attributable historical scope is available",
             ),
-            "ready": ("เลือกเปิดตัวอย่างเพื่อเปรียบเทียบ ยังไม่มีการบันทึกยอด", "Open a preview to compare. No usage is saved"),
+            "ready": ("กดเปรียบเทียบยอดเพื่อดูยอดเดิมและยอดจากหลักฐาน", "Compare usage to see the saved and evidence-based values"),
             "range": ("เลือกวันที่เริ่มไม่เกินวันสิ้นสุดและไม่เกิน 366 วัน", "Choose an ordered date range of at most 366 dates"),
             "opened": (
-                "เปิดตัวอย่าง {count} รายการ · ข้อมูลไม่พอ {held} รายการ · ยอดเป็นช่วงที่มีหลักฐานเท่านั้น",
-                "Opened {count} rows · Insufficient evidence: {held} · Observed intervals only",
+                "เปรียบเทียบแล้ว {count} รายการ · ข้อมูลไม่พอ {held} รายการ",
+                "Compared {count} rows · Insufficient evidence: {held}",
             ),
-            "blocked": ("เปิดตัวอย่างไม่ได้ · {reason}", "Preview unavailable · {reason}"),
+            "check_blocked": (
+                "ตรวจสำเนาไม่ได้ · {reason}\nเลือกสำเนาที่มีหลักฐานครบ แล้วตรวจสำเนาอีกครั้ง",
+                "Copy check unavailable · {reason}\nChoose a copy with complete evidence, then check it again",
+            ),
+            "blocked": (
+                "ดูยอดเปรียบเทียบไม่ได้ · {reason}\nตรวจสำเนาอีกครั้งก่อนเปรียบเทียบยอด",
+                "Comparison unavailable · {reason}\nCheck the copy again before comparing usage",
+            ),
         }
         values = dict(self._status_args)
-        if self._status_key in {"blocked", "draft_failed"}:
+        if self._status_key in {"check_blocked", "blocked", "draft_failed"}:
             values["reason"] = reason_text(values.pop("code"))
         self.status.setText(tr(*messages[self._status_key]).format(**values))
 
@@ -901,8 +979,8 @@ class HistoryPreviewDialog(QDialog):
         label = tr(*KINDS[scope.kind]) + (f" · {scope.subject_id}" if scope.subject_id else "")
         self.export_scope.setText(
             tr(
-                "ร่างตามพรีวิว: Slot {slot} · {serial} · {account} · {start}–{end} · ตรวจทานเท่านั้น",
-                "Draft follows preview: Slot {slot} · {serial} · {account} · {start}–{end} · Review only",
+                "Excel สำหรับตรวจทาน · Slot {slot} · {serial} · {account} · {start}–{end} · ไม่แก้ยอดจริง",
+                "Review Excel · Slot {slot} · {serial} · {account} · {start}–{end} · Actual usage unchanged",
             ).format(
                 slot=scope.slot + 1,
                 serial=scope.serial,
@@ -916,8 +994,16 @@ class HistoryPreviewDialog(QDialog):
         row = self.table.currentRow()
         text = ""
         summary = tr('เลือกรายการเพื่อดูสรุปหลักฐาน', 'Select a row to review its evidence')
+        self.selected_day.clear()
+        self.old_usage.clear()
+        self.new_usage.clear()
         if self.view and 0 <= row < len(self.view.rows):
             record = self.view.rows[row]
+            self.selected_day.setText(tr('รายการที่เลือก · {day}', 'Selected row · {day}').format(
+                day=record.day.strftime('%d/%m/%Y')))
+            for widget, value in ((self.old_usage, record.old_value), (self.new_usage, record.new_value)):
+                widget.setText(tr('ยังยืนยันไม่ได้', 'Unverified') if value is None else
+                               tr('{count} หน้า', '{count} pages').format(count=count_text(value)))
             summary = evidence_summary_text(record)
             text = record.evidence_text
             if record.reasons:
@@ -948,7 +1034,7 @@ class HistoryPreviewDialog(QDialog):
                 tr("วัน", "Day"),
                 tr("ชื่อจากหลักฐาน", "Recorded name"),
                 tr("ยอดเดิม", "Old usage"),
-                tr("คำนวณใหม่", "Recalculated"),
+                tr("ยอดจากหลักฐาน", "Usage from evidence"),
                 tr("สถานะ", "Status"),
                 tr("เหตุผล", "Reason"),
             ]

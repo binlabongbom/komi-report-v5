@@ -116,3 +116,70 @@ Still separate: actual installed-copy provenance, physical Windows/UAT and DPI
 acceptance, reviewed epoch/original-export adapters, full-period/billing review,
 apply/recovery and Collector handoff. This UI does not broaden admissibility or
 resolve those gates by guessing a version from schema.
+
+## Historical comparison clarity pass — 2026-12-07
+
+Base runtime is the verified `f5cf36dbe14916999c3b9c671121e23171084b37`.
+The published successor is based on its `71f38a2ace7351666f394647eab457cb4a748e4e`
+handoff; only the two historical-preview UI files change runtime behavior.
+
+Open **Reports → report tools → Review historical usage**. Choose and check a
+sanitized disposable source fixture before selecting the printer, account and dates.
+The primary action now says **Compare usage** / **เปรียบเทียบยอด**.
+
+The selected row's saved pages and evidence-based pages appear first, separately
+from the original opening/closing cumulative counters. A synthetic saved **3**
+with surviving original **1000 → 1010** evidence shows **3 pages / 10 pages**.
+Selecting the insufficient row shows **Unverified**, never a fabricated zero.
+A verified zero remains **0 pages**. These are retained observed intervals;
+neither a complete calendar day nor a billable amount is approved.
+
+The permanent notice says this is a preview from a copy and actual usage is
+unchanged. Source limitations, meter endpoints and exact technical evidence have
+explicit disclosures; technical text remains read-only, selectable and copyable.
+**Save review Excel…** creates the existing review-only workbook/evidence bundle,
+using the displayed scope. No apply, activation or database switching is added.
+Insufficient/Public/ambiguous rows retain the existing exclusion rules.
+
+A reproduced error in the old screen used “Preview unavailable” for both copy
+inspection and historical reading. Four actual-menu tests failed before the fix
+(Thai/English × check/preview). The screen now names the failed operation and
+shows the next step directly, while still discarding stale rows and disabling
+export. Existing refusal tests are retained with the new copy-check wording.
+
+| Screen | This pass | Evidence |
+| --- | --- | --- |
+| Historical comparison | Changed | Actual Reports menu; 3→10, missing, verified zero, source hashes, locale switch, keyboard disclosures, clear-on-scope-change |
+| Users report | Checked unchanged | Synthetic accounts `007`, separate 5/7 pages, displayed scope and exported workbook; existing clean date controls |
+| Import a copy | Checked unchanged | Shared scoped style remains compatible; readable review, collapsed exact evidence, keyboard reachability, source hash unchanged |
+| Meter schedule | Checked unchanged | Saved active schedule remains visible during invalid unsaved edits; cancellation leaves saved values intact |
+| Overview, devices, first setup, registration failure, Excel selection | Captured | Actual Cloud production page/dialog widgets in a new isolated profile; all network operations blocked; synthetic only |
+
+Narrow-window inspection reproduced clipped date text and overlapping large value
+labels during the UI change. Minimum date text clearance, font-metric assertions
+and a scrollable body now prevent those overlaps at 720/800/1060 logical pixels;
+footer actions remain available. Expanding details does not force content over
+other controls. The app palette is scoped locally; no global style changes.
+
+Validation commands:
+
+```text
+python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir preview-ci --files test_history_preview_presentation.py test_history_preview_ui.py test_history_draft_export_ui.py test_older_backup_history_ui.py test_everyday_import_presentation.py test_settings_cross_screen_states.py test_sync_schedule.py test_everyday_report_context.py
+QT_SCALE_FACTOR=1.25 python tools/ci/run_desktop_tests.py --batch-size 1 --output-dir preview-125-ci --files test_history_preview_presentation.py
+python -m unittest discover -s tests/acceptance -p test_closed_pilot_workflow_proposal.py -v
+```
+
+The validation-only Windows workflow requires **135/135**, plus **14/14** at
+125%, no skips, exact source provenance and closed-pilot guard success. It cannot
+build, sign, install, deploy, publish a release or enable collection/update.
+The full-suite inventory adds the eight new presentation cases (3714 → 3722).
+
+Cloud images are real Qt offscreen captures on Debian GNU/Linux 13, not mockups
+and not Windows installed acceptance. The screenshot helper's combined-page
+process initially crashed during teardown after saving its page images; those
+images are visual evidence only, not a successful lifecycle test. The actual
+Reports interaction tests run separately with ordinary cleanup.
+Native Windows per-monitor DPI, licensed Excel font substitution, real installed
+backup provenance and physical collection/printing remain unverified here.
+Schema 35, calculations, report/export data fields, defaults and trust gates are
+unchanged; automatic next-launch database cutover stays on HOLD.

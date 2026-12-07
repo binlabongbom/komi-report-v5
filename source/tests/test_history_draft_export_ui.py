@@ -99,7 +99,7 @@ def test_reports_button_exports_the_shown_scope_and_values_without_cli(copied, t
             set_language(locale)
             apply_language(page)
             assert dialog._status_key == "exported" and fingerprint(out) == before and dialog.future is None
-            assert dialog.export_button.text() == ("ส่งออกร่าง Excel…" if locale == "th" else "Export review draft…")
+            assert dialog.export_button.text() == ("บันทึก Excel สำหรับตรวจทาน…" if locale == "th" else "Save review Excel…")
         capture_fixture_ui(page, dialog, f"draft-export-{dialog.checked.version}-{language}-{kind}")
         assert active.read_bytes() == active_before
     assert fingerprint(copied) == source_before
