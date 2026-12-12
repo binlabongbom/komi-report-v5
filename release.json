@@ -1,0 +1,10 @@
+{
+  "name": "KOMI Report",
+  "version": "5.3.1",
+  "channel": "prerelease",
+  "platform": "windows-x64",
+  "installer": "KOMI_Report_V5_3_1_Windows_x64_Unified_Installer.exe",
+  "bytes": 111942592,
+  "sha256": "7d640c7f8f8400db32c08763fc83df753d0813fcc647c87b91e347e620f2de9b",
+  "signature": "KOMI-SHA256-RSA: qJtx4JgD92H97z43d6VIzbHE6m9I9wI+8SpCzfwxXh6Fn4nG2DA4bhR8kyrzf9R5zhW56GVGqYEYjs/05bNC48nKjgPwEpk4gG4GfLYF0xHyEFFNEt4O4zsGEjnFGKaD++eh7Mml5sjARQk+WVH0fBw7fZ3OFYLZ4sbqz+zmHgLwdmlI2jY6aB0iEmQzxHQwje+iH9MpFBGEEdo6n3l5FRIAyz+k2RRnslXdUHCGy18mlVZbP+4Z02NpQsw/nYuGDUEGn43w059ETD7tXH0CK4y1BJKa2BQfzGhAVEri9rzp2Kb5oFV/tF9Z2rsXeorvQPmxStXpsPR8CemlnHwoFpv+Y/RTlm0IztqZ2vElPmFDeoY/KQeknbOcRgNVKleDg/ljjTSVtNL5CbGEwbBzaulZR5wipi85xGQD5nNQzNWAjhvvwZuHXviwfBAKfXGlK0vhfxBByNgv59GjLxsRBF3kcqpfkbSEAKZyWHyDTilm4G21Fq/2WFuTZBaAjZgj"
+}
