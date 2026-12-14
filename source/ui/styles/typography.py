@@ -1,6 +1,7 @@
 """Qt font construction using the shared platform-aware tokens."""
 
 import logging
+import sys
 from pathlib import Path
 
 from PyQt6.QtGui import QFont, QFontDatabase
@@ -11,6 +12,8 @@ from . import tokens
 def configure_application_font(app) -> None:
     """Register the offline UI fonts privately for this process."""
     directory = Path(__file__).resolve().parents[3] / "web" / "public" / "fonts"
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        directory = Path(sys.executable).parent.parent / "Resources/web/public/fonts"
     for name in ("Prompt-Regular.ttf", "Prompt-Bold.ttf"):
         if QFontDatabase.addApplicationFont(str(directory / name)) < 0:
             logging.getLogger(__name__).warning("Could not load bundled UI font %s", name)

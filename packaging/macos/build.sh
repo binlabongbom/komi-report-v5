@@ -13,19 +13,19 @@ npm --prefix web run build
 name="KOMI Report V5.3"
 "$python" -m PyInstaller --windowed --onedir --noupx --name "$name" \
   --specpath "$work" --distpath "$work/dist" --workpath "$work/build" \
-  --osx-bundle-identifier com.komiminolta.komireportv53 --icon source/Logo.icns \
+  --osx-bundle-identifier com.komiminolta.komireportv53 --icon "$PWD/source/Logo.icns" \
   --collect-submodules pysnmp --collect-submodules uvicorn \
   --hidden-import web_api --hidden-import tools.check_parser \
-  --runtime-hook source/runtime_hooks/no_bytecode.py \
-  --add-data source/logo.png:. --add-data source/Logo.ico:. \
-  --add-data source/tools/default_profiles.json:tools \
-  --add-data source/services/upgrade_baseline_catalog.json:services \
+  --runtime-hook "$PWD/source/runtime_hooks/no_bytecode.py" \
+  --add-data "$PWD/source/logo.png":. --add-data "$PWD/source/Logo.ico":. \
+  --add-data "$PWD/source/tools/default_profiles.json":tools \
+  --add-data "$PWD/source/services/upgrade_baseline_catalog.json":services \
   --exclude-module pytest --exclude-module tkinter source/app.py
 bundle="$work/dist/$name.app"
 content="$bundle/Contents"
 seed="$content/Resources/web-runtime-seed"
-mkdir -p "$content/Frameworks/node-runtime" "$seed/.next" "$content/web/public"
-cp -R web/public/fonts "$content/web/public/"
+mkdir -p "$content/Frameworks/node-runtime" "$seed/.next" "$content/Resources/web/public"
+cp -R web/public/fonts "$content/Resources/web/public/"
 cp -L "$(command -v node)" "$content/Frameworks/node-runtime/node"
 rsync -a --exclude='.env*' --exclude='*.key' --exclude='*.pfx' --exclude='*.db' --exclude='*.map' web/.next/standalone/ "$seed/"
 cp -R web/.next/static "$seed/.next/"
