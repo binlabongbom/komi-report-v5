@@ -1,30 +1,31 @@
-# KOMI REPORT V5.1 — เริ่มที่นี่
+# KOMI Report V5.3.5
 
-พัฒนาจาก Cloud โดยไม่ใช้ Mac: [`docs/CLOUD_DEVELOPMENT.md`](docs/CLOUD_DEVELOPMENT.md)
-มี setup แยก, tests ด้วยข้อมูลจำลอง และแนวทาง Windows installer candidate ผ่าน GitHub Actions
+โปรแกรมเก็บมิเตอร์จากเครื่องพิมพ์ bizhub ตรวจสถานะหมึกและถาดกระดาษ สรุปการใช้งานรายเครื่องและรายบัญชี พร้อมคำนวณค่าใช้จ่ายตามราคาที่กำหนด
 
-Canonical development source อยู่ที่ `~/Projects/dev/komi-report-v5` และไม่อยู่ใน OneDrive
-แต่ละระบบเก็บ Python, dependency, build และ runtime ไว้เฉพาะเครื่องนั้น ไม่ sync ข้ามระบบ
+**[ดาวน์โหลดรุ่นทดสอบ](https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.3.5)** · [คู่มือพร้อมภาพ](docs/v5.3.5/README.md) · [คู่มือ PDF](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5_Guide_TH.pdf) · [สิ่งที่เปลี่ยนจาก V5.2.17](docs/v5.3.5/CHANGES.md)
 
-## เปิดโปรแกรม
+| เครื่องที่ใช้ | ไฟล์ติดตั้ง | สิ่งที่ควรรู้ |
+| --- | --- | --- |
+| Windows 10 / 11 x64 | [ตัวติดตั้ง .exe](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_V5_3_5_Windows_x64_Unified_Installer.exe) | ติดตั้งใหม่หรืออัปเกรด V5.2 ที่รองรับด้วยบัญชีเดิม |
+| macOS 14+ ชิป Apple M | [Apple Silicon · arm64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-arm64.zip) | แตก ZIP แล้วลากแอปไปที่ Applications |
+| macOS 14+ ชิป Intel | [Intel · x86_64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-x86_64.zip) | ตรวจชนิดชิปใน About This Mac ก่อนดาวน์โหลด |
 
-- macOS: ดับเบิลคลิก `Open KOMI Report V5.command`
-- Setup Lab บน macOS: ดับเบิลคลิก `Open KOMI Setup Lab.command`
-- Windows: ดับเบิลคลิก `START_KOMI_REPORT.cmd`
-- Linux: รัน `./Open KOMI Report V5 Linux.sh`
-- Web บน macOS: ดับเบิลคลิก `Open KOMI Report Web.command`
-- Web บน Windows: ดับเบิลคลิก `START_KOMI_REPORT_WEB.cmd`
-- Setup Lab บน Windows VM: ดับเบิลคลิก `START_KOMI_SETUP_LAB.cmd`
-- Web บน Linux: รัน `./Open KOMI Report Web Linux.sh`
+> รุ่นทดสอบนี้ให้ดาวน์โหลดเอง Windows ใช้ใบรับรองที่โครงการออกเอง ส่วนแอป Mac ลงนามแบบ ad hoc และยังไม่ผ่าน Apple notarization ควรทดสอบกับเครื่องสำรองก่อนนำไปใช้งานจริง
 
-ตัวเปิดแต่ละระบบ resolve ตำแหน่งโปรเจกต์จากไฟล์ตัวเอง แล้วเรียก source ในโฟลเดอร์เดียวกันโดยตรง
-การส่งให้เครื่องอื่นต้องใช้ Release package ที่สร้างและตรวจสำหรับ OS นั้น ห้ามใช้ OneDrive เป็นตัว Update ลูกค้า
+## เริ่มใช้งาน
 
-Setup Lab เปิด Wizard จริงพร้อม Virtual Printer ที่ตอบ SNMP และ Web Connection เพื่อทดสอบ Quick Scan,
-Test และ Next โดยใช้ฐานข้อมูลชั่วคราว ไม่แก้ข้อมูลใช้งานจริง. Mac ใช้ `127.0.0.1:1161/8443`
-เพื่อไม่ต้องขอสิทธิ์ระบบ; Windows VM ใช้พอร์ตเครื่องจริง `161/443` และอาจขออนุญาต Firewall ครั้งแรก
+1. เชื่อมต่อคอมพิวเตอร์และเครื่องพิมพ์ในเครือข่ายที่เข้าถึงกันได้ เตรียมชื่อหน่วยงานและราคาแต่ละขนาดกระดาษ
+2. [ติดตั้งตามระบบปฏิบัติการ](docs/v5.3.5/README.md) และทำตามหน้าตั้งค่า 4 ขั้นตอน ตรวจหมายเลขเครื่องและยอดเริ่มต้นก่อนบันทึก
+3. ตรวจการอ่านครั้งแรกที่ **อุปกรณ์** และตรวจเวลาบันทึกที่ **ตั้งค่า › สถานะและประวัติ**
 
-อ่านหน้าที่ของทุกส่วนและคำแนะนำการลบได้ที่ [`docs/FILE_AND_FOLDER_GUIDE.md`](docs/FILE_AND_FOLDER_GUIDE.md)
+![ตัวอย่างหน้าสรุปก่อนเปิดใช้งานจากข้อมูลสมมติ](docs/v5.3.5/images/06-review.png)
 
-> ต้นฉบับ OneDrive เดิมเป็น rollback archive ชั่วคราวระหว่างย้ายระบบเท่านั้น
-> อย่าแก้พร้อมกับ canonical source ใหม่นี้ และอย่าลบจนกว่า V5.1 จะผ่านการตรวจจาก path ใหม่
+### ถ้าใช้ V5.2 อยู่
+
+สำรองข้อมูลและปิดตัวอ่านเดิมก่อน Windows จะตรวจชุดติดตั้งแบบรายผู้ใช้และคัดลอกฐานที่รองรับให้ V5.3 ส่วน Mac ใช้ฐานแยก อย่าเปิดตัวอ่านสองรุ่นพร้อมกัน ตรวจ[เงื่อนไขการย้ายและข้อจำกัด](docs/v5.3.5/CHANGES.md) ก่อนดำเนินการ
+
+### สำหรับผู้พัฒนา
+
+- [โค้ดเดสก์ท็อป](source/) · [Web](web/) · [ตัวสร้างชุด Windows](packaging/windows/Build-V53.ps1) · [ตัวสร้างชุด Mac](packaging/macos/build.sh)
+- [บันทึกงานทดสอบ Mac](https://github.com/binlabongbom/komi-report-v5/actions/runs/49250413178) · [ทดสอบย้าย V5.2 ด้วยโปรไฟล์จำลอง](packaging/windows/verify_legacy_upgrade.py)
+- [เอกสารเดิมที่แท็ก V5.2.17](https://github.com/binlabongbom/komi-report-v5/blob/v5.2.17/README.md) · [แจ้งปัญหาความปลอดภัย](SECURITY.md) · [เงื่อนไขการใช้](LICENSE)
