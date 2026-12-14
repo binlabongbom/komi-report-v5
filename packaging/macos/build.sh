@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ "$(uname -s)" == Darwin ]]
 work=$(mktemp -d)
+# macOS /var points to /private/var. Exercise the normal no-alias DB guard.
+work=$(cd "$work" && pwd -P)
 export UV_PROJECT_ENVIRONMENT="$work/env"
 uv sync --project source --locked --no-dev --extra dev --python 3.14
 python="$work/env/bin/python"
