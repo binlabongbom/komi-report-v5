@@ -10,6 +10,7 @@ from services.report_models import (
     _combined,
     _operation_available,
     _operation_total,
+    _record_name,
     _record_total,
     cooperate,
     freeze,
@@ -37,9 +38,12 @@ def _subject_intervals(subjects, cancelled):
         if getattr(subject, "subject_type", "") not in {"user", "account", "track"}:
             continue
         identity = _identity(subject)
-        intervals[(int(subject.device_slot), identity)].add(
-            (subject.period_start, subject.period_end)
-        )
+        covered = intervals[(int(subject.device_slot), identity)]
+        days = getattr(subject, "observed_days", None)
+        if days is None:
+            covered.add((subject.period_start, subject.period_end))
+        else:
+            covered.update((day, day) for day in days)
     return intervals
 
 
@@ -52,9 +56,11 @@ def build_public_user_rows(daily_records, devices, *, subjects=(), cancelled=Non
     periods (including zero-use subjects) suppress public usage to avoid double
     counting. Totals remain separated by slot within the row, while physical
     identity contributions remain available in ``printers``. Authentication/read
-    errors remain separate from this display model. ``devices`` remains in the
-    public signature for report callers; the row name never depends on a device.
+    errors remain separate from this display model. Device charges stay on
+    the printer. Source names use the recorded label when available.
     """
+    devices_by_slot = {device.slot: device for device in devices}
+    source_names = set()
     subject_intervals = _subject_intervals(subjects, cancelled)
     row = None
     for index, record in enumerate(daily_records):
@@ -101,17 +107,15 @@ def build_public_user_rows(daily_records, devices, *, subjects=(), cancelled=Non
             "print_available": True,
             "copy_available": True,
             "scan_available": True,
-            "cost_available": True,
+            "cost_available": False,
         })
+        source_names.add(_record_name(record, devices_by_slot))
         total = _record_total(record)
         row["usage"] += total
         printer_identity = identity or f"slot:{slot}"
         row["printers"][printer_identity] = row["printers"].get(printer_identity, 0.0) + total
         slot_row["total"] += total
         slot_row["scan"] += _combined(record, "scan")
-        slot_row["cost"] += _combined(record, "net_cost")
-        slot_row["gross_cost"] += _combined(record, "gross_cost")
-        slot_row["net_cost"] += _combined(record, "net_cost")
         fields = set()
         for operation in ("print", "copy"):
             available = _operation_available(record, operation)
@@ -126,12 +130,9 @@ def build_public_user_rows(daily_records, devices, *, subjects=(), cancelled=Non
         existing_fields = slot_row["available_fields"]
         slot_row["available_fields"] = fields if existing_fields is None else existing_fields & fields
         cost_available = not record.provisional_days or record.provisional_cost_available
-        slot_row["cost_available"] &= cost_available
         row["review"] |= bool(record.held_days or record.incomplete_days) or not cost_available
 
     if row is None:
         return ()
-    for slot_row in row["by_slot"].values():
-        for field in ("cost", "gross_cost", "net_cost"):
-            slot_row[field] = round(slot_row[field], 2)
+    row["source_names"] = tuple(sorted(source_names))
     return freeze((row,))

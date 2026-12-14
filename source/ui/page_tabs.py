@@ -1,11 +1,11 @@
 """Shared page navigation for reports, settings and their detail views."""
 
-from ui.styles import text as text_styles
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QTabWidget, QVBoxLayout, QWidget
 
-from ui.styles.tokens import F_2XL
+from ui.styles import text as text_styles
 from ui.styles.navigation import page_tabs_qss
+from ui.styles.tokens import F_2XL
 from widgets import fnt
 
 

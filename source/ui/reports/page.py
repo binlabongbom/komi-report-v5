@@ -30,10 +30,11 @@ from PyQt6.QtWidgets import (
 
 import ui.reports.legacy as legacy_pages
 from database import get_billing_day, get_db_path
-from i18n import apply_language
+from i18n import apply_language, get_language, tr
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.legacy_history_import import load_imported_legacy_history
+from services.legacy_readings import load_latest_readings
 from services.monthly_history import (
     HistoryGranularity,
     MonthlyUsage,
@@ -42,6 +43,7 @@ from services.monthly_history import (
     load_usage_history,
 )
 from services.raw_counter_history import load_raw_counter_history, load_usage_meter_baselines
+from services.report_display import format_report_timestamp
 from services.report_period_policy import (
     EXPORT_YEARS,
     ReportPeriodLimitError,
@@ -51,8 +53,9 @@ from services.report_period_policy import (
 )
 from services.report_scope import report_slots
 from services.report_snapshot import SnapshotDataCache, load_report_snapshot
+from services.report_subject_names import reported_subject_id
 from services.subject_history import SubjectDailyCacheStore, SubjectPeriodUsage, load_subject_history
-from services.support_diagnostics import with_diagnostic
+from services.support_diagnostics import safe_text, with_diagnostic
 from services.usage import default_usage_groups, latest_counters
 from ui.cloud_reports import CloudReportsWidget
 from ui.reports.export_dialog import ReportExportPeriodDialog
@@ -161,23 +164,59 @@ class PageHistoryV5(PageHistory):
             self.report_profile_combo.parentWidget().setVisible(False)
             self.report_advanced_panel.setVisible(False)
             self.tabs.setVisible(False)
-        self.report_center = CloudReportsWidget(staged=self._staged)
+        self.report_center = CloudReportsWidget(self, staged=self._staged)
+        self.report_center.user_scope_current = self._user_snapshot_scope_current
         self.report_center.refresh_requested.connect(self.refresh_visible)
         self.report_center.export_requested.connect(self._export_report_center_excel)
         self.report_center.export_range_requested.connect(self._export_report_center_excel)
         self.report_center.period_changed.connect(self._staged_period_changed if self._staged else self._refresh_report_center)
         self.report_center.reading_status_requested.connect(self.reading_status_requested)
+        self._history_preview_dialog = None
+        self._copy_import_dialog = None
+        self.report_center.history_preview_requested.connect(self._open_history_preview)
+        self.report_center.copy_import_requested.connect(self._open_copy_import)
         self._report_refresh_busy = False
         self._report_refresh_pending = False
         self._report_refresh_timer = QTimer(self)
         self._report_refresh_timer.setSingleShot(True)
-        self._report_refresh_timer.setInterval(120)
+        self._report_refresh_timer.setInterval(50 if self._staged else 120)
         self._report_refresh_timer.timeout.connect(self.refresh_visible_cached if self._staged else self.refresh_visible)
         self.report_center.tabs.currentChanged.connect(self._schedule_report_refresh)
         self.report_center_tabs = self.report_center.tabs
         # Cloud Reports owns scrolling within each tab so its header, tab bar
         # and period controls remain visible and hidden pages cannot expand it.
         self.layout().addWidget(self.report_center, 1)
+
+    def _user_snapshot_scope_current(self) -> bool:
+        # Reuse the exact settled source/period already guarded by normal export.
+        # Choosing a next-launch DB does not alter this process's active path.
+        return (self._staged and not self.report_center._total_unverified
+                and self._snapshot_display_db.get(1) == str(get_db_path())
+                and self._snapshot_display_periods.get(1) == self.report_center.current_period())
+
+    def _open_history_preview(self) -> None:
+        if self._history_preview_dialog is None:
+            from ui.history_preview import HistoryPreviewDialog
+            self._history_preview_dialog = HistoryPreviewDialog(self)
+            self._history_preview_dialog.finished.connect(self._history_preview_finished)
+        self._history_preview_dialog.show()
+        self._history_preview_dialog.raise_()
+        self._history_preview_dialog.activateWindow()
+
+    def _history_preview_finished(self, _result) -> None:
+        self._history_preview_dialog = None
+
+    def _open_copy_import(self) -> None:
+        if self._copy_import_dialog is None:
+            from ui.copy_import import CopyImportDialog
+            self._copy_import_dialog = CopyImportDialog(self)
+            self._copy_import_dialog.finished.connect(self._copy_import_finished)
+        self._copy_import_dialog.show()
+        self._copy_import_dialog.raise_()
+        self._copy_import_dialog.activateWindow()
+
+    def _copy_import_finished(self, _result) -> None:
+        self._copy_import_dialog = None
 
     def _init_background_reports(self) -> None:
         self._snapshot_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="komi-report")
@@ -189,16 +228,24 @@ class PageHistoryV5(PageHistory):
         self._snapshot_generation = 0
         self._snapshot_db = str(get_db_path())
         self._snapshot_closed = False
-        self._usage_warm_scheduled = False
         self._snapshot_poll = QTimer(self)
-        self._snapshot_poll.setInterval(25)
+        self._snapshot_poll.setInterval(15)
         self._snapshot_poll.timeout.connect(self._collect_report_snapshots)
-        self._snapshot_poll.start()
+        self._prewarm_timers = {}
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.shutdown_report_loading)
 
     def shutdown_report_loading(self) -> None:
+        visual = getattr(getattr(self, 'report_center', None), 'user_visualization', None)
+        if visual is not None:
+            visual.shutdown_export()
+        import_dialog = getattr(self, '_copy_import_dialog', None)
+        if import_dialog is not None:
+            import_dialog.close()
+        dialog = getattr(self, '_history_preview_dialog', None)
+        if dialog is not None:
+            dialog.close()
         controller = getattr(self, '_export_controller', None)
         if controller is not None:
             controller.shutdown()
@@ -206,6 +253,9 @@ class PageHistoryV5(PageHistory):
             return
         self._snapshot_closed = True
         self._snapshot_poll.stop()
+        self._report_refresh_timer.stop()
+        for timer in self._prewarm_timers.values():
+            timer.stop()
         for future, cancelled in self._snapshot_jobs.values():
             cancelled.set()
             future.cancel()
@@ -230,23 +280,49 @@ class PageHistoryV5(PageHistory):
         if self._staged:
             self._request_snapshot(0, background=True)
 
+    def _queue_prewarm(self, index: int, delay: int) -> None:
+        if index not in self._prewarm_timers:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda: self.prewarm_tab(index))
+            self._prewarm_timers[index] = timer
+        self._prewarm_timers[index].start(delay)
+
     def prewarm_tab(self, index: int) -> None:
         if not self._staged or self._snapshot_closed:
             return
-        # Do not let speculative construction compete with a selected tab.
-        if self._snapshot_jobs and any(key[1] == self.report_center.tabs.currentIndex() for key in self._snapshot_jobs):
-            QTimer.singleShot(350, lambda: self.prewarm_tab(index) if not self._snapshot_closed else None)
+        # Only the application startup prewarmer prepares tabs 0–2 while
+        # hidden. Speculative Usage work belongs to the visible report.
+        if index == 3 and not self.isVisible():
             return
-        self.report_center.prewarm_tab(index)
+        # Do not let speculative construction compete with a selected tab.
+        if (self.report_center._pending_render_tail is not None or
+                any(key[1] == self.report_center.tabs.currentIndex() for key in self._snapshot_jobs)):
+            self._queue_prewarm(index, 350)
+            return
+        # Prefetch the Usage data in the worker. Its controls and comparison
+        # tables are expensive and only needed if the user selects that tab.
+        if index != 3:
+            self.report_center.prewarm_tab(index)
         self._request_snapshot(index, background=True)
 
     def on_reports_opened(self) -> None:
-        if not self._staged:
+        if not self._staged or self._snapshot_closed:
             return
         self.refresh_visible_cached()
-        if not self._usage_warm_scheduled:
-            self._usage_warm_scheduled = True
-            QTimer.singleShot(500, lambda: self.prewarm_tab(3) if not self._snapshot_closed else None)
+        if 3 not in self.report_center.built_tabs:
+            self._queue_prewarm(3, 500)
+
+    def hideEvent(self, event) -> None:
+        if self._staged and hasattr(self, "_prewarm_timers"):
+            for timer in self._prewarm_timers.values():
+                timer.stop()
+            self._report_refresh_timer.stop()
+            for key, (future, cancelled) in self._snapshot_jobs.items():
+                if key[1] == 3:
+                    cancelled.set()
+                    future.cancel()
+        super().hideEvent(event)
 
     def _staged_period_changed(self, _selection) -> None:
         self.invalidate_data()
@@ -283,11 +359,16 @@ class PageHistoryV5(PageHistory):
             self.report_center.set_loading(True)
             displayed = self._snapshot_display_periods.get(index)
             if displayed is not None and self._snapshot_display_db.get(index) != self._snapshot_db:
-                self.report_center.error_label.setText("กำลังโหลดฐานข้อมูลใหม่ · ตัวเลขเดิมยังเป็นข้อมูลจากฐานก่อนหน้า")
+                self.report_center.hide_previous_context(index)
+                self.report_center.error_label.setText(tr("กำลังโหลดฐานข้อมูลที่เลือก · ซ่อนยอดจากฐานก่อนหน้าแล้ว",
+                    "Loading the selected database · Previous database totals are hidden"))
                 self.report_center.error_label.show()
             elif displayed is not None and displayed != period:
+                self.report_center.hide_previous_context(index)
                 self.report_center.error_label.setText(
-                    f"กำลังโหลดช่วงใหม่ · ตัวเลขเดิมยังเป็นช่วง {displayed[0]} ถึง {displayed[1]}"
+                    tr("กำลังโหลดช่วงที่เลือก · ซ่อนยอดเดิมช่วง {start} ถึง {end} แล้ว",
+                       "Loading the selected period · Previous totals for {start} to {end} are hidden")
+                    .format(start=displayed[0], end=displayed[1])
                 )
                 self.report_center.error_label.show()
         existing = self._snapshot_jobs.get(key)
@@ -302,6 +383,8 @@ class PageHistoryV5(PageHistory):
             repository=self.repository, cancelled=cancelled, shared=self._snapshot_data, database_path=self._snapshot_db,
         )
         self._snapshot_jobs[key] = (future, cancelled)
+        if not self._snapshot_poll.isActive():
+            self._snapshot_poll.start()
 
     def _collect_report_snapshots(self) -> None:
         if self._snapshot_closed:
@@ -323,14 +406,24 @@ class PageHistoryV5(PageHistory):
             except CancelledError:
                 continue
             except Exception as error:
+                from services.report_source_consistency import ReportSourceAmbiguity
+                if selected and isinstance(error, ReportSourceAmbiguity):
+                    self.invalidate_data()
+                    self.report_center.show_unverified_total(error.message(get_language()))
+                    continue
                 if selected:
                     self.report_center.set_loading(False)
-                    self.report_center.show_error(f"โหลดรายงานไม่สำเร็จ · {type(error).__name__}: {error} · ลองใหม่ได้")
+                    self.report_center.show_error(
+                        tr("อ่านรายงานช่วงที่เลือกไม่สำเร็จ · กดลองอีกครั้ง หรือเปลี่ยนช่วงวันที่",
+                           "Could not load the selected report · Choose Retry or change the date range")
+                        + f"\n{type(error).__name__}: {error}")
                 continue
             self._snapshot_cache[(index, requested_period)] = snapshot
             self._snapshot_cache[(index, snapshot.data["period"])] = snapshot
             if selected:
                 self._apply_report_snapshot(index, snapshot)
+        if not self._snapshot_jobs:
+            self._snapshot_poll.stop()
 
     def _apply_report_snapshot(self, index: int, snapshot) -> None:
         self._report_records = snapshot.data["monthly_records"]
@@ -339,11 +432,18 @@ class PageHistoryV5(PageHistory):
         self.report_center.set_periods(snapshot.periods, snapshot.data["period"])
         rendered = self.report_center.set_data(**snapshot.data, tab_index=index,
             snapshot_token=(self._snapshot_generation, index, snapshot.data["period"]))
-        self.report_center.set_loading(False)
-        if rendered:
+        # set_data clears the busy state and localises the other staged
+        # tables during their render pass. Only visit the full tree once.
+        if rendered and (index == 4 or (index == 0 and self.report_center._report_language != get_language())):
             apply_language(self.report_center)
 
-    def _schedule_report_refresh(self, _index: int | None = None) -> None:
+    def _schedule_report_refresh(self, index: int | None = None) -> None:
+        # A cached tab can still show its previous date range during the debounce.
+        if self._staged and index in self._snapshot_display_periods:
+            if (self._snapshot_display_periods[index] != self.report_center.current_period()
+                    or self._snapshot_display_db[index] != str(get_db_path())):
+                self.report_center.hide_previous_context(index)
+                self.report_center.set_tab_loading(index, True)
         # Coalesce rapid Legacy -> Main changes before touching SQLite/report aggregation.
         self._report_refresh_timer.start()
 
@@ -361,6 +461,10 @@ class PageHistoryV5(PageHistory):
         except ReportPeriodLimitError:
             self.report_center.set_periods((), selected)
             return
+        from services.report_source_consistency import ReportSourceAmbiguity, require_comparable_report_sources
+        active_tab = self.report_center.tabs.currentIndex()
+        if active_tab != 4:
+            require_comparable_report_sources(report_slots(), *map(date.fromisoformat, selected))
         if not hasattr(self, "_report_records"):
             self._populate_report_periods()
         periods = sorted(
@@ -368,7 +472,6 @@ class PageHistoryV5(PageHistory):
             reverse=True,
         )
         self.report_center.set_periods(periods, selected)
-        active_tab = self.report_center.tabs.currentIndex()
         is_custom_period = selected is not None and selected not in periods
         # Printers can use posted monthly records for a billing period, but a
         # custom range must aggregate only the daily records inside its dates.
@@ -376,6 +479,7 @@ class PageHistoryV5(PageHistory):
         needs_subjects = active_tab in {0, 1}
         needs_raw = active_tab in {1, 4}
         needs_legacy = active_tab in {3, 4}
+        legacy_unverified = False
         usage_daily_records = (
             tuple(load_usage_history(report_slots(), granularity="daily", cache=self.cache))
             if needs_daily_usage
@@ -412,13 +516,13 @@ class PageHistoryV5(PageHistory):
                 if needs_subjects
                 else ()
             )
-            raw_counter_records = (
-                load_raw_counter_history(
-                    report_slots(), period_start=start, period_end=end
-                )
-                if needs_raw
-                else ()
-            )
+            try:
+                raw_counter_records = load_raw_counter_history(report_slots(), period_start=start, period_end=end) if needs_raw else ()
+            except ReportSourceAmbiguity:
+                if active_tab != 4:
+                    raise
+                raw_counter_records = ()
+                legacy_unverified = True
         else:
             daily_records = ()
             selected_records = ()
@@ -434,8 +538,12 @@ class PageHistoryV5(PageHistory):
             default=None,
         )
         from services.report_excel_export import build_daily_category_costs
+        prepared = {"legacy_latest": load_latest_readings(devices, self.cache),
+                    "legacy_unverified": legacy_unverified} if active_tab == 4 else None
         self.report_center.set_data(
             category_costs=build_daily_category_costs(daily_records) if active_tab == 1 and subjects else (),
+            category_costs_gross=build_daily_category_costs(daily_records, include_waste_adjustment=False)
+                if active_tab == 1 and subjects else (),
             records=selected_records,
             daily_records=daily_records,
             usage_daily_records=usage_daily_records,
@@ -446,6 +554,7 @@ class PageHistoryV5(PageHistory):
             devices=devices,
             legacy_history=load_imported_legacy_history() if needs_legacy else (),
             raw_counter_records=raw_counter_records,
+            prepared_models=prepared,
             usage_meter_baselines=(
                 load_usage_meter_baselines(report_slots()) if active_tab == 3 else ()
             ),
@@ -470,6 +579,10 @@ class PageHistoryV5(PageHistory):
             self._populate_report_periods()
             self._refresh_report_center()
         except Exception as error:
+            from services.report_source_consistency import ReportSourceAmbiguity
+            if isinstance(error, ReportSourceAmbiguity):
+                self.report_center.show_unverified_total(error.message(get_language()))
+                return
             self.report_center.show_error(
                 "โหลด Reports ไม่สำเร็จ · ซ่อนตัวเลขไว้เพื่อป้องกันการอ่านผิด "
                 f"· {type(error).__name__}: {error}"
@@ -491,6 +604,32 @@ class PageHistoryV5(PageHistory):
         if controller is not None and (controller.busy or controller.closed):
             return
         cloud = self.report_center
+        if self._staged and self._snapshot_db != str(get_db_path()):
+            self.refresh_visible()
+            return
+        if getattr(cloud, '_total_unverified', False):
+            from services.report_source_consistency import ReportSourceAmbiguity
+            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
+                                ReportSourceAmbiguity.message(get_language()))
+            return
+        if (period is None and cloud.tabs.currentIndex() == 1
+                and getattr(cloud, '_user_table_mode', None) == 'visual'):
+            cloud.user_visualization.export_visible()
+            return
+        def export_context():
+            # Modal pickers process Qt events: a refresh may replace the preview
+            # or fail while the operator is choosing dates/a destination.
+            return (get_db_path(), cloud._data_revision,
+                    self._snapshot_generation if self._staged else None,
+                    cloud.current_period(), get_language(), cloud.include_waste_adjustment(),
+                    getattr(cloud, '_total_unverified', False),
+                    getattr(cloud, '_user_table_mode', 'overview'), cloud._show_public_users)
+
+        context = export_context()
+        export_inputs = dict(database_path=context[0], devices=tuple(cloud._devices),
+            last_sync_at=cloud._last_sync_at, language=context[4],
+            include_waste_adjustment=context[5], print_by_printer=context[7] == 'printers',
+            include_public_users=cloud._show_public_users)
         # Use the already loaded summary to offer dates immediately. Never read
         # the full daily/user/Raw history just to open the date selector.
         available_records = tuple(cloud._monthly_records)
@@ -527,11 +666,17 @@ class PageHistoryV5(PageHistory):
         )
         path, _selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Export Reports to Excel",
+            tr("ส่งออกรายงาน Excel", "Export Reports to Excel"),
             suggested,
             "Excel Workbook (*.xlsx)",
         )
         if not path:
+            return
+        if export_context() != context:
+            QMessageBox.warning(self,
+                tr("รายงานเปลี่ยนแล้ว", "Report changed"),
+                tr("ข้อมูลรายงานเปลี่ยนระหว่างเลือกไฟล์ โปรดตรวจรายงานแล้วส่งออกอีกครั้ง ไฟล์เดิมยังไม่ถูกแก้ไข",
+                   "The report changed while choosing the file. Review the report and export again. The existing file has not been changed."))
             return
         from functools import partial
 
@@ -543,23 +688,45 @@ class PageHistoryV5(PageHistory):
             controller.failed.connect(self._report_export_failed)
             controller.succeeded.connect(self._report_export_succeeded)
         controller.start(partial(export_report_selection, path, start, end,
-            database_path=get_db_path(), devices=tuple(cloud._devices),
-            monthly_records=available_records, last_sync_at=cloud._last_sync_at,
-            sections=selected.sections,
-            include_waste_adjustment=cloud.include_waste_adjustment()))
+            monthly_records=available_records, sections=selected.sections,
+            **export_inputs))
 
     def _report_export_failed(self, error) -> None:
         from services.report_export_job import EmptyReportError
+        from services.report_source_consistency import ReportSourceAmbiguity
+        if isinstance(error, ReportSourceAmbiguity):
+            if self._staged:
+                self.invalidate_data()
+            self.report_center.show_unverified_total(error.message(get_language()))
+            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
+                                error.message(get_language()))
+            return
         if isinstance(error, EmptyReportError):
-            QMessageBox.warning(self, 'ไม่พบข้อมูล', with_diagnostic(str(error), error, 'ไม่พบข้อมูล'))
+            QMessageBox.warning(self, tr('ไม่พบข้อมูล', 'No data'), with_diagnostic(str(error), error, tr('ไม่พบข้อมูล', 'No data')))
         else:
-            QMessageBox.critical(self, 'Export ไม่สำเร็จ', with_diagnostic(f'ไม่สามารถสร้างไฟล์ Excel ได้:\n{error}', error, 'Export ไม่สำเร็จ'))
+            title = tr('ส่งออกไม่สำเร็จ', 'Export failed')
+            message = tr('ไม่สามารถสร้างไฟล์ Excel ได้', 'Could not create the Excel workbook')
+            advice = (tr('ปิดไฟล์ Excel ที่เปิดอยู่ หรือเลือกโฟลเดอร์ที่บันทึกได้ แล้วลองใหม่',
+                         'Close the open Excel file or choose a writable folder, then try again')
+                      if isinstance(error, PermissionError) else
+                      tr('ลองใหม่ หากยังไม่สำเร็จ ให้ผู้ดูแลดูรายละเอียด · ยังไม่ยืนยันการส่งออกครั้งนี้',
+                         'Please try again. If it still fails, ask an administrator to review the details · This export is not confirmed'))
+            detail = with_diagnostic(f'{message}\n{advice}', error, title)
+            QMessageBox.critical(self, title, detail + '\n\nException: ' + safe_text(error))
+
+    def _export_to_excel(self, table, default_name):
+        if getattr(getattr(self, 'report_center', None), '_total_unverified', False):
+            from services.report_source_consistency import ReportSourceAmbiguity
+            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
+                                ReportSourceAmbiguity.message(get_language()))
+            return
+        return super()._export_to_excel(table, default_name)
 
     def _report_export_succeeded(self, saved) -> None:
         QMessageBox.information(
             self,
-            "Export สำเร็จ",
-            f"บันทึกไฟล์ Excel แล้ว\n{saved}",
+            tr("ส่งออกสำเร็จ", "Export complete"),
+            tr("บันทึกไฟล์ Excel แล้ว", "Excel workbook saved") + f"\n{saved}",
         )
 
 
@@ -1856,8 +2023,36 @@ class PageHistoryV5(PageHistory):
                 f"พบข้อมูลเครื่องเดิม {len(historical_identities)} identity · "
                 "ยอดรวมใช้ frozen name/Serial snapshot"
             )
+        pending = sum(entry.reason == "pending_rollover" for record in records
+                      for entry in record.held_evidence)
         if held:
             warnings.append(f"Hold {held:,} device-day ไม่รวมในยอด")
+        if pending:
+            warnings.append(f"ยังไม่ปิดยอด {pending:,} device-day · ไม่รวมในยอด")
+        if held or pending:
+            reasons = {
+                "incomplete_day": "ข้อมูลการอ่านไม่ครบวัน",
+                "missing_web_success": "ไม่มีการอ่าน Web สำเร็จ",
+                "missing_or_unsafe_attestation": "ยังยืนยันความถูกต้องของมิเตอร์ไม่ได้",
+                "unsafe_attestation_seen_during_day": "พบการอ่านที่ยังยืนยันไม่ได้ระหว่างวัน",
+                "missing_price_snapshot": "ไม่มีราคาที่มีผลในวันนั้น",
+                "not_posted": "ยังไม่ลงบัญชี",
+                "pending_rollover": "ยังไม่ปิดยอด",
+                "reversal": "มีรายการกลับบัญชี",
+            }
+            evidence = sorted(
+                ((entry.day, self._record_device_label(record, enabled_by_slot, include_serial=False)[0], entry)
+                 for record in records for entry in record.held_evidence),
+                key=lambda item: (item[0], item[1]),
+                reverse=True,
+            )
+            for held_day, printer_name, entry in evidence[:50]:
+                observed = (f"ยอดใช้งานที่อ่านได้ {entry.observed_total:,} หน้า"
+                            if entry.observed_total is not None else "ไม่มีตัวเลขมิเตอร์ที่ใช้แสดงได้")
+                reason = reasons.get(entry.reason, entry.reason)
+                warnings.append(f"{held_day:%d/%m/%Y} · {printer_name} · {observed} · {reason}")
+            if len(evidence) > 50:
+                warnings.append(f"ยังมีอีก {len(evidence) - 50:,} รายการ · ลดช่วงวันที่เพื่อดูเพิ่มเติม")
         if incomplete:
             warnings.append(f"ข้อมูลไม่สมบูรณ์ {incomplete:,} device-day")
         if warnings:
@@ -1865,7 +2060,7 @@ class PageHistoryV5(PageHistory):
                 "\n".join(warnings)
                 + "\n\nตรวจรายละเอียดเพิ่มเติมได้ที่ Settings → ตรวจสอบรอบบิล และสถานะการอ่าน"
             )
-            review_count = held + incomplete
+            review_count = held + incomplete + pending
             review_label = (
                 f"มีข้อมูลรอตรวจสอบ {review_count:,} device-day"
                 if review_count
@@ -2062,6 +2257,7 @@ class PageHistoryV5(PageHistory):
         )
         headers = [
             "User / Account",
+            "User ID / Account ID",
             *(group["label"] for group in logical_groups),
             "รวมทุกเครื่อง",
         ]
@@ -2069,7 +2265,7 @@ class PageHistoryV5(PageHistory):
         table.setColumnCount(len(headers))
         table.setRowCount(len(rows))
         table.setHorizontalHeaderLabels(headers)
-        for column, group in enumerate(logical_groups, start=1):
+        for column, group in enumerate(logical_groups, start=2):
             item = table.horizontalHeaderItem(column)
             if item is not None:
                 item.setToolTip(group["tooltip"])
@@ -2096,8 +2292,13 @@ class PageHistoryV5(PageHistory):
                 label_item.setBackground(QColor("#FAFAFA"))
             table.setItem(row_index, 0, label_item)
 
+            id_item = QTableWidgetItem(reported_subject_id(sample.subject_id) or "—")
+            id_item.setFlags(label_item.flags())
+            id_item.setBackground(label_item.background())
+            table.setItem(row_index, 1, id_item)
+
             total_usage = 0.0
-            for column, group in enumerate(logical_groups, start=1):
+            for column, group in enumerate(logical_groups, start=2):
                 identity_records = records.get(group["identity"], ())
                 period_usage = sum(record.period_usage for record in identity_records)
                 value = "—" if not identity_records else f"{period_usage:,.0f}"
@@ -2123,7 +2324,7 @@ class PageHistoryV5(PageHistory):
                         (record.latest_at or "" for record in identity_records),
                         default="",
                     )
-                    latest = (latest_value or "—").replace("T", " ")[:16]
+                    latest = format_report_timestamp(latest_value)
                     latest_total = max(
                         (record.latest_total for record in identity_records if record.latest_total is not None),
                         default=None,
@@ -2506,26 +2707,18 @@ class PageHistoryV5(PageHistory):
 
     @staticmethod
     def _history_period_label(record: MonthlyUsage, granularity: HistoryGranularity) -> str:
-        thai_months = (
-            "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
-            "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.",
-        )
-        start = record.period_start
-        end = record.period_end
-
-        def thai_date(value: date) -> str:
-            return f"{value:%d/%m}/{value.year + 543}"
-
+        start, end = record.period_start, record.period_end
         if granularity == "daily":
-            return thai_date(start)
+            return f"{start:%d/%m/%Y}"
+        period = f"{start:%d/%m/%Y}–{end:%d/%m/%Y}"
         if granularity == "weekly":
-            return f"{thai_date(start)}–{thai_date(end)}"
+            return period
         if granularity == "monthly":
-            return f"{thai_months[end.month - 1]} {end.year + 543} · {start:%d/%m}–{end:%d/%m}"
+            return f"{end:%m/%Y} · {period}"
         if granularity == "quarterly":
             quarter = ((end.month - 1) // 3) + 1
-            return f"ไตรมาส {quarter}/{end.year + 543} · {thai_date(start)}–{thai_date(end)}"
-        return f"ปี {end.year + 543} · {thai_date(start)}–{thai_date(end)}"
+            return f'{tr("ไตรมาส", "Quarter")} {quarter}/{end.year} · {period}'
+        return f'{tr("ปี", "Year")} {end.year} · {period}'
 
     def _refresh_monthly(self, _slot: int) -> None:
         devices = self._historical_devices()

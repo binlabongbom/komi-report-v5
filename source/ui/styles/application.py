@@ -122,7 +122,7 @@ QFrame#warn_card {{
 }}
 
 /* ── ตาราง ── */
-QTableWidget {{
+QTableWidget, QTableView#frozen_report_values {{
     background: {tokens.C_CARD};
     border: 1px solid {tokens.C_TABLE_BORDER};
     border-radius: 8px;
@@ -130,14 +130,14 @@ QTableWidget {{
     font-size: {tokens.F_LG}pt;
     outline: none;
 }}
-QTableWidget::item {{
+QTableWidget::item, QTableView#frozen_report_values::item {{
     padding: 6px 10px;
 }}
-QTableWidget::item:selected {{
+QTableWidget::item:selected, QTableView#frozen_report_values::item:selected {{
     background: {tokens.C_TABLE_SELECTED};
     color: {tokens.C_TEXT};
 }}
-QTableWidget::item:alternate {{
+QTableWidget::item:alternate, QTableView#frozen_report_values::item:alternate {{
     background: {tokens.C_TABLE_ALT};
 }}
 QHeaderView::section {{

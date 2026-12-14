@@ -1,15 +1,16 @@
 """Start a separate installation after key loss without erasing the old DB."""
-from contextlib import closing
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
+from contextlib import closing
+from pathlib import Path
 
 from migrations import validate_current_schema
 
 
 def create_clean_database(source, destination):
-    source, destination = Path(source).resolve(), Path(destination).resolve()
+    from services.side_by_side import plain_path, publish_new_database, require_owned_database
+    source, destination = require_owned_database(source), plain_path(destination)
     if source == destination or destination.exists():
         raise FileExistsError('เลือกชื่อฐานข้อมูลใหม่ ข้อมูลเดิมจะไม่ถูกเขียนทับ')
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +30,7 @@ def create_clean_database(source, destination):
             if new.execute('PRAGMA integrity_check').fetchone() != ('ok',):
                 raise ValueError('ฐานข้อมูลใหม่ตรวจสอบไม่ผ่าน')
         # Atomic exclusive publish. A concurrent file creation is never replaced.
-        os.link(temporary, destination)
+        publish_new_database(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
     return destination

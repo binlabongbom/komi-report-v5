@@ -1,21 +1,26 @@
-from datetime import datetime, timedelta, timezone
+import sqlite3
+from datetime import UTC, datetime, timedelta
 
 from config import SLOT_NAMES
 from database import (
     calc_billing_month,
     calc_cost,
     get_cfg,
+    get_db_path,
     get_month_top_users,
     get_monthly_summary,
     get_price,
 )
 from komi_snmp_profiler.subject_identity import subject_name_is_placeholder as _subject_name_is_placeholder
+from services.account_print import latest_synced_status, latest_synced_web
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfigRepository
 from services.monthly_history import load_usage_history
+from services.reader_status import newest_time
 from services.report_scope import report_slots
+from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import load_subject_history
-from services.usage import current_device_identity
+from services.usage import _identity, _source_identity, current_device_identity, latest_counters, pinned_counter_keys
 
 
 def months_ago(billing_month: str, n_months: int) -> str:
@@ -38,21 +43,39 @@ def _frozen_device_label(record, *, fallback: str) -> str:
     return f"{name} ({identity})" if identity and not identity.startswith("unattributed:") else name
 
 
-def _runtime_status(device, *, now: datetime) -> str:
-    """Normalize the operational status and expose stale online devices."""
+def _runtime_status(device, *, now: datetime, manual_read_at: str = "") -> str:
+    """Use the latest check and distinguish an old reading from a live status."""
     status = str(device.connection_status or "pending").lower()
-    if status != "online" or not device.last_checked_at:
+    checked_at = device.last_checked_at
+    if manual_read_at and manual_read_at != checked_at and newest_time((checked_at, manual_read_at)) == manual_read_at:
+        status = "online"
+        checked_at = manual_read_at
+    if status != "online" or not checked_at:
         return status
     try:
-        checked = datetime.fromisoformat(device.last_checked_at.replace("Z", "+00:00"))
+        checked = datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
         if checked.tzinfo is None:
-            checked = checked.replace(tzinfo=timezone.utc)
+            checked = checked.replace(tzinfo=UTC)
         reference = now if now.tzinfo is not None else now.astimezone()
         if (reference.astimezone() - checked.astimezone()).total_seconds() > 15 * 60:
             return "stale"
     except (TypeError, ValueError):
         return "stale"
     return "online"
+
+
+def _manual_device_readings(path, device):
+    if not device.serial:
+        return None, None
+    try:
+        status = latest_synced_status(path, device)
+    except (OSError, ValueError, sqlite3.Error):
+        status = None
+    try:
+        web = latest_synced_web(path, device)
+    except (KeyError, TypeError, OSError, ValueError, sqlite3.Error):
+        web = None
+    return status, web
 
 
 def _trend_periods(filter_key: str, monthly_keys: list[str]) -> list[str]:
@@ -550,11 +573,14 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
         for name, total in sorted(subject_totals.values(), key=lambda item: item[1], reverse=True)[:5]
     ]
 
+    pinned = pinned_counter_keys()
     device_summaries = []
+    db_path = get_db_path()
     cache_store = DailyCacheStore()
     for device in configured_by_slot.values():
         if not device.enabled:
             continue
+        selected_readings = latest_counters(device.slot) if pinned else {}
         slot_records = records_by_slot.get(device.slot, [])
         confirmed_total = sum(record.total for record in slot_records)
         provisional_total = sum(record.provisional_total for record in slot_records)
@@ -568,8 +594,28 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
         held = sum(record.held_days for record in slot_records)
         incomplete = sum(record.incomplete_days for record in slot_records)
         cache_state = cache_store.load(device.slot, now.date()) or {}
-        toner = cache_state.get("snmp_toner") if isinstance(cache_state, dict) else {}
+        if _source_identity(cache_state) != _identity(device.serial, device.host):
+            cache_state = {}
+        cached_snmp_at = cache_state.get("last_snmp_observed_at")
+        snmp_at = cached_snmp_at
+        snmp_total = cache_state.get("last_snmp_total")
+        toner = cache_state.get("snmp_toner")
+        paper = cache_state.get("snmp_paper")
+        paper_alerts = cache_state.get("snmp_paper_alerts")
+        manual_status, manual_web = _manual_device_readings(db_path, device)
+        manual_snmp_at, snmp = manual_status or ("", {})
+        manual_web_at = manual_web[0] if manual_web else ""
+        manual_read_at = newest_time((manual_snmp_at, manual_web_at))
+        if manual_snmp_at and newest_time((cached_snmp_at, manual_snmp_at)) == manual_snmp_at and isinstance(snmp, dict):
+            snmp_at = manual_snmp_at
+            snmp_total = snmp.get("total")
+            toner = snmp.get("toner")
+            paper = snmp.get("paper")
+            paper_alerts = snmp.get("alerts")
         toner = toner if isinstance(toner, dict) else {}
+        trays = SnmpTotalProbe.cached_paper_trays(paper)
+        alerts = tuple(alert for alert in paper_alerts if isinstance(alert, str)) if isinstance(paper_alerts, list) else ()
+        paper_state = SnmpTotalProbe.summarize_paper(trays, alerts)
         device_summaries.append(
             {
                 "slot": device.slot,
@@ -578,9 +624,15 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
                 "host": device.host,
                 "serial": device.serial,
                 "toner": {key: toner.get(key) for key in ("C", "Y", "M", "K")},
-                "status": _runtime_status(device, now=now),
-                "last_checked_at": device.last_checked_at,
-                "last_success_at": device.last_success_at,
+                "status": _runtime_status(device, now=now, manual_read_at=manual_read_at),
+                "last_checked_at": newest_time((device.last_checked_at, manual_read_at)),
+                "last_success_at": newest_time((device.last_success_at, manual_web_at)),
+                "last_snmp_read_at": snmp_at,
+                "pinned_readings": {key: selected_readings.get(key) for key in pinned},
+                "snmp_total": snmp_total if type(snmp_total) is int and snmp_total >= 0 else None,
+                "paper_status": paper_state.state,
+                "paper_trays": paper_state.trays,
+                "paper_tray_issues": SnmpTotalProbe.paper_tray_issues(trays, alerts),
                 "last_error": device.last_error,
                 "confirmed_total": confirmed_total,
                 "provisional_total": provisional_total,
@@ -598,14 +650,7 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
         key: sum(device["status"] == key for device in device_summaries)
         for key in ("online", "offline", "stale", "pending", "syncing")
     }
-    last_sync_at = max(
-        (
-            str(device["last_success_at"])
-            for device in device_summaries
-            if device["last_success_at"]
-        ),
-        default="",
-    )
+    last_sync_at = newest_time(device["last_success_at"] for device in device_summaries)
     display_machine_values = [
         metrics["machines"][index] + metrics["provisional_machines"][index]
         for index in range(len(slots))
@@ -617,6 +662,7 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
         "current_billing_month": current_key,
         "trend": trend,
         "metrics": metrics,
+        "metrics_available": any(record.day_count or record.provisional_days for record in selected_records),
         "machine_names": machine_names,
         "machine_values": display_machine_values,
         "confirmed_machine_values": metrics["machines"],

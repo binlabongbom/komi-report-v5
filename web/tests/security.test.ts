@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -172,5 +172,26 @@ test("passwordless proxy redirects stale login to reports while retaining explic
     assert.equal(locked.headers.get("location"), "https://komi.local/login");
   } finally {
     delete process.env.KOMI_WEB_REPORT_PASSWORDLESS;
+  }
+});
+
+
+test("5.2 browser sessions are rejected even when test secrets are identical", () => {
+  process.env.KOMI_WEB_SESSION_SECRET = randomSecret();
+  process.env.KOMI_WEB_ACCESS_HASH = randomSecret();
+  process.env.KOMI_WEB_AUTH_EPOCH = randomSecret();
+  process.env.KOMI_WEB_SESSION_SECONDS = "30";
+  const issuedAt = 2_000_000_000;
+  const expiresAt = issuedAt + 30;
+  const signature = createHmac("sha256", process.env.KOMI_WEB_SESSION_SECRET)
+    .update(`v1:${issuedAt}:${expiresAt}:${process.env.KOMI_WEB_AUTH_EPOCH}:${process.env.KOMI_WEB_ACCESS_HASH}`)
+    .digest("base64url");
+  const oldToken = `v1.${issuedAt}.${expiresAt}.${signature}`;
+  assert.equal(verifySessionToken(oldToken, issuedAt + 1), false);
+  assert.equal(verifySessionToken(createSessionToken(issuedAt), issuedAt + 1), true);
+  for (const file of ["proxy.ts", "app/auth/session/route.ts"]) {
+    const source = readFileSync(join(import.meta.dirname, "..", file), "utf8");
+    assert.ok(source.includes('"komi_v53_session"'));
+    assert.ok(!source.includes('"komi_session"'));
   }
 });

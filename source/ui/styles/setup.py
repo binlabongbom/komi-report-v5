@@ -317,10 +317,27 @@ UPDATE_PROGRESS_STYLE_ACTIVE = "background:#DCEEFF;color:#0B4F8A;border-radius:5
 UPDATE_PROGRESS_STYLE_INACTIVE = "background:#E9EEF4;color:#64748B;border-radius:5px;font-weight:600;"
 
 
+# Same existing meter-total override, owned by the shared style layer.
+METER_TOTAL_VALUE_STYLE = "font-size:24px;font-weight:600;color:#142D48"
+
+
 METER_VIEWS = (
     "QTabWidget#setup_meter_views::pane{background:#FFFFFF;border:1px solid #C9D9E8;}"
     "QTabWidget#setup_meter_views QTabBar::tab{background:#EAF1F7;color:#173A63;"
     "border:1px solid #C9D9E8;padding:8px 16px;min-height:22px;}"
     "QTabWidget#setup_meter_views QTabBar::tab:selected{background:#FFFFFF;color:#0065A3;"
     "border-bottom:2px solid #0065A3;font-weight:700;}"
+)
+
+# First-setup-only presentation; no shared input or palette changes.
+COMPANY_PAGE_SYSTEM_VALUE_STYLE = (
+    "QLineEdit{background:transparent;color:#475569;border:none;padding:4px 0;font-weight:400;}"
+)
+COMPANY_PAGE_OPTIONS_STYLE = (
+    "QFrame#company_setup_options{background:#FFFFFF;border:1px solid #C9D9E8;border-radius:8px;}"
+)
+COMPANY_PAGE_DISCLOSURE_STYLE = (
+    "QToolButton{background:transparent;color:#1769AA;border:1px solid transparent;"
+    "border-radius:4px;padding:7px;text-align:left;}"
+    "QToolButton:focus{border-color:#0879C9;}"
 )

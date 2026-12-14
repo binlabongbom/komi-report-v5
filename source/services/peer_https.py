@@ -5,13 +5,13 @@ certificate-to-member authorization. Nothing listens or connects on import.
 Services still authorize company, Slot and decision inside their transactions.
 """
 import hashlib
-from dataclasses import asdict
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import ssl
 import threading
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import monotonic
 from urllib.parse import urlsplit
 

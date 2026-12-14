@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,11 +34,34 @@ def editor_actions(
     cancel = btn("ยกเลิก", "outline")
     cancel.clicked.connect(cancel_handler)
     row.addWidget(cancel)
-    save = btn(save_text, "success")
+    save = btn(save_text, "primary")
     save.setEnabled(False)
     save.clicked.connect(save_handler)
     row.addWidget(save)
     return status, row, save
+
+
+def collapsible_card(title: str, content: QWidget, *, expanded: bool = False) -> QFrame:
+    card = QFrame()
+    card.setObjectName("settings_disclosure")
+    card.setStyleSheet(settings_styles.DISCLOSURE_CARD)
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(10, 6, 10, 6)
+    toggle = QToolButton()
+    card.toggle = toggle
+    toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    toggle.setText(title)
+    toggle.setCheckable(True)
+    toggle.setArrowType(Qt.ArrowType.RightArrow)
+    layout.addWidget(toggle, 0, Qt.AlignmentFlag.AlignLeft)
+    layout.addWidget(content)
+    toggle.toggled.connect(content.setVisible)
+    toggle.toggled.connect(lambda open_: toggle.setArrowType(
+        Qt.ArrowType.DownArrow if open_ else Qt.ArrowType.RightArrow
+    ))
+    content.setVisible(expanded)
+    toggle.setChecked(expanded)
+    return card
 
 
 def field(label: str, control: QWidget, hint: str = "") -> QWidget:

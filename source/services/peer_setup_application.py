@@ -4,22 +4,22 @@ Authorization callbacks must verify the current member/company/revision/Slot
 scope from independently trusted material. They must not perform network I/O
 inside the transaction. No default production provider is supplied here.
 """
-from dataclasses import dataclass
-from contextlib import contextmanager, closing
-import sqlite3
-from datetime import UTC, date, datetime
 import hashlib
 import json
+import sqlite3
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from config import DEFAULT_ADMIN_USERNAME
-from services.peer_change_events import notify_local_change
 from database import _open, config_write_transaction, get_db_path
+from services.peer_change_events import notify_local_change
 from services.peer_settings_history import SettingsHistory, _json
 from services.peer_settings_outbox import enqueue_revision
 from services.pricing import PriceList, PricingRepository
 from services.setup_settings import _state
-from services.shared_settings_document import from_connection, validate, PRICE_KEYS
+from services.shared_settings_document import PRICE_KEYS, from_connection, validate
 from services.slot_epoch_exchange import SlotEpochExchange
 
 

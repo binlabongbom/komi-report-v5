@@ -3,16 +3,16 @@
 This refreshes live Web/User views and invalidates shared report projections.
 It never rewrites closed records or fabricates a successful Web time from SNMP.
 """
+import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-import json
 from pathlib import Path
-import sqlite3
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
 from services.shared_web_read import SharedWebRead
-from services.slot_meter_continuity import counter_values, _number
+from services.slot_meter_continuity import _number, counter_values
 from services.web_observations import validate_event
 
 

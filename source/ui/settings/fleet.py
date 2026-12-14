@@ -6,7 +6,7 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -21,10 +21,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from database import get_cfg, get_db_path, set_cfg
-from i18n import get_language, tr, translate_text
+from database import get_billing_day, get_cfg, get_db_path, get_waste_paper_pct, set_cfg
+from i18n import apply_language, get_language, tr, translate_text
+from services.activity_timeline import record_event
 from services.autostart import configure_autostart
-from services.build_edition import is_offline_edition
 from services.desktop_shortcuts import create_desktop_shortcuts
 from services.device_config import DeviceConfigRepository
 from services.peer_sync_authorization import (
@@ -37,7 +37,12 @@ from services.polling import ScheduleWindow
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION, registration_data_notice
 from services.shared_settings import SharedSettingsService
 from services.support_diagnostics import with_diagnostic
-from services.sync_schedule import default_schedule_windows, dump_schedule_windows, load_schedule_windows
+from services.sync_schedule import (
+    dump_schedule_windows,
+    editable_schedule_windows,
+    load_schedule_windows,
+    schedule_policy,
+)
 from services.web_access import (
     set_web_access_code,
     set_web_report_passwordless,
@@ -49,7 +54,12 @@ from services.web_service import WebServiceStatus, web_service_manager
 from ui.common_dialogs import PinnedCountersDialog
 from ui.components.notices import show_compact_information
 from ui.components.task_header import TaskHeader
-from ui.policy import OFFLINE_ACTIVATION_ENABLED
+from ui.policy import (
+    OFFLINE_ACTIVATION_ENABLED,
+    configure_emergency_button,
+    issuer_available,
+    unavailable_issuer_message,
+)
 from ui.settings.controls import WebAccessCodeDialog
 from ui.settings.sections.autostart import AutostartSection
 from ui.settings.sections.billing import BillingSection
@@ -76,6 +86,7 @@ class PageFleetSettings(QWidget):
         parent=None,
         *,
         registration_runtime=None,
+        defer_editors: bool = False,
         offline_license_public_keys: dict[str, str] | None = None,
     ) -> None:
         super().__init__(parent)
@@ -117,7 +128,7 @@ class PageFleetSettings(QWidget):
             "แก้ไข",
         )
         self.device_summary.setAccessibleName("รายชื่อเครื่องพิมพ์ที่ใช้งาน")
-        choose = btn("ข้อมูลที่ใช้ในรายงาน", "outline")
+        choose = btn("เลือกตัวนับบนหน้าภาพรวม", "outline")
         choose.clicked.connect(self._choose_counters)
         device_row = device_card.layout().itemAt(0).layout()
         if device_row is not None:
@@ -136,6 +147,7 @@ class PageFleetSettings(QWidget):
             on_privacy=self._show_registration_privacy, on_notice=self._accept_registration_notice,
             on_mode=self._set_registration_mode, on_export_request=self._export_offline_request,
             on_import_license=self._import_offline_license,
+            on_emergency=self._open_emergency_mode,
         )
         self.registration_privacy_button = self.registration_section.registration_privacy_button
         self.registration_notice_accept = self.registration_section.registration_notice_accept
@@ -180,19 +192,9 @@ class PageFleetSettings(QWidget):
             "กำลังโหลดข้อมูล…",
             closed_action="จัดเวลา",
         )
-        self.schedule_section = ScheduleSection(
-            self.schedule_task_editor, on_save=self._save_schedule,
-            on_cancel=lambda: self._cancel_section("schedule"),
-            on_dirty=lambda: self._mark_dirty("schedule"),
-        )
-        self.schedule = self.schedule_section.schedule
-        self.advanced_schedule_button = self.schedule_section.advanced_schedule_button
-        self.schedule_editor = self.schedule_section.schedule_editor
-        self.schedule_windows_table = self.schedule_section.schedule_windows_table
-        self.add_schedule_window_button = self.schedule_section.add_schedule_window_button
-        self.schedule_save_status = self.schedule_section.schedule_save_status
-        self.schedule_save_button = self.schedule_section.schedule_save_button
-        self._schedule_row_controls = self.schedule_section.row_controls
+        self.schedule_section = None
+        if not defer_editors:
+            self._build_schedule_editor()
         layout.addWidget(schedule_card)
 
         self.autostart_program_card, autostart_body = self._task_card_shell()
@@ -217,34 +219,9 @@ class PageFleetSettings(QWidget):
             "กำลังตรวจสอบสถานะ…",
             closed_action="จัดการ",
         )
-        program_body = self.web_task_editor.layout()
-        self.network_section = NetworkSection(
-            program_body, parent=self, on_open=self._open_web, on_copy=self._copy_lan_url,
-            on_change_code=self._change_web_access_code, on_authorize=self._authorize_peer_sync,
-            on_peer_refresh=self._refresh_peer_sync_status, subscribe_changes=self.changed.connect,
-            on_save=self._save_web, on_cancel=lambda: self._cancel_section("web"),
-            on_dirty=lambda: self._mark_dirty("web"),
-        )
-        self.web_service_enabled = self.network_section.web_service_enabled
-        self.web_port = self.network_section.web_port
-        self.web_service_status = self.network_section.web_service_status
-        self.web_service_url = self.network_section.web_service_url
-        self.open_web_button = self.network_section.open_web_button
-        self.copy_web_button = self.network_section.copy_web_button
-        self.web_advanced_toggle = self.network_section.web_advanced_toggle
-        self.web_advanced_panel = self.network_section.web_advanced_panel
-        self.web_report_require_password = self.network_section.web_report_require_password
-        self.web_report_access_note = self.network_section.web_report_access_note
-        self.web_access_status = self.network_section.web_access_status
-        self.change_web_access_button = self.network_section.change_web_access_button
-        self.peer_sync_status = self.network_section.peer_sync_status
-        self.peer_sync_mode = self.network_section.peer_sync_mode
-        self.peer_sync_authorize_button = self.network_section.peer_sync_authorize_button
-        self.enroll_member_button = self.network_section.enroll_member_button
-        self.shared_history_button = self.network_section.shared_history_button
-        self.network_activity = self.network_section.network_activity
-        self.web_save_status = self.network_section.web_save_status
-        self.web_save_button = self.network_section.web_save_button
+        self.network_section = None
+        if not defer_editors:
+            self._build_network_editor()
         # LAN/Web Report is an operational program setting.  It lives on the
         # Network Settings tab instead of competing with everyday pricing
         # and schedule tasks on the main Settings page.
@@ -274,21 +251,113 @@ class PageFleetSettings(QWidget):
 
         self._web_status_timer = QTimer(self)
         from ui.background_read import LatestRead
+        self._registration_card = registration_card
+        self._registration_reader = LatestRead(self)
+        self._registration_reader.ready.connect(self._display_registration)
+        self._registration_reader.failed.connect(self._registration_status_failed)
+        if self.registration_runtime is not None:
+            registration_card.setEnabled(False)
         self._web_status_reader = LatestRead(self)
         self._web_status_reader.ready.connect(self._refresh_web_status)
         self._web_status_reader.failed.connect(self._web_status_failed)
-        self.web_service_status.installEventFilter(self)
         self._web_status_timer.setInterval(2000)
         self._web_status_timer.timeout.connect(self._refresh_web_status)
-        self._web_status_timer.timeout.connect(self._refresh_registration_status)
+        self._web_status_timer.timeout.connect(self._request_registration_status)
         self._web_status_timer.timeout.connect(self._refresh_peer_sync_status)
         self.refresh_from_config()
         layout.addStretch()
 
+    def _build_schedule_editor(self):
+        self.schedule_section = ScheduleSection(
+            self.schedule_task_editor, on_save=self._save_schedule,
+            on_cancel=lambda: self._cancel_section("schedule"),
+            on_dirty=lambda: self._mark_dirty("schedule"),
+        )
+        self.schedule = self.schedule_section.schedule
+        self.advanced_schedule_button = self.schedule_section.advanced_schedule_button
+        self.schedule_editor = self.schedule_section.schedule_editor
+        self.schedule_windows_table = self.schedule_section.schedule_windows_table
+        self.add_schedule_window_button = self.schedule_section.add_schedule_window_button
+        self.schedule_save_status = self.schedule_section.schedule_save_status
+        self.schedule_save_button = self.schedule_section.schedule_save_button
+        self._schedule_row_controls = self.schedule_section.row_controls
+
+    def _build_network_editor(self):
+        program_body = self.web_task_editor.layout()
+        self.network_section = NetworkSection(
+            program_body, parent=self, on_open=self._open_web, on_copy=self._copy_lan_url,
+            on_change_code=self._change_web_access_code, on_authorize=self._authorize_peer_sync,
+            on_peer_refresh=self._refresh_peer_sync_status, subscribe_changes=self.changed.connect,
+            on_save=self._save_web, on_cancel=lambda: self._cancel_section("web"),
+            on_dirty=lambda: self._mark_dirty("web"),
+        )
+        self.web_service_enabled = self.network_section.web_service_enabled
+        self.web_port = self.network_section.web_port
+        self.web_service_status = self.network_section.web_service_status
+        self.web_service_url = self.network_section.web_service_url
+        self.open_web_button = self.network_section.open_web_button
+        self.copy_web_button = self.network_section.copy_web_button
+        self.web_advanced_toggle = self.network_section.web_advanced_toggle
+        self.web_advanced_panel = self.network_section.web_advanced_panel
+        self.web_report_require_password = self.network_section.web_report_require_password
+        self.web_report_access_note = self.network_section.web_report_access_note
+        self.web_access_status = self.network_section.web_access_status
+        self.change_web_access_button = self.network_section.change_web_access_button
+        self.peer_sync_status = self.network_section.peer_sync_status
+        self.peer_sync_mode = self.network_section.peer_sync_mode
+        self.peer_sync_authorize_button = self.network_section.peer_sync_authorize_button
+        self.enroll_member_button = self.network_section.enroll_member_button
+        self.shared_history_button = self.network_section.shared_history_button
+        self.network_activity = self.network_section.network_activity
+        self.web_save_status = self.network_section.web_save_status
+        self.web_save_button = self.network_section.web_save_button
+        self.web_service_status.installEventFilter(self)
+
+    def _restore_schedule(self):
+        policy = schedule_policy(get_cfg)
+        self.schedule_section.using_defaults = policy.schedule_windows is None
+        self._replace_schedule_windows(editable_schedule_windows(
+            policy, max(1, int(get_cfg("snmp_interval_minutes", "5") or 5)),
+        ))
+        self._refresh_schedule()
+        self._reset_section_status("schedule")
+
+    def _restore_network(self):
+        with (
+            QSignalBlocker(self.web_service_enabled),
+            QSignalBlocker(self.web_port),
+            QSignalBlocker(self.web_report_require_password),
+        ):
+            self.web_service_enabled.setChecked(get_cfg("web_service_enabled", "1") != "0")
+            self.web_port.setValue(read_web_port(self.web_service.runtime_root / ".env.local"))
+            sync_status = pairing_window_status()
+            self.peer_sync_mode.setCurrentIndex(self.peer_sync_mode.findData("always" if sync_status.open else "off"))
+            web_access = web_access_status(self.web_service.runtime_root / ".env.local")
+            self.web_report_require_password.setChecked(not web_access.report_passwordless)
+        self._reset_section_status("web")
+        self._refresh_web_access_status()
+        self._refresh_peer_sync_status()
+
+    def prepare_editor(self, section, polling=None):
+        """Load a tab once, without resetting drafts on any other tab."""
+        was_loading = self._loading_config
+        self._loading_config = True
+        try:
+            if section == "schedule" and self.schedule_section is None:
+                self._build_schedule_editor()
+                self._restore_schedule()
+            elif section == "web" and self.network_section is None:
+                self._build_network_editor()
+                self._restore_network()
+                if polling is not None:
+                    self.network_activity.bind_runtime(polling)
+        finally:
+            self._loading_config = was_loading
+
     def showEvent(self, event):
         super().showEvent(event)
         self._sync_runtime_visibility()
-        self._refresh_registration_status()
+        self._request_registration_status()
         self._refresh_peer_sync_status()
 
     def hideEvent(self, event):
@@ -297,18 +366,19 @@ class PageFleetSettings(QWidget):
 
     def eventFilter(self, watched, event):
         from PyQt6.QtCore import QEvent
-        if watched is self.web_service_status and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+        if watched is getattr(self, "web_service_status", None) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
             QTimer.singleShot(0, self._sync_runtime_visibility)
         return super().eventFilter(watched, event)
 
     def _sync_runtime_visibility(self):
         # The tabbed settings shell reparents the card into Network Settings.
         # Observe that card as well as the original fleet container.
-        if self.isVisible() or self.web_service_status.isVisible():
+        web_visible = self.network_section is not None and self.web_service_status.isVisible()
+        if self.isVisible() or web_visible:
             self._web_status_timer.start()
         else:
             self._web_status_timer.stop()
-        if self.web_service_status.isVisible():
+        if web_visible:
             self._refresh_web_status()
         else:
             self._web_status_reader.cancel()
@@ -451,19 +521,24 @@ class PageFleetSettings(QWidget):
         if section == 'schedule':
             self.schedule_section.invalidate()
         self._dirty_sections.add(section)
-        widgets = {
-            "billing": (self.billing_save_status, self.billing_save_button),
-            "schedule": (self.schedule_save_status, self.schedule_save_button),
-            "autostart": (self.autostart_save_status, self.autostart_save_button),
-            "web": (self.web_save_status, self.web_save_button),
-        }
-        status, save_button = widgets[section]
-        status.setText(tr("มีการแก้ไขที่ยังไม่ได้บันทึก", "Unsaved changes"))
+        status, save_button = self._section_actions(section)
+        status.setText("มีการแก้ไขที่ยังไม่ได้บันทึก")
+        apply_language(status)
         status.setStyleSheet(text_styles.label('#B54708', font_weight='700', border='none'))
         save_button.setEnabled(True)
         if section == "schedule":
             self._refresh_schedule()
         self._refresh_task_summaries()
+
+    def _section_actions(self, section):
+        return getattr(self, f"{section}_save_status"), getattr(self, f"{section}_save_button")
+
+    def _reset_section_status(self, section):
+        status, save_button = self._section_actions(section)
+        status.setText("ค่าปัจจุบันถูกบันทึกแล้ว")
+        apply_language(status)
+        status.setStyleSheet(text_styles.label('#16875D', font_weight='700', border='none'))
+        save_button.setEnabled(False)
 
     def has_unsaved_changes(self) -> bool:
         return bool(self._dirty_sections)
@@ -474,44 +549,39 @@ class PageFleetSettings(QWidget):
         self.refresh_from_config(force=True)
         self._set_active_editor(None, force=True)
 
+    def _restore_billing(self):
+        with QSignalBlocker(self.billing_day), QSignalBlocker(self.waste):
+            self.billing_day.setValue(get_billing_day())
+            self.waste.setValue(get_waste_paper_pct())
+
+    def _restore_autostart(self):
+        registration = self._autostart_registration_status()
+        with QSignalBlocker(self.autostart):
+            self.autostart.setChecked(
+                registration if registration is not None else get_cfg("autostart_enabled", "") == "1"
+            )
+        self._refresh_autostart_status(registration)
+
     def refresh_from_config(self, *, force: bool = False) -> bool:
         if self._dirty_sections and not force:
             self._refresh_web_status()
             self._refresh_web_access_status()
             return False
         self._loading_config = True
-        controls = (
-            self.billing_day,
-            self.waste,
-            self.autostart,
-            self.web_service_enabled,
-            self.web_port,
-            self.web_report_require_password,
-        )
-        for control in controls:
-            control.blockSignals(True)
-        self.billing_day.setValue(int(get_cfg("billing_day", "31") or 31))
-        self.waste.setValue(float(get_cfg("waste_paper_pct", "2") or 2))
-        stored_windows = load_schedule_windows(get_cfg("sync_schedule_windows", ""))
-        self.schedule_section.using_defaults = stored_windows is None
-        self._replace_schedule_windows(stored_windows if stored_windows is not None else default_schedule_windows())
-        registration = self._autostart_registration_status()
-        configured_autostart = get_cfg("autostart_enabled", "")
-        self.autostart.setChecked(
-            registration
-            if registration is not None
-            else configured_autostart == "1"
-        )
-        self._refresh_autostart_status(registration)
-        self.web_service_enabled.setChecked(get_cfg("web_service_enabled", "1") != "0")
-        self.web_port.setValue(read_web_port(self.web_service.runtime_root / ".env.local"))
-        sync_status = pairing_window_status()
-        self.peer_sync_mode.setCurrentIndex(self.peer_sync_mode.findData("always" if sync_status.open else "off"))
-        web_access = web_access_status(self.web_service.runtime_root / ".env.local")
-        self.web_report_require_password.setChecked(not web_access.report_passwordless)
-        for control in controls:
-            control.blockSignals(False)
-        device_count = self._refresh_device_summary()
+        try:
+            self._load_settings()
+        finally:
+            self._loading_config = False
+        return True
+
+    def _load_settings(self) -> None:
+        self._restore_billing()
+        if self.schedule_section is not None:
+            self._restore_schedule()
+        self._restore_autostart()
+        if self.network_section is not None:
+            self._restore_network()
+        self._refresh_device_summary()
         active_path = str(get_db_path())
         database_text = (
             f"ฐานข้อมูลที่กำลังใช้งาน: {active_path}\n"
@@ -520,23 +590,11 @@ class PageFleetSettings(QWidget):
         self.active_database_path.setText(database_text)
         self.active_database_path.setToolTip(database_text)
         self._dirty_sections.clear()
-        for status, save_button in (
-            (self.billing_save_status, self.billing_save_button),
-            (self.schedule_save_status, self.schedule_save_button),
-            (self.autostart_save_status, self.autostart_save_button),
-            (self.web_save_status, self.web_save_button),
-        ):
-            status.setText(tr("ค่าปัจจุบันถูกบันทึกแล้ว", "Current settings are saved"))
-            status.setStyleSheet(text_styles.label('#16875D', font_weight='700', border='none'))
-            save_button.setEnabled(False)
-        self._refresh_schedule()
-        self._refresh_task_summaries(device_count=device_count, registration=registration)
-        self._refresh_registration_status()
+        for section in ("billing", "autostart"):
+            self._reset_section_status(section)
+        self._refresh_task_summaries()
+        self._request_registration_status()
         self._refresh_web_status()
-        self._refresh_web_access_status()
-        self._refresh_peer_sync_status()
-        self._loading_config = False
-        return True
 
     def _authorize_peer_sync(self) -> None:
         try:
@@ -559,66 +617,47 @@ class PageFleetSettings(QWidget):
         if not hasattr(self, "peer_sync_status"):
             return
         status = pairing_window_status()
-        if status.always_open:
-            self.peer_sync_status.setText(tr(
-                "เปิดตลอด · จำค่าหลังเปิดโปรแกรมใหม่ · กดปิดเพื่อยกเลิกสิทธิ์",
-                "Always open · remembered after restart · switch off to revoke access",
-            ))
-            self.peer_sync_status.setStyleSheet(text_styles.label('#16875D', font_weight='700'))
-            return
-        if status.open:
-            claimed = tr(" · มีเครื่องรับสิทธิ์แล้ว", " · claimed") if status.claimed else ""
-            self.peer_sync_status.setText(
-                tr(
-                    f"เปิดอยู่ · เหลือ {status.seconds_remaining} วินาที",
-                    f"Open · {status.seconds_remaining} seconds remaining",
-                )
-                + claimed
-            )
-            self.peer_sync_status.setStyleSheet(text_styles.label('#16875D', font_weight='700'))
-            return
-        self.peer_sync_status.setText(
-            tr(
-                "ปิดอยู่ · เปิดสิทธิ์บนเครื่องนี้ก่อนให้คอมพิวเตอร์อื่นรับการตั้งค่า",
-                "Closed · Enable access here before another computer receives settings",
-            )
-        )
-        self.peer_sync_status.setStyleSheet(text_styles.label('#64748B'))
+        self.network_section.refresh_peer_status(status)
+
+    def _request_registration_status(self) -> None:
+        # A vault read can take hundreds of milliseconds on Windows. Only
+        # status display is asynchronous; actions still check the live state.
+        if self.registration_runtime is None:
+            self._refresh_registration_status()
+        elif self.isVisible() and not self._registration_reader.busy:
+            self._registration_reader.request(self.registration_runtime.snapshot)
+
+    def _registration_status_failed(self, detail):
+        self.registration_summary.setText(tr(
+            "ตรวจสถานะการลงทะเบียนไม่สำเร็จ กำลังลองใหม่",
+            "Could not check registration. Retrying…",
+        ))
+        self._registration_card.setEnabled(False)
 
     def _refresh_registration_status(self) -> None:
-        runtime = self._registration_service()
-        snapshot = runtime.snapshot()
+        self._registration_reader.cancel()
+        self._display_registration(self._registration_service().snapshot())
+
+    def _display_registration(self, snapshot) -> None:
+        self._registration_card.setEnabled(True)
         mode = str(snapshot.get("mode") or "online")
         effective_status = str(snapshot.get("status") or "not_configured")
-        if is_offline_edition():
-            self.registration_summary.setText(
-                tr(
-                    "Offline Installation · พร้อมอ่าน SNMP และใช้งานภายในเครื่องโดยไม่ติดต่อ Host",
-                    "Offline Installation · local SNMP collection is ready without Host access",
-                )
-            )
-            self.registration_summary.setToolTip("")
-            self.registration_retry_button.setVisible(False)
-            self.registration_privacy_button.setVisible(False)
-            self.registration_notice_accept.setVisible(False)
-            for control in (self.registration_online_mode, self.registration_offline_mode):
-                control.setVisible(False)
-            self.offline_request_button.setVisible(False)
-            self.offline_import_button.setVisible(False)
-            self.offline_license_summary.setVisible(False)
-            self.registration_support_detail.setText(
-                tr(
-                    "Edition: Offline Installation · Host traffic: disabled · Local collection: enabled",
-                    "Edition: Offline Installation · Host traffic: disabled · Local collection: enabled",
-                )
-            )
-            return
+        configure_emergency_button(
+            self.registration_section.emergency_button, active=bool(snapshot.get("emergency_active"))
+        )
+        outage = effective_status == "outage_offline"
+        self.registration_section.emergency_button.setVisible(not outage)
         labels = {
+            "offline_license_required": tr("กรุณานำเข้าไฟล์อนุมัติที่ลงนามสำหรับเครื่องนี้", "Import the signed authorization issued for this computer"),
+            "outage_offline": tr("ใช้งานออฟไลน์ได้ · จะลองลงทะเบียนใหม่ทุกครั้งที่เปิดโปรแกรม", "Working offline · registration retries at each launch"),
+            'emergency_offline': tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'),
             "not_configured": tr("ยังไม่ได้ตั้งค่า", "Not configured"),
             "waiting_for_internet": tr("รออินเทอร์เน็ต", "Waiting for internet"),
             "pending": tr("รอส่งแบบ Background", "Pending background delivery"),
             "retrying": tr("กำลังลองใหม่", "Retrying"),
             "registered": tr("ลงทะเบียนแล้ว", "Registered"),
+            "deactivated": tr("ถูกระงับสิทธิ์ กรุณาติดต่อผู้ดูแล", "Deactivated. Contact your administrator."),
+            "revoked": tr("ถูกถอนสิทธิ์ กรุณาติดต่อผู้ดูแล", "Access revoked. Contact your administrator."),
             "action_required": tr("ต้องตรวจสอบ", "Needs attention"),
             "needs_review": tr("ต้องตรวจสอบ", "Needs attention"),
             "offline_request_required": tr(
@@ -640,16 +679,14 @@ class PageFleetSettings(QWidget):
             ),
         }
         detail = labels.get(effective_status, tr("ต้องตรวจสอบ", "Needs attention"))
+        self.registration_privacy_button.setVisible(mode == "online" or outage)
         last_sent_at = str(snapshot.get("last_sent_at") or "")
         if last_sent_at and mode == "online":
+            from services.reader_status import display_time
+            last_sent_at = display_time(last_sent_at)
             detail += tr(
                 f" · ส่งครั้งล่าสุด {last_sent_at}",
                 f" · last sent {last_sent_at}",
-            )
-        if mode == "online":
-            detail += tr(
-                " · Host จะแยก Desktop ขาดการเชื่อมต่อหลัง 3 วัน และไม่สรุปว่าเครื่องพิมพ์เสีย",
-                " · the Host separates Desktop connectivity loss after 3 days and does not claim a printer fault",
             )
         self.registration_summary.setText(detail)
         self.registration_summary.setToolTip("")
@@ -660,24 +697,30 @@ class PageFleetSettings(QWidget):
         for control in (self.registration_online_mode, self.registration_offline_mode):
             control.blockSignals(False)
         self.registration_retry_button.setVisible(
-            mode == "online"
-            and effective_status
-            in {
+            outage or (mode == "online" and effective_status in {
                 "waiting_for_internet",
                 "pending",
                 "retrying",
                 "action_required",
                 "needs_review",
-            }
+            })
         )
-        self.registration_retry_button.setEnabled(mode == "online")
+        self.registration_retry_button.setEnabled(
+            (outage or mode == "online") and not snapshot.get("request_in_progress")
+        )
         self.registration_retry_button.setText(tr("ลองส่งอีกครั้ง", "Retry"))
-        offline_ui_visible = OFFLINE_ACTIVATION_ENABLED and mode == "offline"
-        self.offline_request_button.setVisible(offline_ui_visible)
+        offline_ui_visible = (OFFLINE_ACTIVATION_ENABLED or bool(snapshot.get("offline_license"))) and mode == "offline" and not snapshot.get('emergency_active', False)
+        self.offline_request_button.setVisible(offline_ui_visible and OFFLINE_ACTIVATION_ENABLED)
         self.offline_import_button.setVisible(offline_ui_visible)
+        if offline_ui_visible:
+            available = issuer_available()
+            self.offline_import_button.setEnabled(available)
+            self.offline_import_button.setToolTip("" if available else unavailable_issuer_message())
         self.offline_license_summary.setVisible(offline_ui_visible)
         license_metadata = snapshot.get("offline_license")
-        if mode == "offline" and isinstance(license_metadata, dict):
+        if offline_ui_visible and not self.offline_import_button.isEnabled():
+            self.offline_license_summary.setText(unavailable_issuer_message())
+        elif mode == "offline" and isinstance(license_metadata, dict):
             expires_at = str(license_metadata.get("expires_at") or "—")
             bound_devices = license_metadata.get("bound_devices")
             bound_rows = []
@@ -707,7 +750,9 @@ class PageFleetSettings(QWidget):
         self.registration_notice_accept.setVisible(mode == "online")
         self.registration_notice_accept.setEnabled(mode == "online" and not accepted_current)
         support_code = str(snapshot.get("support_code") or "none")
-        next_attempt = str(snapshot.get("next_attempt_at") or "—")
+        next_attempt = str(snapshot.get("next_attempt_at") or (
+            tr("เมื่อเปิดโปรแกรม", "Next launch") if outage else "—"
+        ))
         self.registration_support_detail.setText(
             tr(
                 f"Registration mode: {mode} · Support code: {support_code} · รอบถัดไป: {next_attempt}",
@@ -803,8 +848,18 @@ class PageFleetSettings(QWidget):
             ),
         )
 
+    def _open_emergency_mode(self) -> None:
+        from ui.emergency_dialog import EmergencyDialog
+        runtime = self._registration_service()
+        if runtime.snapshot().get('emergency_active'):
+            self._refresh_registration_status()
+            return
+        self._emergency_dialog = EmergencyDialog(runtime, self)
+        self._emergency_dialog.finished.connect(lambda _result: self._refresh_registration_status())
+        self._emergency_dialog.open()
+
     def _import_offline_license(self) -> None:
-        if not OFFLINE_ACTIVATION_ENABLED:
+        if not OFFLINE_ACTIVATION_ENABLED and not self._registration_service().snapshot().get("offline_license"):
             return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self,
@@ -857,6 +912,7 @@ class PageFleetSettings(QWidget):
         dialog.open()
 
     def _refresh_device_summary(self) -> int:
+        self.device_summary.setProperty("i18n_data", True)
         devices = self.repository.list(enabled_only=True)
         if devices:
             names = ", ".join(device.name for device in devices)
@@ -880,16 +936,10 @@ class PageFleetSettings(QWidget):
                 )
             )
             self.device_summary.setToolTip("")
-        return len(devices)
+        self._device_count = len(devices)
+        return self._device_count
 
-    def _refresh_task_summaries(
-        self,
-        *,
-        device_count: int | None = None,
-        registration: bool | None = None,
-    ) -> None:
-        if device_count is None:
-            device_count = len(self.repository.list(enabled_only=True))
+    def _refresh_task_summaries(self) -> None:
         billing_prefix = (
             tr("กำลังแก้ไข · ", "Editing · ") if "billing" in self._dirty_sections else ""
         )
@@ -900,24 +950,8 @@ class PageFleetSettings(QWidget):
                 f"Closes on day {self.billing_day.value()} · Waste-paper discount {self.waste.value():g}%",
             )
         )
-        if registration is None:
-            registration = self._autostart_registration_status()
-        automatic = registration is True or self.autostart.isChecked()
-        schedule_prefix = tr("กำลังแก้ไข · ", "Editing · ") if {
-            "schedule",
-            "autostart",
-        } & self._dirty_sections else ""
-        automatic_text = tr("เปิดพร้อมระบบ", "Starts at sign-in") if automatic else tr(
-            "เปิดแอปด้วยตนเอง", "Open the app manually"
-        )
-        self.schedule_task_summary.setText(
-            schedule_prefix
-            + tr(
-                f"{automatic_text} · ใช้ตารางเวลา {len(self._schedule_row_controls)} ช่วง",
-                f"{automatic_text} · {len(self._schedule_row_controls)} reading windows",
-            )
-        )
-        if device_count == 0:
+        self._render_schedule_task_summary()
+        if self._device_count == 0:
             self.support_summary.setText(
                 tr(
                     "ยังไม่มีเครื่องพิมพ์ · เริ่มจากส่วนเครื่องพิมพ์และราคา",
@@ -927,10 +961,17 @@ class PageFleetSettings(QWidget):
         else:
             self.support_summary.setText(
                 tr(
-                    "Database, Backup, Log และ Parser Mapping",
-                    "Database, backup, logs, and parser mapping",
+                    "สำรองและเลือกฐานข้อมูล · เครื่องมือสำหรับผู้ดูแล",
+                    "Backups and database selection · Administrator tools",
                 )
             )
+
+    def _render_schedule_task_summary(self):
+        self.schedule_task_summary.setProperty('i18n_data', True)
+        prefix = tr('กำลังแก้ไข · ยังไม่บันทึก · ', 'Editing · Not saved · ') if {
+            'schedule', 'autostart'} & self._dirty_sections else ''
+        self.schedule_task_summary.setText(prefix + tr(
+            'กำหนดวันและความถี่ในการอ่าน SNMP และ Web', 'Set reading days and intervals for SNMP and Web'))
 
     @staticmethod
     def _autostart_registration_status() -> bool | None:
@@ -953,6 +994,8 @@ class PageFleetSettings(QWidget):
         return status.state in {"stopped", "failed"}
 
     def _refresh_web_status(self, status: WebServiceStatus | None = None) -> None:
+        if self.network_section is None:
+            return
         if status is None:
             if self.web_service_status.isVisible() and not self._web_status_reader.busy:
                 self._web_status_reader.request(self.web_service.status)
@@ -960,20 +1003,19 @@ class PageFleetSettings(QWidget):
         self._web_status_reader.cancel()
         self.web_service_status.setToolTip("")
         current = status
+        self.network_section.show_web_log_action(current)
         colours = {
-            "running": ("#16875D", "#EDF8F2", "#B8DFC9", tr("● พร้อมใช้งาน", "● Ready")),
-            "external": (
-                "#16875D",
-                "#EDF8F2",
-                "#B8DFC9",
-                tr("● พร้อมใช้งาน (เปิดจากภายนอก)", "● Ready (started externally)"),
-            ),
-            "starting": ("#8A4B08", "#FFF4E5", "#F4C98B", tr("● กำลังเริ่ม", "● Starting")),
-            "failed": ("#B42318", "#FEF3F2", "#F2B8B5", tr("● เริ่มไม่สำเร็จ", "● Start failed")),
-            "stopped": ("#64748B", "#F8FAFC", "#D6E0EA", tr("● ปิดอยู่", "● Disabled")),
+            "running": ("#16875D", tr("พร้อมใช้งาน", "Ready")),
+            "external": ("#16875D", tr("พร้อมใช้งาน (เปิดจากภายนอก)", "Ready (started externally)")),
+            "starting": ("#8A4B08", tr("กำลังเริ่ม", "Starting")),
+            "failed": ("#B42318", tr("เริ่มไม่สำเร็จ", "Start failed")),
+            "stopped": ("#64748B", tr("ปิดอยู่", "Disabled")),
         }
-        colour, background, border, label = colours[current.state]
-        self.web_service_status.setText(f"{label} · {translate_text(current.detail)}")
+        colour, label = colours[current.state]
+        detail = current.detail.strip()
+        if detail and detail not in {"Web service ปิดอยู่", "Web service พร้อมใช้งาน"}:
+            label = f"{label} · {translate_text(detail)}"
+        self.web_service_status.setText(label)
         self.web_service_status.setStyleSheet(
             text_styles.label(colour, background='transparent', border='none', padding='1px 0')
         )
@@ -1025,7 +1067,7 @@ class PageFleetSettings(QWidget):
                 self.web_save_button.setEnabled(True)
                 self.web_save_status.setText(
                     tr(
-                        "สถานะบริการยังไม่ตรงกับค่าที่เลือก · กดบันทึกและตรวจสอบ LAN เพื่อลองอีกครั้ง",
+                        "สถานะบริการยังไม่ตรงกับค่าที่เลือก · กดบันทึกการเข้าถึงรายงานผ่านเว็บ เพื่อลองอีกครั้ง",
                         "The service does not match the selected setting. Save and verify LAN access to try again.",
                     )
                 )
@@ -1110,6 +1152,8 @@ class PageFleetSettings(QWidget):
         self.web_save_status.setStyleSheet(text_styles.label('#16875D', font_weight='700', border='none'))
 
     def _refresh_web_access_status(self) -> None:
+        if self.network_section is None:
+            return
         status = web_access_status(self.web_service.runtime_root / ".env.local")
         if status.report_passwordless:
             self.web_access_status.setText(
@@ -1122,9 +1166,9 @@ class PageFleetSettings(QWidget):
             )
             self.web_access_status.setStyleSheet(text_styles.label('#16875D'))
             self.change_web_access_button.setText(
-                tr("ตั้งรหัสสำหรับเจ้าหน้าที่", "Set staff access code")
+                tr("ตั้งรหัสเข้าดูรายงาน", "Set report access password")
                 if not status.configured
-                else tr("เปลี่ยนรหัสเจ้าหน้าที่", "Change staff access code")
+                else tr("เปลี่ยนรหัสเข้าดูรายงาน", "Change report access password")
             )
             return
         if status.configured:
@@ -1152,6 +1196,7 @@ class PageFleetSettings(QWidget):
 
     def _apply_web_access_code(self, access_code: str) -> WebServiceStatus:
         set_web_access_code(self.web_service.runtime_root / ".env.local", access_code)
+        record_event("web_access")
         before = self.web_service.status()
         if before.state in {"running", "starting"}:
             result = self.web_service.restart()
@@ -1247,6 +1292,17 @@ class PageFleetSettings(QWidget):
         dialog.activateWindow()
 
     def _cancel_section(self, section: str) -> None:
+        # General shows both forms at once. Cancel only the chosen draft.
+        if section in {"billing", "autostart"}:
+            if section == "billing":
+                self._restore_billing()
+            else:
+                self._restore_autostart()
+            self._dirty_sections.discard(section)
+            self._reset_section_status(section)
+            self._refresh_task_summaries()
+            self._set_active_editor(None, force=True)
+            return
         self._dirty_sections.discard(section)
         self.refresh_from_config(force=True)
         self._set_active_editor(None, force=True)
@@ -1259,12 +1315,7 @@ class PageFleetSettings(QWidget):
         close: bool = True,
     ) -> None:
         self._dirty_sections.discard(section)
-        status, save_button = {
-            "billing": (self.billing_save_status, self.billing_save_button),
-            "schedule": (self.schedule_save_status, self.schedule_save_button),
-            "autostart": (self.autostart_save_status, self.autostart_save_button),
-            "web": (self.web_save_status, self.web_save_button),
-        }[section]
+        status, save_button = self._section_actions(section)
         status.setText(
             message
             or tr(
@@ -1352,7 +1403,7 @@ class PageFleetSettings(QWidget):
             self.autostart_save_status.setStyleSheet(
                 text_styles.label('#B54708', font_weight='700', border='none')
             )
-            self._refresh_task_summaries(registration=registration)
+            self._refresh_task_summaries()
             self.changed.emit()
             return
         self._mark_section_saved("autostart", close=False)
@@ -1380,12 +1431,13 @@ class PageFleetSettings(QWidget):
                 return
             try:
                 set_web_access_code(env_path, dialog.value())
+                record_event("web_access")
             except (OSError, ValueError) as error:
                 QMessageBox.warning(self, tr("ตั้งรหัสไม่สำเร็จ", "Could not set password"), with_diagnostic(str(error), error, tr("ตั้งรหัสไม่สำเร็จ", "Could not set password")))
                 return
         try:
             set_web_report_passwordless(env_path, passwordless)
-            update_web_runtime_values(env_path, {"KOMI_WEB_PORT": str(port)})
+            update_web_runtime_values(env_path, {"KOMI_V53_WEB_PORT": str(port)})
         except (OSError, ValueError) as error:
             QMessageBox.warning(
                 self,
@@ -1395,6 +1447,8 @@ class PageFleetSettings(QWidget):
             return
         set_cfg("web_service_enabled", "1" if web_enabled else "0")
         access_changed = previous_access.report_passwordless != passwordless or port != previous_port
+        if access_changed:
+            record_event("network")
         if web_enabled and access_changed and current.state in {
             "running",
             "starting",

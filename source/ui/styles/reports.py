@@ -18,6 +18,8 @@ def base_qss() -> str:
     return (
         f"QWidget#cloud_reports{{background:#F3F6F8;color:#243244;}}"
         "QWidget#cloud_reports QLabel{background:transparent;border:none;}"
+        f"QWidget#cloud_reports QLabel#cloud_context_pending{{background:{PANEL};color:{SLATE};"
+        f"border:1px solid {LINE};border-radius:8px;padding:24px;}}"
         f"QFrame#cloud_report_toolbar,QFrame#cloud_report_panel{{"
         f"background:{PANEL};border:1px solid {LINE};border-radius:7px;}}"
         "QLabel#cloud_title{font-weight:700;color:#102A43;}"
@@ -30,10 +32,10 @@ def base_qss() -> str:
         "QLabel#cloud_overview_metric_title{color:#25364A;font-size:15px;font-weight:750;}"
         f"QLabel#cloud_overview_metric_detail{{color:{MUTED};font-size:11px;}}"
         "QLabel#cloud_overview_metric_value{font-size:24px;font-weight:800;}"
-        f"QTableWidget{{background:white;border:1px solid {LINE};gridline-color:#E8EDF2;"
+        f"QTableWidget,QTableView#frozen_report_values{{background:white;border:1px solid {LINE};gridline-color:#E8EDF2;"
         "alternate-background-color:#F7F9FB;selection-background-color:#E8F2FB;"
         "selection-color:#203247;}"
-        "QTableWidget::item{padding:8px 10px;}"
+        "QTableWidget::item,QTableView#frozen_report_values::item{padding:8px 10px;}"
         "QHeaderView::section{background:#F1F4F7;color:#526476;border:0;"
         "border-bottom:1px solid #D9E2EA;padding:8px 10px 8px 1px;font-weight:700;}"
         "QLabel#cloud_period_label{color:#526476;font-size:11px;font-weight:700;}"
@@ -122,6 +124,30 @@ LEGACY_HISTORY_IMPORT_DIALOG_PREVIEW_SUMMARY = (
     "background:#F8FAFC;color:#173A63;border:1px solid #D7E1EA;border-radius:7px;padding:14px;"
 )
 
+LEGACY_READINGS_TABLE = (
+    "QTableView { background:#FFFFFF; alternate-background-color:#F5F8FC; border:1px solid #D5DEE9; "
+    "gridline-color:#E7EDF4; selection-background-color:#D9E8FC; selection-color:#172D49; }"
+    "QHeaderView::section { background:#243F5E; color:#FFFFFF; border:0; "
+    "border-right:1px solid #4D6581; padding:5px 7px; font-weight:600; }"
+    "QTableView::item { padding:2px 7px; }"
+)
+
+LEGACY_READING_DETAILS = (
+    "QPlainTextEdit { background:#F5F8FC; color:#223B56; border:1px solid #D5DEE9; "
+    "border-radius:6px; padding:6px; }"
+)
+
+LEGACY_FILTER_INPUTS = (
+    "QComboBox, QLineEdit { background:#FFFFFF; color:#223B56; border:1px solid #BAC9D9; "
+    "border-radius:6px; padding:5px 9px; min-height:24px; font-size:13px; }"
+    "QComboBox { padding-right:28px; }"
+    "QComboBox::drop-down { border:0; width:28px; }"
+    "QComboBox::down-arrow { image:none; width:0; height:0; }"
+    "QComboBox QAbstractItemView { background:#FFFFFF; color:#223B56; border:1px solid #BAC9D9; "
+    "selection-background-color:#E7F0FC; selection-color:#223B56; }"
+    "QComboBox:focus, QLineEdit:focus { border-color:#2778BA; }"
+)
+
 
 HISTORY_PANEL = "QFrame#reports_header{background:#ECF3F8;border:1px solid #C3D2DF;border-radius:8px;}"
 
@@ -167,6 +193,12 @@ PRINTER_USAGE_TABLE_BUTTON = (
     "border-radius:4px; font-size:18px; } QToolButton:focus { border:2px solid #0065A3; }"
 )
 
+DARK_PRINTER_USAGE_TABLE_BUTTON = (
+    "QToolButton { color:#FFFFFF; background:#415876; border:1px solid #617995;"
+    " border-radius:5px; font-size:16px; }"
+    "QToolButton:hover { background:#4E6685; } QToolButton:focus { border:2px solid #8DC5FF; }"
+)
+
 
 BILLING_AUDIT_HINT = "background:#EEF6F9;color:#245268;border:1px solid #C8E1EA;border-radius:6px;padding:6px;"
 
@@ -190,3 +222,8 @@ def quality_summary(warning: bool) -> str:
         if warning
         else "background:#F8FAFC;color:#123262;padding:9px 12px;font-weight:700;"
     )
+
+
+def users_visualization_qss() -> str:
+    """Keep the opt-in account view scoped; preserve its reviewed rules."""
+    return 'QWidget#users_visualization{background:white;} QFrame#account_metric{background:white;border:1px solid #DEE5EE;border-radius:8px;} QLineEdit#account_search{padding:7px;border:1px solid #CCD7E5;border-radius:6px;min-height:26px;} QLineEdit#account_search:focus{border-color:#3977D5;}'

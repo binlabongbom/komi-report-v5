@@ -1,19 +1,21 @@
 """Bounded background archive maintenance with metadata-only initial display."""
-from ui.resource_cleanup import close_executor_with
+import logging
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 from datetime import date
 from pathlib import Path
-import logging
+from threading import Event
 
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton
-from i18n import tr
-from services.web_observation_archive import run_archive_batches
-from services.history_archive import HistoryArchive
-from ui.counter_review import plain
-from ui.background_read import LatestRead
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
 from database import get_db_path
+from i18n import tr
+from services.history_archive import HistoryArchive
+from services.web_observation_archive import run_archive_batches
+from ui.background_read import LatestRead
+from ui.counter_review import plain
+from ui.resource_cleanup import close_executor_with
+from ui.styles.settings import ADVANCED_STATUS
 
 
 class ArchiveSettingsPanel(QWidget):
@@ -33,30 +35,35 @@ class ArchiveSettingsPanel(QWidget):
         self.metadata_reader.ready.connect(self._metadata_ready)
         self.metadata_reader.failed.connect(self._metadata_failed)
         layout = QVBoxLayout(self)
-        layout.addWidget(plain(tr("จัดเก็บรายละเอียดประวัติเก่า", "Archive older history details")))
-        layout.addWidget(plain(tr(
-            "ระบบเก็บรายละเอียดเกิน 12 เดือนแยกตามปีเมื่อว่าง รายเดือนอ่านจากสรุป รายละเอียดเก่าเปิดเมื่อเรียกดู ค่าตั้งต้นและค่าล่าสุดยังอยู่ให้อ่านต่อได้ สำรองโฟลเดอร์ archives ควบคู่กับฐานข้อมูล",
-            "Details older than 12 months are archived by year when idle. Monthly summaries stay available; old details load on request. First and latest baselines remain ready for collection. Keep the archives folder with database backups.")))
+        layout.setSpacing(12)
+        self.title = plain(tr("จัดเก็บรายละเอียดประวัติเก่า", "Archive older history details"))
+        layout.addWidget(self.title)
+        layout.addWidget(plain("เมื่อโปรแกรมว่าง ระบบจะแยกประวัติที่เกิน 12 เดือนตามปี คุณยังดูรายงานรายเดือนและเปิดประวัติเก่าได้"))
         self.status = plain("")
+        self.status.setStyleSheet(ADVANCED_STATUS)
         layout.addWidget(self.status)
         self.message = plain("")
+        self.message.hide()
         layout.addWidget(self.message)
         buttons = QHBoxLayout()
-        self.start_button = QPushButton(tr("จัดเก็บข้อมูลเก่า", "Archive older readings"))
+        self.start_button = QPushButton("จัดเก็บข้อมูลเก่า")
         self.start_button.setEnabled(False)
-        self.refresh_button = QPushButton(tr("ตรวจจำนวนใหม่", "Refresh counts"))
-        self.index_button = QPushButton(tr('เติมรายงานจากประวัติที่จัดเก็บแล้ว', 'Fill reports from archived history'))
+        self.refresh_button = QPushButton("ตรวจจำนวนใหม่")
+        self.index_button = QPushButton("เติมรายงานจากประวัติที่จัดเก็บแล้ว")
         self.index_button.setEnabled(False)
-        self.index_button.setToolTip(tr('อ่านประวัติที่จัดเก็บไว้เพื่อเติมรายงานที่ขาด โดยคงยอดที่ปิดแล้วและหลักฐานเดิม',
-            'Read archived history to fill missing reports while preserving closed totals and original evidence.'))
-        self.cancel_button = QPushButton(tr("หยุดหลังจบชุดนี้", "Stop after this batch"))
+        self.index_button.setToolTip("อ่านประวัติที่จัดเก็บไว้เพื่อเติมรายงานที่ขาด โดยคงยอดที่ปิดแล้วและหลักฐานเดิม")
+        self.cancel_button = QPushButton("หยุดหลังจบชุดนี้")
+        self.start_button.setObjectName("btn_primary")
+        for button in (self.refresh_button, self.index_button, self.cancel_button):
+            button.setObjectName("btn_outline")
         self.cancel_button.setEnabled(False)
         buttons.addWidget(self.start_button)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.refresh_button)
         buttons.addStretch()
         layout.addLayout(buttons)
-        layout.addWidget(self.index_button)
+        layout.addWidget(self.index_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(plain("เก็บโฟลเดอร์ archives ไว้คู่กับไฟล์สำรองฐานข้อมูล"))
         self.start_button.clicked.connect(self.start)
         self.index_button.clicked.connect(self.index_archived)
         self.cancel_button.clicked.connect(self.cancelled.set)
@@ -146,6 +153,7 @@ class ArchiveSettingsPanel(QWidget):
         self.index_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.refresh_button.setEnabled(False)
+        self.message.show()
         self.message.setText(tr("กำลังตรวจสอบและจัดเก็บข้อมูล…", "Verifying and archiving readings…"))
         if job == 'index':
             from services.shared_report_index import index_archived_reports

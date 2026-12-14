@@ -120,6 +120,14 @@ class WebCounterCollection:
     auth_state: WebAuthState
     warnings: tuple[str, ...] = ()
     schema_version: str = "komi.meter.reading.v1"
+    # Enabled subject directories whose counter response was empty or unsupported.
+    missing_subject_exports: tuple[str, ...] = ()
+
+
+EMPTY_SUBJECT_DIRECTORY = {
+    "User": "เปิด User Authentication อยู่ แต่ snapshot นี้ยังไม่มีรายการผู้ใช้งาน",
+    "Track": "เปิด Account Track อยู่ แต่ snapshot นี้ยังไม่มีรายการบัญชี",
+}
 
 
 def server_certificate_fingerprint(
@@ -553,13 +561,17 @@ class WebConnectionCounterConnector:
                 raise WebConnectionAuthenticationError(
                     "Web Connection ปิด PublicUser และต้องใช้ Administrator", diagnostic_code='admin_required'
                 )
-            payload = session.post_json("api/AppReqGetCounterInfo/_Total", {"NetworkType": "NW1"})
-            counters = self._parse_total_payload(payload)
+            counters = self.read_device_counters(session)
             return WebCounterCollection(tuple(counters), "web_connection_public", WebAuthState.PUBLIC)
         except json.JSONDecodeError as err:
             raise WebConnectionError("Web Connection คืน JSON ไม่ถูกต้อง") from err
         finally:
             session.clear()
+
+    @classmethod
+    def read_device_counters(cls, session):
+        payload = session.post_json("api/AppReqGetCounterInfo/_Total", {"NetworkType": "NW1"})
+        return cls._parse_total_payload(payload)
 
     @classmethod
     def _parse_total_payload(cls, payload: dict[str, object]) -> list[WebCounterValue]:
@@ -716,6 +728,18 @@ class LegacyWebConnectionCounterConnector:
             raise WebConnectionError(
                 "Web Connection ปฏิเสธการเปิด Meter โดยตรง; ต้องเริ่ม Web session ก่อน"
             )
+        if re.match(r"^[\s\ufeff]*(?:<!doctype\s+html\b|<html\b)", lowered):
+            if re.search(r"""location\.replace\s*\(\s*['"]/wcd/index\.html\?access=""", lowered):
+                error = WebConnectionError(
+                    "Web Connection กลับไปหน้าเริ่มต้น ยังไม่ได้ยอดมิเตอร์ โปรดลองอีกครั้งภายหลัง"
+                )
+                error.diagnostic_code = "web_session_redirect"
+                raise error
+            error = WebConnectionError(
+                "Web Connection ส่งหน้า HTML กลับมาแทนรายงาน XML จึงอ่านยอดรวมเครื่อง (aggregate Total Meter) ไม่ได้"
+            )
+            error.diagnostic_code = "response_invalid"
+            raise error
         try:
             root = ET.fromstring(payload)
         except ET.ParseError as err:
@@ -918,9 +942,9 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 raise WebConnectionAuthenticationError(
                     "Administrator login ไม่สำเร็จ; แอปจะไม่ลองรหัสซ้ำอัตโนมัติเพื่อลดความเสี่ยง account lockout"
                 )
-            total_payload = session.post_json("api/AppReqGetCounterInfo/_Total", {"NetworkType": "NW1"})
-            counters = self._parse_total_payload(total_payload)
-            attributed, warnings = self._collect_attributed(session, common)
+            counters = self.read_device_counters(session)
+            missing_exports: list[str] = []
+            attributed, warnings = self._collect_attributed(session, common, missing_exports)
             counters.extend(attributed)
             schema_version = "komi.meter.reading.v1"
             if is_950i_model(self.mono_950i_model) and attributed:
@@ -935,6 +959,7 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 WebAuthState.ADMIN,
                 tuple(warnings),
                 schema_version=schema_version,
+                missing_subject_exports=tuple(missing_exports),
             )
         except Exception as err:
             failure = err
@@ -999,6 +1024,7 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
         self,
         session: ReadOnlyWebConnectionSession,
         common: dict[str, object],
+        missing_exports: list[str] | None = None,
     ) -> tuple[list[WebCounterValue], list[str]]:
         counters: list[WebCounterValue] = []
         warnings: list[str] = []
@@ -1032,10 +1058,15 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                     warnings.extend(identity_warnings)
                 counters.extend(user_counters)
                 if not user_counters:
-                    warnings.append(
-                        "เปิด User Authentication อยู่ แต่ snapshot นี้ยังไม่มีรายการผู้ใช้งาน"
-                    )
+                    if missing_exports is not None:
+                        missing_exports.append("User")
+                    warnings.append(EMPTY_SUBJECT_DIRECTORY["User"])
             except (TypeError, ValueError, WebConnectionError) as error:
+                if missing_exports is not None and (
+                    isinstance(error, WebConnectionUnsupportedError)
+                    or (stage == "User counter response" and isinstance(error, (TypeError, ValueError)))
+                ):
+                    missing_exports.append("User")
                 warnings.append(self._attribution_warning(error, "User", endpoint, stage, auth_type))
         if track_type not in {"", "None"}:
             endpoint = "api/AppReqGetTrackCounterInfo"
@@ -1058,10 +1089,15 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 account_counters = self._parse_attributed_payload(payload, "account")
                 counters.extend(account_counters)
                 if not account_counters:
-                    warnings.append(
-                        "เปิด Account Track อยู่ แต่ snapshot นี้ยังไม่มีรายการบัญชี"
-                    )
+                    if missing_exports is not None:
+                        missing_exports.append("Track")
+                    warnings.append(EMPTY_SUBJECT_DIRECTORY["Track"])
             except (TypeError, ValueError, WebConnectionError) as error:
+                if missing_exports is not None and (
+                    isinstance(error, WebConnectionUnsupportedError)
+                    or (stage == "Account Track counter response" and isinstance(error, (TypeError, ValueError)))
+                ):
+                    missing_exports.append("Track")
                 warnings.append(self._attribution_warning(error, "Account Track", endpoint, stage, track_type))
         if auth_type in {"", "None"} and track_type in {"", "None"}:
             if (isinstance(raw_auth_type, str) and raw_auth_type in {"", "None"}

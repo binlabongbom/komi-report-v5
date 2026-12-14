@@ -46,8 +46,12 @@ IMPORT_CARD_FRAME_SET_DRAG_HIGHLIGHT = (
 )
 
 
-def import_section_title() -> str:
-    return f"color:{tokens.C_SECTION_TEXT};padding-top:10px;padding-bottom:4px;background:transparent;"
+def import_section_toggle() -> str:
+    return (
+        f"QToolButton {{ color:{tokens.C_SECTION_TEXT}; background:transparent;"
+        " border:1px solid transparent; border-radius:5px; padding:6px; }"
+        f"QToolButton:hover, QToolButton:focus {{ background:{tokens.C_TABLE_ALT}; border-color:{tokens.C_BORDER}; }}"
+    )
 
 
 IMPORT_TABLE = (
@@ -57,8 +61,9 @@ IMPORT_TABLE = (
 
 
 IMPORT_TABLE_SUBJECT_TABLE = (
-    "QTableWidget#import_subject_table::item{padding:0 "
-    "8px;}QTableWidget#import_subject_table QHeaderView::section{padding:0 8px;}"
+    f"QTableWidget#import_subject_table {{font-size:{tokens.F_SM}pt;}}"
+    "QTableWidget#import_subject_table::item{padding:0 2px;}"
+    f"QTableWidget#import_subject_table QHeaderView::section{{padding:0 2px;font-size:{tokens.F_SM}pt;}}"
 )
 
 

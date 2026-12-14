@@ -1,10 +1,11 @@
 """Idle, bounded archival owned and drained by the collection runtime."""
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-import logging
 from threading import Event
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
 from services.history_archive import HistoryArchive
 
 log = logging.getLogger(__name__)

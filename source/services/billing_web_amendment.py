@@ -4,17 +4,18 @@ This does not infer missing money, approve a reset, or price graph averages.
 It preserves raw readings and issued ledger entries. An allocation-only source
 has no invented opening/closing meter or successful read timestamp.
 """
-from datetime import date, datetime, time, timedelta, tzinfo
-from contextlib import closing, contextmanager
 import json
-from pathlib import Path
 import sqlite3
+from contextlib import closing, contextmanager
+from datetime import date, datetime, time, timedelta, tzinfo
+from pathlib import Path
 
-from services.peer_change_events import notify_local_change
 from database import get_db_path
 from komi_snmp_profiler.models import Confidence
-from services.billing_ledger import AUTOMATIC_FORMULA_VERSIONS, _source_hash, _load_correction_source, _ensure_reversal
+from services.billing_ledger import AUTOMATIC_FORMULA_VERSIONS, _ensure_reversal, _load_correction_source, _source_hash
 from services.billing_periods import billing_month_range
+from services.peer_change_events import notify_local_change
+from services.pricing import quantity_first_amounts
 from services.reconciliation import reconcile_web_counters
 from services.slot_epoch_store import SlotEpochStore
 from services.web_observations import WebObservationStore, validate_event
@@ -22,7 +23,6 @@ from services.web_usage_projection import CounterIdentity, project_counter
 
 WEB_AMENDMENT_VERSION = "komi.billing.web-allocation.quantity-first.v2"
 
-from services.pricing import quantity_first_amounts
 MAX_EVENTS = 4096
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -84,7 +84,7 @@ def _validate_source_hash(conn, record_id, expected):
     row = conn.execute("""SELECT record_date,opening_json,closing_json,delta_json,category_json,source_json,
         first_success,last_success,sample_count,error_count,incomplete FROM daily_meter_records WHERE id=?""", (record_id,)).fetchone()
     payload = dict(zip(("record_date", "opening", "closing", "delta", "category", "source", "first_success",
-                        "last_success", "sample_count", "error_count", "incomplete"), row))
+                        "last_success", "sample_count", "error_count", "incomplete"), row, strict=True))
     for key in ("opening", "closing", "delta", "category", "source"):
         payload[key] = json.loads(payload[key])
     payload["incomplete"] = bool(payload["incomplete"])
@@ -107,7 +107,7 @@ def _preview(conn, slot, epoch_id, start, end, zone, today):
         raise ValueError("ไม่มีรายการบัญชีเดิมในช่วงนี้ให้แก้การแบ่งยอด")
     sources, categories, policy = {}, None, None
     scope = [slot, epoch_id, start.isoformat(), end.isoformat(), str(zone)]
-    for record_id, day, opening, closing, raw, ledger_id in rows:
+    for record_id, day, opening, closing_json, raw, ledger_id in rows:
         if ledger_id is None:
             raise ValueError("ช่วงนี้มีข้อมูลที่ยังไม่ได้ลงบัญชี ต้องตรวจรายการเดิมก่อน")
         source = _load_correction_source(conn, ledger_id)
@@ -135,7 +135,7 @@ def _preview(conn, slot, epoch_id, start, end, zone, today):
             raise ValueError("ช่วงนี้มีหมวดราคา อัตรา ส่วนลด หรือรอบบิลต่างกัน ต้องตรวจแยกก่อน")
         categories, policy = cats, current_policy
         sources[day] = {"ledger_id": ledger_id, "source": source, "record_id": record_id,
-                        "delta": delta, "opening": json.loads(opening), "closing": json.loads(closing), "raw": raw}
+                        "delta": delta, "opening": json.loads(opening), "closing": json.loads(closing_json), "raw": raw}
     prices, discount, billing_day, currency = policy
     if (type(discount) is not int or not 0 <= discount <= 10000
             or any(type(v) is not int or v < 0 for v in prices.values())):

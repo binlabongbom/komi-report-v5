@@ -1,16 +1,15 @@
 """Review a held or issued day's manual monetary correction."""
-from ui.review_components import field_label, technical_details, hold_reason_text, display_date
-
-from decimal import Decimal
 import json
 import socket
 import sqlite3
+from decimal import Decimal
 
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QFormLayout, QLineEdit,
-    QDoubleSpinBox, QCheckBox, QDialogButtonBox)
+from PyQt6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QVBoxLayout
+
+from i18n import tr
 from services.billing_manual_review import BillingManualReview
 from ui.counter_review import plain
-from i18n import tr
+from ui.review_components import display_date, field_label, hold_reason_text, technical_details
 
 
 class BillingManualReviewDialog(QDialog):

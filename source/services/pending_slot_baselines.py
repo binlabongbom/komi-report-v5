@@ -4,8 +4,8 @@ Only the Primary can repair this narrow case. A local setup revision must prove
 the slot was newly added after shared baselines existed. Exactly one local Web
 reading and zero-usage raw rows must agree. Legacy usage is never re-based.
 """
-from datetime import datetime
 import json
+from datetime import datetime
 
 from services.peer_change_events import committed
 from services.peer_settings_history import SettingsHistory

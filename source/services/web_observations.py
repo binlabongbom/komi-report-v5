@@ -4,17 +4,19 @@ This is evidence storage, not a billing reducer or an authentication service.
 The transport must authorize a member and the shared slot/serial before import.
 Imported older values never rewrite local caches or last-success timestamps.
 """
-from contextlib import closing
-from datetime import datetime, UTC
 import hashlib
 import json
 import math
 import sqlite3
 import uuid
+import zlib
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime
 
-from services.peer_change_events import notify_local_change
-from database import get_db_path
+from database import get_db_path, read_only_connection, report_read_checkpoint
 from komi_snmp_profiler.models import Confidence, WebAuthState
+from services.peer_change_events import notify_local_change
 
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 MAX_PAGE_BYTES = 8 * 1024 * 1024
@@ -106,6 +108,71 @@ class WebObservationStore:
         from services.web_observation_archive import WebObservationArchive
         return WebObservationArchive(self.path).read_document(archive_id, event_id)
 
+    def latest_device_reading(self, slot, serial, host):
+        """Read a saved device-wide observation for this physical printer and meter epoch."""
+        return self._latest_matching_reading(slot, serial, host, subjects=False)
+
+    def latest_subject_reading(self, slot, serial, host):
+        """Read saved user and account counters for this printer and meter epoch."""
+        return self._latest_matching_reading(slot, serial, host, subjects=True)
+
+    def latest_account_print_reading(self, slot, serial, host, period):
+        return self._latest_matching_reading(slot, serial, host, subjects=True, print_period=period)
+
+    def _latest_matching_reading(self, slot, serial, host, *, subjects: bool, print_period=None):
+        from services.counter_evidence import require_consistent_counters
+        from services.shared_web_read import SharedWebRead
+
+        if not serial:
+            return None
+        selected = ""
+        arguments = [slot, serial]
+        if print_period is not None:
+            selected = """ AND date(w.observed_at, 'localtime') BETWEEN ? AND ?
+                AND (w.archive_id IS NOT NULL OR instr(w.document_json, '"counter.account.print.total"') > 0
+                     OR instr(w.document_json, '"counter.track.print.total"') > 0) """
+            arguments.extend(print_period)
+        with closing(read_only_connection(self.path)) as conn:
+            # Sort only observation keys. Large reports stay on disk until selected.
+            candidates = conn.execute("""
+                SELECT w.event_id FROM web_observations w
+                LEFT JOIN slot_meter_heads h ON h.device_slot=w.device_slot
+                LEFT JOIN slot_meter_assignments a ON a.event_id=w.event_id
+                WHERE w.device_slot=? AND w.device_serial=?
+                  AND (h.epoch_id IS NULL OR a.epoch_id=h.epoch_id)
+            """ + selected + " ORDER BY julianday(w.observed_at) DESC, w.sequence DESC", arguments)
+            for (event_id,) in candidates:
+                report_read_checkpoint()
+                document, archive_id = conn.execute(
+                    "SELECT document_json,archive_id FROM web_observations WHERE event_id=?", (event_id,)
+                ).fetchone()
+                try:
+                    raw = self._document(event_id, document, archive_id)
+                except zlib.error as exc:
+                    raise ValueError("Unreadable archived Web observation") from exc
+                if not isinstance(raw, str):
+                    raise ValueError("Missing stored Web observation")
+                event = json.loads(raw)
+                validate_event(event)
+                payload = event["payload"]
+                if event["id"] != event_id or (payload["slot"], payload["serial"]) != (slot, serial):
+                    raise ValueError("Stored Web observation identity mismatch")
+                if payload["reading"]["host"] != host:
+                    continue
+                reading = SharedWebRead._reading(event)
+                counters = tuple(c for c in reading.counters if (c.subject_type is not None) == subjects)
+                if print_period is not None:
+                    counters = tuple(c for c in counters if c.subject_type in {"account", "track"}
+                                     and c.canonical_field == f"counter.{c.subject_type}.print.total")
+                if counters:
+                    matched = replace(reading, counters=counters)
+                    if print_period is not None:
+                        return replace(matched, collected_at=payload["observed_at"])
+                    if not subjects:
+                        require_consistent_counters(matched)
+                    return matched
+        return None
+
     @notify_local_change
     def record(self, slot, reading, *, serial, printer_name, at=None, read_id=None, epoch_id=None):
         """Durably capture a completed Web result before updating presentations."""
@@ -183,7 +250,7 @@ class WebObservationStore:
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("BEGIN IMMEDIATE")
-            for event, document in zip(events, documents):
+            for event, document in zip(events, documents, strict=False):
                 self._insert(conn, event, document)
         return tuple(event["id"] for event in events)
 

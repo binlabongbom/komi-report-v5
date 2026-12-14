@@ -1,13 +1,15 @@
 """Team-assisted clean reinstallation; never pretend to restore a lost key."""
-from pathlib import Path
-from ui.resource_cleanup import close_executor_with
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLineEdit, QDialogButtonBox, QFileDialog, QApplication
-from ui.counter_review import plain
-from widgets import btn
-from i18n import tr
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QLineEdit, QVBoxLayout
+
 from database import get_db_path
+from i18n import tr
+from ui.counter_review import plain
+from ui.resource_cleanup import close_executor_with
+from widgets import btn
 
 
 class PeerReinstallationDialog(QDialog):

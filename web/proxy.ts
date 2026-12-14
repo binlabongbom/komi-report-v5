@@ -29,7 +29,7 @@ export default async function proxy(request: NextRequest) {
   ) {
     return NextResponse.next();
   }
-  const actual = request.cookies.get("komi_session")?.value ?? "";
+  const actual = request.cookies.get("komi_v53_session")?.value ?? "";
   if (actual && verifySessionToken(actual)) return NextResponse.next();
   if (
     passwordlessReportsEnabled() &&

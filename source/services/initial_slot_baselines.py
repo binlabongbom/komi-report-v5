@@ -3,15 +3,15 @@
 This never resets/replaces an established epoch, changes accounting, or assigns
 old unbound observations to a guessed epoch. All enabled slots commit together.
 """
-from datetime import datetime
 import json
+from datetime import datetime
 
 from services.peer_change_events import committed
 from services.peer_settings_history import SettingsHistory
+from services.reconciliation import reconcile_web_counters
 from services.shared_settings_document import from_connection
 from services.slot_epoch_store import SlotEpochStore
 from services.slot_meter_continuity import counter_values
-from services.reconciliation import reconcile_web_counters
 
 
 class InitialBaselineRequired(ValueError):

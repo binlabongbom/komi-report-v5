@@ -84,7 +84,7 @@ def _devices(values: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
     return sorted(normalized, key=lambda item: int(item["device_slot"]))
 
 
-def _timestamp(value: object, field: str) -> datetime:
+def offline_utc_timestamp(value: object, field: str) -> datetime:
     if not isinstance(value, str):
         raise ValueError(f"offline {field} must be a UTC timestamp")
     try:
@@ -96,7 +96,7 @@ def _timestamp(value: object, field: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def _uuid(value: object, field: str) -> str:
+def offline_uuid(value: object, field: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"offline {field} must be UUID")
     try:
@@ -146,8 +146,8 @@ def validate_offline_request(
     _require_exact(payload, REQUEST_FIELDS, "request")
     if payload.get("request_version") != 1:
         raise ValueError("offline request_version is invalid")
-    _uuid(payload.get("request_id"), "request_id")
-    _uuid(payload.get("installation_id"), "installation_id")
+    offline_uuid(payload.get("request_id"), "request_id")
+    offline_uuid(payload.get("installation_id"), "installation_id")
     for field in (
         "request_id",
         "company_name",
@@ -159,7 +159,7 @@ def validate_offline_request(
     ):
         if not isinstance(payload.get(field), str) or not str(payload[field]).strip():
             raise ValueError(f"offline request {field} is required")
-    _timestamp(payload.get("created_at"), "created_at")
+    offline_utc_timestamp(payload.get("created_at"), "created_at")
     devices = payload.get("selected_devices")
     if not isinstance(devices, list) or _devices(devices) != devices:
         raise ValueError("offline request selected_devices are invalid")
@@ -175,9 +175,13 @@ def validate_offline_request(
 def write_offline_request(path: Path, payload: Mapping[str, object]) -> Path:
     """Atomically write one validated, signed ``.komirequest`` file."""
 
+    return write_signed_request_file(path, payload, validate=validate_offline_request)
+
+
+def write_signed_request_file(path: Path, payload: Mapping[str, object], *, validate) -> Path:
     if path.suffix.casefold() != ".komirequest":
         raise ValueError("offline request file must use .komirequest")
-    validate_offline_request(payload)
+    validate(payload)
     raw = DraftV1SigningAdapter().canonical_bytes(payload) + b"\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
@@ -234,7 +238,7 @@ def verify_offline_license(
     _require_exact(payload, LICENSE_FIELDS, "license")
     if payload.get("license_version") != 1:
         raise ValueError("offline license_version is invalid")
-    _uuid(payload.get("license_id"), "license_id")
+    offline_uuid(payload.get("license_id"), "license_id")
     if payload.get("algorithm") != "Ed25519":
         raise ValueError("offline license algorithm is invalid")
     kid = payload.get("kid")
@@ -260,9 +264,9 @@ def verify_offline_license(
     devices = payload.get("selected_devices")
     if not isinstance(devices, list) or _devices(devices) != devices:
         raise ValueError("offline license selected_devices are invalid")
-    issued_at = _timestamp(payload.get("issued_at"), "issued_at")
-    valid_from = _timestamp(payload.get("valid_from"), "valid_from")
-    expires_at = _timestamp(payload.get("expires_at"), "expires_at")
+    issued_at = offline_utc_timestamp(payload.get("issued_at"), "issued_at")
+    valid_from = offline_utc_timestamp(payload.get("valid_from"), "valid_from")
+    expires_at = offline_utc_timestamp(payload.get("expires_at"), "expires_at")
     if issued_at > expires_at or expires_at <= valid_from:
         raise ValueError("offline license dates are invalid")
     if expires_at > _five_year_limit(valid_from):

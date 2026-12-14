@@ -8,7 +8,9 @@ from datetime import time, timedelta
 from PyQt6.QtCore import Qt, QTime
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QFrame,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -18,6 +20,7 @@ from PyQt6.QtWidgets import (
 
 from i18n import get_language, tr
 from services.polling import ScheduleWindow
+from services.sync_schedule import default_schedule_windows, schedule_overlap, valid_window_times
 from ui.numeric_inputs import NumericSpinBox as QSpinBox
 from ui.settings.controls import ScheduleTimeRangeEditor, WeekdaySelector
 from ui.settings.sections.common import editor_actions
@@ -50,16 +53,11 @@ class ScheduleSection:
         self.schedule.setStyleSheet(surfaces_styles.INFO_BOX)
         schedule_body.addWidget(self.schedule)
         self.advanced_schedule_button = btn(
-            tr("ปรับเวลาแบบละเอียด", "Edit detailed schedule"),
+            "ปรับเวลาแบบละเอียด",
             "outline",
         )
         self.advanced_schedule_button.setCheckable(True)
-        self.advanced_schedule_button.setAccessibleName(
-            tr(
-                "แสดงหรือซ่อนการตั้งเวลาแบบละเอียด",
-                "Show or hide the detailed schedule",
-            )
-        )
+        self.advanced_schedule_button.setAccessibleName("แสดงหรือซ่อนการตั้งเวลาแบบละเอียด")
         self.advanced_schedule_button.toggled.connect(self.toggle_editor)
         schedule_body.addWidget(self.advanced_schedule_button, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -71,21 +69,22 @@ class ScheduleSection:
         schedule_editor_layout.setSpacing(8)
         schedule_hint = QLabel(
             tr(
-                "สำหรับเจ้าหน้าที่: กำหนดช่วงเวลา วัน และความถี่แยกตามแหล่งข้อมูล หากไม่แน่ใจให้ใช้ค่าเดิม",
-                "For staff: set time ranges, days, and reading intervals. Keep the defaults if you are unsure.",
+                "รอบ Web คือระยะห่างขั้นต่ำ · เลือก «เมื่อมิเตอร์เปลี่ยน» เพื่ออ่านเมื่อพบยอดเปลี่ยน",
+                "Web interval is the minimum spacing. Select “On meter change” to read only when a change is detected.",
             )
         )
         schedule_hint.setWordWrap(True)
         schedule_hint.setStyleSheet(text_styles.label("#64748B", border="none"))
         schedule_editor_layout.addWidget(schedule_hint)
-        self.schedule_windows_table = QTableWidget(0, 6)
+        self.schedule_windows_table = QTableWidget(0, 7)
         self.schedule_windows_table.setHorizontalHeaderLabels(
             [
                 tr("ชื่อช่วงเวลา", "Window name"),
                 tr("เริ่ม–สิ้นสุด", "Start–end"),
                 tr("วันที่ทำงาน", "Days"),
-                tr("ตรวจสถานะ\n(นาที)", "Status check\n(min)"),
-                tr("อ่านมิเตอร์\n(นาที)", "Meter read\n(min)"),
+                tr("SNMP (นาที)", "SNMP (min)"),
+                tr("Web (นาที)", "Web (min)"),
+                tr("เมื่อมิเตอร์เปลี่ยน", "On meter change"),
                 "",
             ]
         )
@@ -103,13 +102,14 @@ class ScheduleSection:
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        for column in (3, 4):
+        for column in (3, 4, 5, 6):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self.schedule_windows_table.setColumnWidth(0, 126)
-        self.schedule_windows_table.setColumnWidth(3, 72)
-        self.schedule_windows_table.setColumnWidth(4, 72)
-        self.schedule_windows_table.setColumnWidth(5, 40)
+        header.setMinimumSectionSize(40)
+        self.schedule_windows_table.setColumnWidth(3, 90)
+        self.schedule_windows_table.setColumnWidth(4, 90)
+        self.schedule_windows_table.setColumnWidth(5, 152)
+        self.schedule_windows_table.setColumnWidth(6, 42)
         self.schedule_windows_table.setStyleSheet(tables_styles.SCHEDULE)
         schedule_editor_layout.addWidget(self.schedule_windows_table)
         self.add_schedule_window_button = btn(
@@ -117,8 +117,14 @@ class ScheduleSection:
             "outline",
         )
         self.add_schedule_window_button.clicked.connect(self.add_window)
-        schedule_editor_layout.addWidget(self.add_schedule_window_button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.row_controls: list[tuple[QLineEdit, ScheduleTimeRangeEditor, WeekdaySelector, QSpinBox, QSpinBox]] = []
+        row_actions = QHBoxLayout()
+        row_actions.addWidget(self.add_schedule_window_button)
+        recommended = btn(tr("ใส่ตารางแนะนำ", "Load recommended schedule"), "outline")
+        recommended.clicked.connect(self.load_recommended)
+        row_actions.addWidget(recommended)
+        row_actions.addStretch()
+        schedule_editor_layout.addLayout(row_actions)
+        self.row_controls: list[tuple[QLineEdit, ScheduleTimeRangeEditor, WeekdaySelector, QSpinBox, QSpinBox, QCheckBox]] = []
         self.schedule_editor.hide()
         schedule_body.addWidget(self.schedule_editor)
         (
@@ -132,6 +138,10 @@ class ScheduleSection:
         )
         schedule_body.addLayout(schedule_actions)
 
+    def load_recommended(self) -> None:
+        self.replace_windows(default_schedule_windows())
+        self.mark_dirty()
+
     def toggle_editor(self, visible: bool) -> None:
         self.schedule_editor.setVisible(visible)
         self.advanced_schedule_button.setText(
@@ -141,27 +151,40 @@ class ScheduleSection:
         )
 
     def refresh_summary(self) -> None:
+        self.schedule.setProperty('i18n_data', True)
         try:
             windows = self.values()
         except ValueError:
-            windows = ()
+            from database import get_cfg
+            from services.sync_schedule import load_schedule_windows
+            saved = load_schedule_windows(get_cfg('sync_schedule_windows', ''))
+            if saved:
+                previous = tr('ตารางที่บันทึกไว้: {count} ช่วง · {start}–{end}',
+                    'Saved schedule: {count} windows · {start}–{end}').format(count=len(saved),
+                    start=min(w.start for w in saved).strftime('%H:%M'), end=max(w.end for w in saved).strftime('%H:%M'))
+            elif saved == ():
+                previous = tr('ตารางที่บันทึกไว้: ไม่มีช่วงอ่านอัตโนมัติ', 'Saved schedule: no automatic reading windows')
+            else:
+                previous = tr('ยังยืนยันตารางจากค่าบันทึกไม่ได้ · ค่าแนะนำไม่ใช่หลักฐานว่าตัวอ่านกำลังทำงาน',
+                    'The saved schedule is not confirmed. Recommended values do not prove a running collector.')
+            self.schedule.setText(tr('มีค่าตารางเวลาที่ต้องตรวจ · ยังไม่บันทึก ตารางเดิมยังไม่เปลี่ยน',
+                'The draft schedule needs review. It is not saved; the previous schedule is unchanged.')
+                + '\n' + previous + '\n' + tr('เปิดรายละเอียดเพื่อตรวจวันและเวลา หรือกดยกเลิกเพื่อคืนค่าเดิม',
+                    'Open details to check days and times, or use Cancel to restore the previous values.'))
+            return
         if windows:
             first_start = min(window.start for window in windows)
             last_end = max(window.end for window in windows)
             summary = tr(
-                f"ตั้งเวลาอ่านข้อมูลไว้ {len(windows)} ช่วง · "
-                f"ครอบคลุม {first_start:%H:%M}–{last_end:%H:%M}\n"
-                "หากไม่แน่ใจ ไม่จำเป็นต้องเปลี่ยนค่ารายละเอียด",
-                f"Reading schedule has {len(windows)} windows · "
-                f"covering {first_start:%H:%M}–{last_end:%H:%M}\n"
-                "If unsure, keep the recommended schedule.",
+                f"{len(windows)} ช่วง · เวลาแรก {first_start:%H:%M} · เวลาสุดท้าย {last_end:%H:%M}",
+                f"{len(windows)} windows · Earliest {first_start:%H:%M} · Latest {last_end:%H:%M}",
             )
         else:
             summary = tr(
                 "ยังไม่ได้ตั้งเวลาอ่านข้อมูลอัตโนมัติ",
                 "No automatic reading schedule is configured",
             )
-        default_prefix = tr("ใช้ค่าแนะนำของระบบ · ", "Using recommended defaults · ") if self.using_defaults else ""
+        default_prefix = tr("แผนที่ใช้อยู่\n", "Active schedule\n") if self.using_defaults and self._rendered_windows else ""
         self.schedule.setText(f"{default_prefix}{summary}")
 
     def replace_windows(self, windows: tuple[ScheduleWindow, ...]) -> None:
@@ -190,7 +213,11 @@ class ScheduleSection:
         weekdays = WeekdaySelector(window.weekdays)
         snmp_interval = QSpinBox()
         snmp_interval.setRange(1, 1_440)
-        snmp_interval.setValue(int((window.snmp_interval or timedelta(minutes=5)).total_seconds() // 60))
+        from database import get_cfg
+        fallback = timedelta(minutes=max(1, int(get_cfg("snmp_interval_minutes", "5") or 5)))
+        snmp_interval.setValue(int((window.snmp_interval or fallback).total_seconds() // 60))
+        if window.snmp_interval is None:
+            snmp_interval.setProperty("inherited_snmp_minutes", snmp_interval.value())
         web_interval = QSpinBox()
         web_interval.setRange(1, 1_440)
         web_interval.setValue(int(window.web_interval.total_seconds() // 60))
@@ -202,8 +229,14 @@ class ScheduleSection:
         remove.setMinimumWidth(30)
         remove.setMaximumWidth(34)
         remove.setStyleSheet(settings_styles.FLEET_SETTINGS_REMOVE)
-        snmp_interval.setMaximumWidth(78)
-        web_interval.setMaximumWidth(78)
+        change_only = QCheckBox()
+        change_only.setChecked(not window.periodic_web)
+        change_only.setAccessibleName(tr("อ่าน Web เมื่อมิเตอร์เปลี่ยน", "Read Web on meter change"))
+        change_only.setToolTip(change_only.accessibleName())
+        change_cell = QFrame()
+        change_layout = QHBoxLayout(change_cell)
+        change_layout.setContentsMargins(0, 0, 0, 0)
+        change_layout.addWidget(change_only, 0, Qt.AlignmentFlag.AlignCenter)
         for control in (name, snmp_interval, web_interval):
             control.setMinimumHeight(32)
         self.schedule_windows_table.setCellWidget(row, 0, name)
@@ -211,8 +244,9 @@ class ScheduleSection:
         self.schedule_windows_table.setCellWidget(row, 2, weekdays)
         self.schedule_windows_table.setCellWidget(row, 3, snmp_interval)
         self.schedule_windows_table.setCellWidget(row, 4, web_interval)
-        self.schedule_windows_table.setCellWidget(row, 5, remove)
-        controls = (name, clock_range, weekdays, snmp_interval, web_interval)
+        self.schedule_windows_table.setCellWidget(row, 5, change_cell)
+        self.schedule_windows_table.setCellWidget(row, 6, remove)
+        controls = (name, clock_range, weekdays, snmp_interval, web_interval, change_only)
         self.row_controls.append(controls)
         remove.clicked.connect(lambda _checked=False, row_controls=controls: self.remove_window(row_controls))
         name.textChanged.connect(self.mark_dirty)
@@ -220,6 +254,7 @@ class ScheduleSection:
         weekdays.changed.connect(self.mark_dirty)
         snmp_interval.valueChanged.connect(self.mark_dirty)
         web_interval.valueChanged.connect(self.mark_dirty)
+        change_only.toggled.connect(self.mark_dirty)
         if mark_dirty:
             self.mark_dirty()
 
@@ -257,28 +292,31 @@ class ScheduleSection:
 
     def values(self) -> tuple[ScheduleWindow, ...]:
         windows: list[ScheduleWindow] = []
-        for index, (name, clock_range, weekdays, snmp_interval, web_interval) in enumerate(self.row_controls, start=1):
+        for index, (name, clock_range, weekdays, snmp_interval, web_interval, change_only) in enumerate(self.row_controls, start=1):
             start_clock, end_clock = clock_range.values()
             label = name.text().strip() or f"ช่วงที่ {index}"
-            if start_clock >= end_clock:
+            if not valid_window_times(start_clock, end_clock):
                 raise ValueError(f"{label}: เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่ม")
             selected_days = weekdays.values()
             if not selected_days:
                 raise ValueError(f"{label}: เลือกอย่างน้อย 1 วันในสัปดาห์")
+            snmp_minutes = snmp_interval.value()
+            inherit_snmp = change_only.isChecked() and snmp_minutes == snmp_interval.property("inherited_snmp_minutes")
             windows.append(
                 ScheduleWindow(
                     start=start_clock,
                     end=end_clock,
                     web_interval=timedelta(minutes=web_interval.value()),
                     label=label,
-                    snmp_interval=timedelta(minutes=snmp_interval.value()),
+                    snmp_interval=None if inherit_snmp else timedelta(minutes=snmp_minutes),
                     weekdays=selected_days,
+                    web_on_change_only=change_only.isChecked(),
                 )
             )
         ordered = tuple(sorted(windows, key=lambda item: item.start))
-        for previous, current in zip(ordered, ordered[1:], strict=False):
-            if previous.end > current.start and previous.weekdays & current.weekdays:
-                raise ValueError(f"ช่วงเวลา {previous.label} และ {current.label} ซ้อนกันในวันเดียวกัน กรุณาแก้ไขก่อนบันทึก")
+        if overlap := schedule_overlap(ordered):
+            previous, current = overlap
+            raise ValueError(f"ช่วงเวลา {previous.label} และ {current.label} ซ้อนกันในวันเดียวกัน กรุณาแก้ไขก่อนบันทึก")
         return ordered
 
     def invalidate(self) -> None:

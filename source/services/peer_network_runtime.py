@@ -4,23 +4,20 @@ Local file notifications refresh membership. They never periodically poll LAN
 settings. Key generation, vault access and TLS preparation run off the UI
 thread; the runtime attaches only while the collector is idle.
 """
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
 from threading import Event
 
-from PyQt6.QtCore import QObject, QFileSystemWatcher, QTimer, Qt, pyqtSignal
-
-from services.peer_network import PeerNetworkNode
-from services.peer_transport_factory import PeerTransportFactory, PeerRecoveryRequired, local_membership
+from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, pyqtSignal
 
 log = logging.getLogger(__name__)
-DEFAULT_PEER_PORT = 37853
+DEFAULT_PEER_PORT = 37864
 
 
 class PeerNetworkRuntime(QObject):
@@ -28,7 +25,7 @@ class PeerNetworkRuntime(QObject):
     _prepared = pyqtSignal(object)
     _peer_wake = pyqtSignal(str)
 
-    def __init__(self, polling, *, runtime_root=None, membership_loader=local_membership,
+    def __init__(self, polling, *, runtime_root=None, membership_loader=None,
                  host=None, port=DEFAULT_PEER_PORT, bind_host='0.0.0.0', enabled=None):
         super().__init__(polling)
         from database import get_db_path
@@ -101,14 +98,15 @@ class PeerNetworkRuntime(QObject):
         digest = hashlib.sha256(json.dumps([group, rows, origins], sort_keys=True).encode()).hexdigest()
         if digest == previous_digest and not discover:
             return {'unchanged': True}
-        access = self.membership_loader(path=self.path)
+        from services.peer_transport_factory import PeerRecoveryRequired, PeerTransportFactory, local_membership
+        access = (self.membership_loader or local_membership)(path=self.path)
         access._secret(access.group())
         from services.pending_slot_baselines import recover_pending_slot_baselines
         repaired = recover_pending_slot_baselines(self.path)
         if repaired:
             log.info('Recovered pending initial meter baselines: slots=%s', repaired)
-        from services.secondary_setup import _active_ipv4_subnets
         from services.lan_tls import discover_primary_lan_ip
+        from services.secondary_setup import _active_ipv4_subnets
         interfaces = _active_ipv4_subnets()
         ips = [str(ip) for ip, _ in interfaces]
         host = self.host or discover_primary_lan_ip()
@@ -118,7 +116,7 @@ class PeerNetworkRuntime(QObject):
         with access._connection() as conn:
             pending = conn.execute("SELECT value FROM settings WHERE key='peer_enrollment_pending'").fetchone()
         if pending and pending[0]:
-            from services.secondary_setup import SecondaryPeerClient, SecondaryPeerCandidate, SecondarySetupError
+            from services.secondary_setup import SecondaryPeerCandidate, SecondaryPeerClient, SecondarySetupError
             try:
                 SecondaryPeerClient().finish_pending_enrollment(SecondaryPeerCandidate(**json.loads(pending[0])), access, contact=packet)
             except (SecondarySetupError, OSError, ValueError, KeyError) as error:
@@ -155,6 +153,7 @@ class PeerNetworkRuntime(QObject):
                 self._pending = result
                 self._install_pending()
         except Exception as error:
+            from services.peer_transport_factory import PeerRecoveryRequired
             self.state = 'unavailable'
             self.error = (error.code if isinstance(error, PeerRecoveryRequired) else
                           'authorization' if isinstance(error, PermissionError) else
@@ -173,6 +172,7 @@ class PeerNetworkRuntime(QObject):
         node = self.polling.peer_network
         try:
             if node is None:
+                from services.peer_network import PeerNetworkNode
                 node = PeerNetworkNode(access=result['access'], client_for=factory.client,
                     ready=lambda slot: not self.polling._stopped and not self.polling.is_paused,
                     on_wake=self._peer_wake.emit)

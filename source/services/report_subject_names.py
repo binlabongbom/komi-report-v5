@@ -1,8 +1,21 @@
 """Resolve display names from the selected report evidence, without database reads."""
 
 from dataclasses import dataclass
+from datetime import date
 
 from komi_snmp_profiler.subject_identity import prefer_subject_name, subject_name_is_placeholder
+
+
+def reported_subject_id(value):
+    """Return a printer ID verbatim. Legacy name-based keys are internal to history."""
+    if value is None:
+        return None
+    text = str(value)
+    return text if text.strip() and not text.strip().startswith("name:") else None
+
+
+def reported_subject_ids(values):
+    return tuple(sorted({sid for value in values if (sid := reported_subject_id(value)) is not None}))
 
 
 def subject_device_identity(record):
@@ -11,14 +24,23 @@ def subject_device_identity(record):
     return identity or (f"serial:{serial}" if serial else f"slot:{int(record.device_slot)}")
 
 
-def _name_day(record):
+def _name_observation(record):
     # Compact Users evidence retains record_date, but not per-counter timestamps.
     # Use the same day resolution in the screen and export. latest_at reflects
     # an actual Subject observation; period_end may only be a requested boundary.
-    observed = (getattr(record, "name_observed_on", None) or getattr(record, "latest_at", None)
-                or getattr(record, "record_date", None)
-                or getattr(record, "period_end", None) or "")
-    return str(observed)[:10]
+    return (getattr(record, "name_observed_on", None) or getattr(record, "latest_at", None)
+            or getattr(record, "record_date", None)
+            or getattr(record, "period_end", None) or "")
+
+
+def _indexed_device_identity(record, slot, cache):
+    evidence = (slot, str(getattr(record, "device_identity", "") or ""),
+                str(getattr(record, "device_serial_snapshot", "") or ""))
+    identity = cache.get(evidence)
+    if identity is None:
+        identity = subject_device_identity(record)
+        cache[evidence] = identity
+    return identity
 
 
 def _keep_name(names, key, name, rank):
@@ -65,16 +87,40 @@ class SubjectNameIndex:
             identity = self.slot_identities.get(slot, identity)
         return slot, identity, str(record.subject_type), str(record.subject_id)
 
+    def _name(self, record, key):
+        try:
+            return self.names[key]
+        except KeyError:
+            return prefer_subject_name(record.subject_id, "", getattr(record, "subject_name", ""))
+
     def name(self, record):
-        return self.names.get(self.key(record), prefer_subject_name(
-            record.subject_id, "", getattr(record, "subject_name", "")))
+        return self._name(record, self.key(record))
 
     def group_key(self, record):
-        slot, identity, kind, subject_id = self.key(record)
-        name = self.name(record)
+        return self.presentation(record)[0]
+
+    def presentation(self, record, *, cache=None):
+        """Resolve one display row, optionally reusing a report-local lookup.
+
+        A resolved subject name is fixed for the selected snapshot, regardless
+        of how many daily counters reference it. Only indexed names are cached:
+        an unknown record may have a different fallback name on each call.
+        """
+        key = self.key(record)
+        if cache is not None:
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+        slot, identity, kind, subject_id = key
+        name = self._name(record, key)
         if not subject_name_is_placeholder(subject_id, name):
-            return f"{kind}:name:{name.casefold()}"
-        return f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
+            group = f"{kind}:name:{name.casefold()}"
+        else:
+            group = f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
+        result = group, name
+        if cache is not None and key in self.names:
+            cache[key] = result
+        return result
 
 
 def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
@@ -85,21 +131,35 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     names can still share a presentation row; placeholders cannot establish
     an identity across slots or printer replacements.
     """
-    names, identities = {}, {}
+    names, identities, physical = {}, {}, {}
     for source_rank, records in ((1, subjects), (0, raw_records)):
+        previous_witness = None
         for index, record in enumerate(records):
             if checkpoint is not None and index % 1024 == 0:
                 checkpoint(index)
             slot = int(record.device_slot)
-            identity = subject_device_identity(record)
+            identity = _indexed_device_identity(record, slot, physical)
             if identity != f"slot:{slot}":
                 identities.setdefault(slot, set()).add(identity)
             kind = str(getattr(record, "subject_type", "") or "")
             subject_id = str(getattr(record, "subject_id", "") or "")
             if not kind or not subject_id:
                 continue
+            name = str(getattr(record, "subject_name", "") or "").strip()
+            observed = _name_observation(record)
+            # Native dates and strings compare exactly as their day text does.
+            # Equal datetime instants can carry different local calendar dates;
+            # normalize other representations before considering a duplicate.
+            if type(observed) not in (date, str):
+                observed = str(observed)[:10]
+            witness = slot, identity, kind, subject_id, name, observed
+            if witness == previous_witness:
+                continue
+            previous_witness = witness
             key = slot, identity, kind, subject_id
-            _keep_name(names, key, getattr(record, "subject_name", ""), (_name_day(record), source_rank))
+            # Counter fields do not affect a name witness. Skip only adjacent
+            # duplicates, retaining later A→B→A ties and every source record.
+            _keep_name(names, key, name, (str(observed)[:10], source_rank))
     slot_identities = {slot: next(iter(values)) for slot, values in identities.items() if len(values) == 1}
     resolved = {}
     for key, (name, rank) in names.items():

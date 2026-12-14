@@ -5,13 +5,13 @@ Recipients recompute against their own evidence and frozen accounting policy.
 Missing evidence or different accounts remain pending rather than overwriting.
 The authorizer must bind an authenticated member to the company/Slot/decision.
 """
-from datetime import date, datetime, timezone, timedelta, UTC
 import hashlib
 import json
 import re
+from datetime import UTC, date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from services.peer_settings_outbox import _peer, _now
+from services.peer_settings_outbox import _now, _peer
 
 FORMAT = "komi.billing.web-allocation-transfer.v1"
 MAX_BYTES = 1024 * 1024
@@ -35,10 +35,12 @@ def decision(preview, *, actor, reason):
 
 
 def validate_document(document):
-    from services.report_detail_amendment import FORMAT as DETAIL_FORMAT, validate as validate_detail
+    from services.report_detail_amendment import FORMAT as DETAIL_FORMAT
+    from services.report_detail_amendment import validate as validate_detail
     if isinstance(document, dict) and isinstance(document.get('payload'), dict) and document['payload'].get('format') == DETAIL_FORMAT:
         return validate_detail(document)
-    from services.billing_correction_transfer import FORMAT as CORRECTION_FORMAT, validate
+    from services.billing_correction_transfer import FORMAT as CORRECTION_FORMAT
+    from services.billing_correction_transfer import validate
     if isinstance(document, dict) and isinstance(document.get('payload'), dict) and document['payload'].get('format') == CORRECTION_FORMAT:
         return validate(document)
     if not isinstance(document, dict) or set(document) != {"id", "payload"}:
@@ -154,8 +156,11 @@ class PeerBillingAmendments:
                 if saved[0] != _json(document) or any(not self._result_present(conn, r) for r in json.loads(saved[1])):
                     raise ValueError("Stored amendment receipt is incomplete")
             else:
-                from services.billing_correction_transfer import FORMAT as CORRECTION_FORMAT, apply
-                from services.report_detail_amendment import FORMAT as DETAIL_FORMAT, preview as detail_preview, document_for, commit
+                from services.billing_correction_transfer import FORMAT as CORRECTION_FORMAT
+                from services.billing_correction_transfer import apply
+                from services.report_detail_amendment import FORMAT as DETAIL_FORMAT
+                from services.report_detail_amendment import commit, document_for
+                from services.report_detail_amendment import preview as detail_preview
                 if payload['format'] == CORRECTION_FORMAT:
                     apply(conn, document)
                 elif payload['format'] == DETAIL_FORMAT:

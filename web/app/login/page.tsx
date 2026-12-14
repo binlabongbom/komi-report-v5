@@ -13,6 +13,10 @@ export default function LoginPage() {
   const [language, setLanguage] = useState<Language>("th");
 
   useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
+
+  useEffect(() => {
     const stored = window.localStorage.getItem("komi-web-language");
     if (stored === "th" || stored === "en") setLanguage(stored);
   }, []);

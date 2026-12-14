@@ -13,6 +13,18 @@ def launch_command() -> list[str]:
     return [sys.executable, str(Path(__file__).resolve().parent / "background_agent.py")]
 
 
+def windows_startup_script(parts: list[str]) -> bytes:
+    # cmd.exe expands percent signs even inside quotes. Switch to UTF-8
+    # before reading the executable path, which can include Thai letters.
+    command = " ".join(f'"{part.replace("%", "%%")}"' for part in parts)
+    return (
+        "@echo off\r\n"
+        "setlocal DisableDelayedExpansion\r\n"
+        "chcp 65001 >nul\r\n"
+        f'start "" {command}\r\n'
+    ).encode()
+
+
 def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
     """Return the planned OS registration path.
 
@@ -20,8 +32,18 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
     touching the OS. Real registration remains available only at an explicit
     setup/save action, never as an app-start side effect.
     """
+    if enabled and apply:
+        from services import collector_activation
+
+        # The Windows package starts the same desktop in the tray at sign-in.
+        # Only source launches use the separately gated headless agent there.
+        frozen_desktop = sys.platform.startswith("win") and getattr(sys, "frozen", False)
+        permitted = (collector_activation.desktop_collection_permitted if frozen_desktop
+                     else collector_activation.collection_permitted)
+        if not permitted():
+            return None
     if sys.platform == "darwin":
-        path = Path.home() / "Library" / "LaunchAgents" / "com.komiminolta.komireportv5.plist"
+        path = Path.home() / "Library" / "LaunchAgents" / "com.komiminolta.komireportv53.plist"
         if not enabled and apply:
             path.unlink(missing_ok=True)
             return path
@@ -29,7 +51,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "Label": "com.komiminolta.komireportv5",
+            "Label": "com.komiminolta.komireportv53",
             "ProgramArguments": launch_command(),
             "RunAtLoad": True,
             "KeepAlive": False,
@@ -41,17 +63,18 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
         appdata = os.environ.get("APPDATA")
         if not appdata:
             return None
-        path = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "KOMI Report V5.cmd"
+        path = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "KOMI Report V5.3.cmd"
         if not enabled and apply:
             path.unlink(missing_ok=True)
             return path
         if not apply:
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
-        command = " ".join(f'"{part}"' for part in launch_command())
-        path.write_text(f"@echo off\r\nstart \"\" {command}\r\n", encoding="utf-8")
+        script = windows_startup_script(launch_command())
+        if not path.exists() or path.read_bytes() != script:
+            path.write_bytes(script)
         return path
-    path = Path.home() / ".config" / "autostart" / "komi-report-v5.desktop"
+    path = Path.home() / ".config" / "autostart" / "komi-report-v53.desktop"
     if not enabled and apply:
         path.unlink(missing_ok=True)
         return path
@@ -60,7 +83,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     command = " ".join(shlex.quote(part) for part in launch_command())
     path.write_text(
-        "[Desktop Entry]\nType=Application\nName=KOMI Report V5\n"
+        "[Desktop Entry]\nType=Application\nName=KOMI Report V5.3\n"
         f"Exec={command}\nX-GNOME-Autostart-enabled=true\n",
         encoding="utf-8",
     )
@@ -68,12 +91,7 @@ def configure_autostart(enabled: bool, *, apply: bool = True) -> Path | None:
 
 
 def refresh_existing_autostart() -> Path | None:
-    """Migrate an already-authorized Auto-start entry to the current agent.
-
-    This never creates a new registration.  It only refreshes an entry the
-    user enabled previously, which upgrades legacy ``app.py --background``
-    commands to the lightweight headless agent.
-    """
+    """Refresh a previously enabled launcher without opting a user into sign-in startup."""
 
     planned = configure_autostart(True, apply=False)
     if planned is None or not planned.exists():

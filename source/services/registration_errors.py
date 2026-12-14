@@ -3,6 +3,7 @@
 Never classify by arbitrary exception text or expose raw errors/customer data.
 """
 from __future__ import annotations
+
 import errno
 import socket
 import ssl
@@ -73,6 +74,14 @@ class RegistrationNetworkError(RuntimeError):
 
 
 MESSAGES = {
+    "deactivated": ("สิทธิ์เครื่องนี้ถูกระงับ กรุณาติดต่อผู้ดูแลเพื่อเปิดใช้งานอีกครั้ง",
+                    "This installation is deactivated. Contact your administrator to reactivate it."),
+    "revoked": ("สิทธิ์เครื่องนี้ถูกถอน กรุณาติดต่อผู้ดูแล",
+                "Access for this installation has been revoked. Contact your administrator."),
+    "registration_required": ("รายการเครื่องพิมพ์ยังไม่ได้รับการยืนยัน กรุณาลงทะเบียนอีกครั้ง",
+                              "The printer list has not been confirmed. Register again."),
+    "installation_token_unavailable": ("ไม่พบข้อมูลยืนยันสิทธิ์บนคอมพิวเตอร์นี้ กรุณาลงทะเบียนอีกครั้ง",
+                                       "The registration token is unavailable on this computer. Register again."),
     "offline": ("การเชื่อมต่อ Host ไม่สำเร็จและยังไม่มีรหัสระบบที่แยกสาเหตุได้ · จุดล้มเหลวคือการเชื่อมต่อ API ไม่ใช่รหัสเครื่องพิมพ์", "The Host API connection failed without a classified system error; this is not a printer password result."),
     "dns_error": ("DNS แปลงชื่อ Host ไม่สำเร็จ · แก้ DNS record หรือ DNS resolver ที่คอมนี้ใช้ให้รองรับชื่อ Host ที่กำหนด", "DNS could not resolve the Host. Repair its DNS record or the resolver configured on this computer."),
     "connection_timeout": ("การเชื่อมต่อ Host หมดเวลา ลองอีกครั้งเมื่อเครือข่ายพร้อม", "Host connection timed out. Retry when the network is available."),

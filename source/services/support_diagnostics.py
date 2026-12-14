@@ -1,8 +1,6 @@
 """Evidence-based, copyable diagnostics. Never probe or retry a login here."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 import errno
 import hashlib
 import json
@@ -11,14 +9,15 @@ import socket
 import sqlite3
 import ssl
 import traceback
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 
 from komi_version import APP_VERSION
-from services.error_codes import ERROR_CODES, CODE_KEYS
-
+from services.error_codes import CODE_KEYS, ERROR_CODES
 
 # Cause states what the observed failure proves; action names the repair location.
 CATALOG = {
@@ -38,7 +37,7 @@ CATALOG = {
     'shared_read_expired': ('สิทธิ์อ่านร่วมหมดเวลา', 'ช่วงเวลาที่ได้รับอนุญาตให้อ่านร่วมสิ้นสุดลง จึงไม่รับผลรอบนี้; ไม่ใช่ timeout ของเครื่องพิมพ์', 'ให้ระบบขอสิทธิ์อ่านร่วมรอบใหม่จากผู้ประสานก่อนอ่านอีกครั้ง; ไม่เพิ่มสิทธิ์หรือส่งผลของรอบที่หมดเวลา'),
     'reader_unavailable': ('ไม่มีผู้อ่านที่ได้รับสิทธิ์ในขณะนี้', 'ระบบเลือกผู้อ่านไม่ได้หรือผู้ประสานยังไม่พร้อมสำหรับขอบเขตการอ่านนี้', 'KOMI > ตั้งค่า > การทำงานอัตโนมัติ > สมาชิกคอมพิวเตอร์: เปิดการอ่านบนคอมที่มีสิทธิ์ในกลุ่ม แล้วให้ระบบเลือกผู้อ่านรอบใหม่'),
     'vault_unavailable': ('เก็บหรืออ่านกุญแจจากระบบไม่ได้', 'Credential Vault ของระบบปฏิบัติการไม่สามารถเก็บหรือคืนข้อมูลที่ต้องใช้', 'ลงชื่อเข้า Windows ด้วยบัญชีที่ติดตั้ง/ลงทะเบียน KOMI และกู้คืน Credential Vault ของบัญชีนั้น; ไม่คัดลอกรหัสผ่านลงไฟล์ข้อความ'),
-    'admin_required': ('ปลายทางต้องใช้สิทธิ์ Administrator', 'Web Connection ไม่อนุญาตอ่านในโหมด PublicUser; ยังไม่ได้เป็นผลว่ารหัสผ่านผิด', 'KOMI > อุปกรณ์ > ตั้งค่าเครื่องนี้ > Username / Password: กำหนดบัญชี Administrator ที่ได้รับสิทธิ์อ่านมิเตอร์'),
+    'admin_required': ('ต้องใช้บัญชี Administrator ของเครื่องพิมพ์', 'การอ่าน Web ต้องใช้สิทธิ์ผู้ดูแล ยังไม่มีหลักฐานว่ารหัสผ่านผิด', 'ตั้งค่าบัญชี Administrator ที่ได้รับสิทธิ์อ่านมิเตอร์ใน KOMI สำหรับเครื่องพิมพ์นี้'),
     'factory_credentials_rejected': ('รหัสเริ่มต้นใช้เข้าสู่เครื่องนี้ไม่ได้', 'การลองบัญชีเริ่มต้นสาธารณะไม่สำเร็จ; ไม่ได้ยืนยันว่ารหัสที่ลูกค้ากำหนดไว้ผิด', 'KOMI > อุปกรณ์ > ตั้งค่าเครื่องนี้: ใส่บัญชี Administrator ที่องค์กรกำหนดแทนรหัสเริ่มต้น'),
     'snmp_failed': ('อ่าน SNMP ไม่สำเร็จ', 'SNMP ไม่ได้คืนข้อมูลที่การอ่านครั้งนี้ต้องใช้; ยังแยก community ผิดกับแพ็กเก็ตถูกทิ้งไม่ได้จากผลนี้', 'ที่เครื่องพิมพ์ > Network > SNMP: เปิด SNMP และกำหนด community/สิทธิ์อ่านให้ตรงกับ KOMI; เส้นทางเครือข่ายต้องอนุญาต UDP พอร์ต SNMP ที่ตั้งไว้'),
     'snmp_meter_missing': ('SNMP ไม่พบ Total Meter', 'คำตอบ Printer-MIB ไม่มี Total Meter ที่โปรไฟล์นี้อ่านได้', 'KOMI > อุปกรณ์ > โปรไฟล์เครื่อง: ใช้โปรไฟล์ที่ตรงรุ่นและ OID ของเครื่อง; ใช้ข้อมูล Web Meter ที่ยืนยันแล้วเพื่อเทียบ mapping'),
@@ -66,6 +65,7 @@ CATALOG = {
     'rate_limited': ('ปลายทางจำกัดจำนวนคำขอ', 'ปลายทางตอบ HTTP 429', 'ลดรอบเรียกปลายทางและให้ระบบรอตาม Retry-After; ไม่กดทดสอบซ้ำระหว่างรอ'),
     'server_error': ('บริการปลายทางเกิดข้อผิดพลาด', 'ปลายทางตอบ HTTP 5xx หลังรับคำขอแล้ว', 'แก้ service ของ endpoint ที่ระบุในรายงาน โดยใช้ HTTP status และเวลาเป็นจุดค้นเหตุการณ์ฝั่งบริการ'),
     'proxy_auth': ('Proxy ต้องการการยืนยันตัวตน', 'Proxy ตอบ HTTP 407 ก่อนคำขอถึงบริการ', 'ตั้งบัญชี/สิทธิ์ Proxy ของคอมผู้อ่านในระบบ Proxy ขององค์กร; ไม่แก้รหัส Administrator ของเครื่องพิมพ์'),
+    'web_session_redirect': ('กลับไปหน้าเริ่มต้นของ Web Connection', 'เครื่องส่งหน้าเริ่มต้นกลับมาแทนรายงานมิเตอร์', 'รออ่านรอบถัดไป หากยังพบปัญหาให้ตรวจสอบการเข้าใช้งาน Web Connection'),
     'response_invalid': ('รูปแบบคำตอบไม่ตรงที่แอพอ่านได้', 'ตัวแปลงข้อมูลไม่สามารถอ่าน JSON/XML จากคำตอบได้', 'แก้โปรไฟล์การอ่านหรือ API ให้ตรงรุ่น/เวอร์ชันปลายทาง; ไม่เปลี่ยนรหัสผ่านเพียงเพราะแปลงข้อมูลไม่ได้'),
     'file_permission': ('ระบบไม่อนุญาตให้เข้าถึงไฟล์', 'ระบบปฏิบัติการปฏิเสธสิทธิ์ไฟล์; PermissionError อย่างเดียวไม่ยืนยันว่า Excel เปิดไฟล์ค้าง', 'ใช้โฟลเดอร์ที่บัญชี Windows นี้มีสิทธิ์เขียน; ถ้ามีโปรแกรมเปิดไฟล์ปลายทางอยู่ให้ปิดไฟล์นั้นก่อนบันทึกซ้ำ'),
     'file_locked': ('ไฟล์ถูกใช้งานโดยโปรแกรมอื่น', 'Windows รายงาน sharing/lock violation', 'ปิดไฟล์ปลายทางใน Excel หรือโปรแกรมที่ใช้อยู่ แล้วส่งออกซ้ำ หรือบันทึกเป็นชื่อใหม่'),
@@ -111,8 +111,23 @@ class Diagnostic:
     def action(self):
         return CATALOG[self.code][2]
 
+    def action_for(self, stage: str) -> str:
+        if stage.strip().casefold() == 'web / setup' and self.code in {
+            'admin_required', 'credentials_missing', 'auth_rejected', 'password_rejected',
+        }:
+            check = (
+                'ให้ผู้ดูแลตรวจสอบบัญชีและสถานะล็อกก่อนลองใหม่ '
+                if self.code == 'auth_rejected' else ''
+            )
+            return (
+                check + 'กด “ตรวจสอบเครื่องที่เลือก” แล้วกรอกรหัสผ่าน Administrator ของเครื่องพิมพ์ '
+                'ถ้าแต่ละเครื่องใช้รหัสต่างกัน ให้กด “ใส่รหัสแยกเครื่อง” จากนั้นกด “ตรวจสอบ”'
+            )
+        return self.action
+
     def report(self, *, stage='', target='', device='', computer='', at='') -> str:
-        title, cause, action = CATALOG[self.code]
+        title, cause, _ = CATALOG[self.code]
+        action = self.action_for(stage)
         if self.code == 'endpoint_missing' and stage.strip().upper().startswith('WEB'):
             action = (
                 'เปิด Web Connection ของเครื่องพิมพ์จากคอมเดียวกัน แล้วเปิดหน้า Counter ผ่านเมนูปกติ; '

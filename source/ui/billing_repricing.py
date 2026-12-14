@@ -1,13 +1,13 @@
 """A concrete before/after review of a dated price correction."""
-from ui.review_components import field_label, display_date
-
 import socket
 import sqlite3
 
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLineEdit, QDialogButtonBox
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QVBoxLayout
+
+from i18n import tr
 from services.billing_repricing import BillingRepricingService
 from ui.counter_review import plain
-from i18n import tr
+from ui.review_components import display_date, field_label
 
 
 class BillingRepricingDialog(QDialog):

@@ -2,17 +2,30 @@
 # widgets.py  —  Widget และ helper ที่ใช้ซ้ำทั่วโปรแกรม
 # ═══════════════════════════════════════════════════════════
 
-from ui.styles import surfaces as surfaces_styles
-from ui.styles import text as text_styles
-from ui.styles import tables as tables_styles
-
-from PyQt6.QtWidgets import (
-    QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout,
-    QTableWidget, QTableWidgetItem, QHeaderView, QScrollBar, QWidget,
-    QStyledItemDelegate, QCheckBox, QSizePolicy, QAbstractItemView,
-)
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui  import QColor, QPainter, QPen
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QScrollBar,
+    QSizePolicy,
+    QStyledItemDelegate,
+    QTableView,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ui.styles import surfaces as surfaces_styles
+from ui.styles import tables as tables_styles
+from ui.styles import text as text_styles
 from ui.styles.tokens import (
     C_ACCENT,
     C_GREEN,
@@ -32,26 +45,35 @@ from ui.styles.tokens import (
 # ══════════════════════════════════════════════════════════
 from ui.styles.typography import fnt as fnt
 
+
 # ══════════════════════════════════════════════════════════
 # FORMAT HELPERS
 # ══════════════════════════════════════════════════════════
 def fn(n) -> str:
     """แสดงตัวเลขพร้อม comma เช่น 1,234 หรือ — ถ้าไม่มีค่า"""
-    if n is None: return "—"
-    try: return f"{int(n):,}"
-    except: return "—"
+    if n is None:
+        return "—"
+    try:
+        return f"{int(n):,}"
+    except (ValueError, TypeError, ArithmeticError):
+        return "—"
 
 def fd(n) -> str:
     """แสดงส่วนต่าง เช่น +123 หรือ ±0"""
-    if n is None: return "—"
-    if n == 0:    return "±0"
+    if n is None:
+        return "—"
+    if n == 0:
+        return "±0"
     return f"+{n:,}"
 
 def fmt_baht(n) -> str:
     """แสดงจำนวนเงิน เช่น ฿1,234.50"""
-    if n is None: return "—"
-    try: return f"฿{n:,.2f}"
-    except: return "—"
+    if n is None:
+        return "—"
+    try:
+        return f"฿{n:,.2f}"
+    except (ValueError, TypeError, ArithmeticError):
+        return "—"
 
 # ══════════════════════════════════════════════════════════
 # LAYOUT HELPERS
@@ -66,36 +88,39 @@ def hline() -> QFrame:
 
 def sec_title(text: str) -> QLabel:
     """หัวข้อหน้า — ขนาด F_2XL bold"""
-    l = QLabel(text)
-    l.setFont(fnt(F_2XL, True))
-    l.setStyleSheet(surfaces_styles.section_title())
-    return l
+    label = QLabel(text)
+    label.setFont(fnt(F_2XL, True))
+    label.setStyleSheet(surfaces_styles.section_title())
+    return label
 
 def sub_title(text: str) -> QLabel:
     """หัวข้อย่อย — ขนาด F_XL bold"""
-    l = QLabel(text)
-    l.setFont(fnt(F_XL, True))
-    l.setStyleSheet(text_styles.label(C_TEXT))
-    return l
+    label = QLabel(text)
+    label.setFont(fnt(F_XL, True))
+    label.setStyleSheet(text_styles.label(C_TEXT))
+    return label
 
 # ══════════════════════════════════════════════════════════
 # CARD WIDGETS
 # ══════════════════════════════════════════════════════════
 def mk_card(top_color: str = None) -> QFrame:
     """สร้าง card สีขาว ขอบมน — top_color ใส่เส้นสีด้านบน"""
-    f = QFrame(); f.setObjectName("card")
+    f = QFrame()
+    f.setObjectName("card")
     if top_color:
         f.setStyleSheet(surfaces_styles.accent_card(top_color))
     return f
 
 def mk_preview_card() -> QFrame:
     """card สีเหลืองอ่อน ใช้แสดง Preview ก่อนบันทึก"""
-    f = QFrame(); f.setObjectName("preview_card")
+    f = QFrame()
+    f.setObjectName("preview_card")
     return f
 
 def mk_warn_card() -> QFrame:
     """card สีแดงอ่อน ใช้แสดงคำเตือน"""
-    f = QFrame(); f.setObjectName("warn_card")
+    f = QFrame()
+    f.setObjectName("warn_card")
     return f
 
 # ══════════════════════════════════════════════════════════
@@ -164,6 +189,28 @@ def btn(text: str, style: str = "primary", parent=None) -> QPushButton:
     b.setObjectName(f"btn_{style}")
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+def paint_chevron(widget):
+    """Use the same indicator for date and selection controls."""
+    painter = QPainter(widget)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(QPen(QColor("#172033"), 2.0))
+    center_y = widget.height() / 2.0
+    right = widget.width() - 13.0
+    path = QPainterPath()
+    path.moveTo(right - 10.0, center_y - 2.5)
+    path.lineTo(right - 5.0, center_y + 2.5)
+    path.lineTo(right, center_y - 2.5)
+    painter.drawPath(path)
+
+
+class ChevronComboBox(QComboBox):
+    """Paint a chevron where the app stylesheet hides the native indicator."""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        paint_chevron(self)
 
 
 class VisibleCheckBox(QCheckBox):
@@ -475,9 +522,10 @@ class FrozenColTable(QWidget):
 # ══════════════════════════════════════════════════════════
 class _FrozenLeftHHeader:
     """Proxy สำหรับ horizontalHeader() ของ FrozenLeftTable."""
-    def __init__(self, left_hh, right_hh):
+    def __init__(self, left_hh, right_hh, right_start):
         self._l = left_hh
         self._r = right_hh
+        self._right_start = right_start
 
     def setDefaultAlignment(self, align):
         self._l.setDefaultAlignment(align)
@@ -492,7 +540,7 @@ class _FrozenLeftHHeader:
             if col == 0:
                 self._l.setSectionResizeMode(0, mode)
             else:
-                rc = col - 1
+                rc = col - self._right_start
                 if rc < self._r.count():
                     self._r.setSectionResizeMode(rc, mode)
 
@@ -531,8 +579,10 @@ class FrozenLeftTable(QWidget):
         tables_styles.FROZEN_TABLE
     )
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, shared_model=False):
         super().__init__(parent)
+        self._shared_model = shared_model
+        self._right_start = 0 if shared_model else 1
         self._n_cols = 0
         self._row_h = 30
         self._group_separator_columns = ()
@@ -588,8 +638,15 @@ class FrozenLeftTable(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        self._left  = QTableWidget()   # frozen col 0
-        self._right = QTableWidget()   # scrollable cols 1..N-1
+        self._left = QTableWidget()
+        if shared_model:
+            # The frozen name and scrolling values are views of the same rows.
+            self._right = QTableView()
+            self._right.setObjectName("frozen_report_values")
+            self._right.setModel(self._left.model())
+            self._right.setSelectionModel(self._left.selectionModel())
+        else:
+            self._right = QTableWidget()
 
         for t in (self._left, self._right):
             t.verticalHeader().setVisible(False)
@@ -614,7 +671,7 @@ class FrozenLeftTable(QWidget):
             t.verticalScrollBar().valueChanged.connect(self._on_tbl_scroll)
 
         self._hh_proxy = _FrozenLeftHHeader(
-            self._left.horizontalHeader(), self._right.horizontalHeader())
+            self._left.horizontalHeader(), self._right.horizontalHeader(), self._right_start)
 
         self._group_hscroll_guard = False
         self._right.horizontalScrollBar().valueChanged.connect(self._on_body_hscroll)
@@ -729,15 +786,23 @@ class FrozenLeftTable(QWidget):
     # ── QTableWidget-compatible API ───────────────────────
     def setColumnCount(self, n):
         self._n_cols = n
-        self._left.setColumnCount(1)
-        self._right.setColumnCount(max(0, n - 1))
+        if self._shared_model:
+            self._left.setColumnCount(n)
+            if n:
+                self._right.hideColumn(0)
+            for column in range(1, n):
+                self._left.hideColumn(column)
+        else:
+            self._left.setColumnCount(1)
+            self._right.setColumnCount(max(0, n - 1))
 
     def columnCount(self):
         return self._n_cols
 
     def setRowCount(self, n):
         self._left.setRowCount(n)
-        self._right.setRowCount(n)
+        if not self._shared_model:
+            self._right.setRowCount(n)
         for row in range(n):
             self.setRowHeight(row, self._row_h)
 
@@ -745,12 +810,15 @@ class FrozenLeftTable(QWidget):
         return self._left.rowCount()
 
     def setHorizontalHeaderLabels(self, labels):
-        if labels:
-            self._left.setColumnCount(1)
-            self._left.setHorizontalHeaderLabels([labels[0]])
-        if len(labels) > 1:
-            self._right.setColumnCount(len(labels) - 1)
-            self._right.setHorizontalHeaderLabels(labels[1:])
+        if self._shared_model:
+            self._left.setHorizontalHeaderLabels(labels)
+        else:
+            if labels:
+                self._left.setColumnCount(1)
+                self._left.setHorizontalHeaderLabels([labels[0]])
+            if len(labels) > 1:
+                self._right.setColumnCount(len(labels) - 1)
+                self._right.setHorizontalHeaderLabels(labels[1:])
         # Sync header heights
         lh = self._left.horizontalHeader().sizeHint().height()
         rh = self._right.horizontalHeader().sizeHint().height()
@@ -765,7 +833,7 @@ class FrozenLeftTable(QWidget):
             self._group_left.setFixedWidth(w + 2)
             self._group_left.setColumnWidth(0, w)
         else:
-            self._right.setColumnWidth(c - 1, w)
+            self._right.setColumnWidth(c - self._right_start, w)
             if c - 1 < self._group_right.columnCount():
                 self._group_right.setColumnWidth(c - 1, w)
 
@@ -775,7 +843,7 @@ class FrozenLeftTable(QWidget):
             self._left.setVisible(not hide)
             self._group_left.setVisible(not hide)
         else:
-            self._right.setColumnHidden(c - 1, hide)
+            self._right.setColumnHidden(c - self._right_start, hide)
             if c - 1 < self._group_right.columnCount():
                 self._group_right.setColumnHidden(c - 1, hide)
 
@@ -788,7 +856,7 @@ class FrozenLeftTable(QWidget):
     def rowHeight(self, row):
         return self._right.rowHeight(row)
 
-    def setGroupSeparators(self, columns, color="#94A3B8", width=2):
+    def setGroupSeparators(self, columns, color="#94A3B8", width=2, *, header_color=None):
         """Draw separators after the given global (frozen-table) columns."""
         self._group_separator_columns = tuple(sorted({
             int(column) for column in columns
@@ -796,10 +864,10 @@ class FrozenLeftTable(QWidget):
         }))
         local_columns = tuple(column - 1 for column in self._group_separator_columns)
         self._body_separator_delegate = _ColumnSeparatorDelegate(
-            local_columns, color, width, self._right
+            (col - self._right_start for col in self._group_separator_columns), color, width, self._right
         )
         self._header_separator_delegate = _ColumnSeparatorDelegate(
-            local_columns, color, width, self._group_right
+            local_columns, header_color or color, width, self._group_right
         )
         self._right.setItemDelegate(self._body_separator_delegate)
         self._group_right.setItemDelegate(self._header_separator_delegate)
@@ -850,8 +918,7 @@ class FrozenLeftTable(QWidget):
             column += span
 
         for column in range(self._n_cols - 1):
-            width = self._right.columnWidth(column)
-            self._group_right.setColumnWidth(column, width)
+            self._group_right.setColumnWidth(column, self.columnWidth(column + 1))
         self._left.horizontalHeader().setVisible(False)
         self._right.horizontalHeader().setVisible(False)
         self._group_header.setVisible(True)
@@ -921,7 +988,7 @@ class FrozenLeftTable(QWidget):
             column += span
 
         for column in range(scrollable_columns):
-            self._group_right.setColumnWidth(column, self._right.columnWidth(column))
+            self._group_right.setColumnWidth(column, self.columnWidth(column + 1))
         self._left.horizontalHeader().setVisible(False)
         self._right.horizontalHeader().setVisible(False)
         self._group_header.setVisible(True)
@@ -946,24 +1013,34 @@ class FrozenLeftTable(QWidget):
             return self._group_left.rowSpan(row, 0), self._group_left.columnSpan(row, 0)
         return self._group_right.rowSpan(row, c - 1), self._group_right.columnSpan(row, c - 1)
 
+    def columnWidth(self, column):
+        if column == 0:
+            return self._left.columnWidth(0)
+        return self._right.columnWidth(column - self._right_start)
+
+    def _item_table(self, column):
+        if self._shared_model or column == 0:
+            return self._left, column
+        return self._right, column - 1
+
     def setItem(self, r, c, item):
-        if c == 0:
-            self._left.setItem(r, 0, item)
-        else:
-            self._right.setItem(r, c - 1, item)
+        owner, column = self._item_table(c)
+        owner.setItem(r, column, item)
         # QTableWidget can recalculate one side after inserting wrapped or bold
         # content. Reassert both heights so the frozen column never drifts.
         self.setRowHeight(r, self._row_h)
 
     def item(self, r, c):
-        if c == 0:
-            return self._left.item(r, 0)
-        return self._right.item(r, c - 1)
+        owner, column = self._item_table(c)
+        return owner.item(r, column)
 
     def horizontalHeaderItem(self, c):
-        if c == 0:
-            return self._left.horizontalHeaderItem(0)
-        return self._right.horizontalHeaderItem(c - 1)
+        owner, column = self._item_table(c)
+        return owner.horizontalHeaderItem(column)
+
+    def takeHorizontalHeaderItem(self, c):
+        owner, column = self._item_table(c)
+        return owner.takeHorizontalHeaderItem(column)
 
     def horizontalHeader(self):
         return self._hh_proxy
@@ -983,10 +1060,8 @@ class FrozenLeftTable(QWidget):
         return self._left.alternatingRowColors()
 
     def setCurrentCell(self, row, column):
-        if column == 0:
-            self._left.setCurrentCell(row, 0)
-        else:
-            self._right.setCurrentCell(row, column - 1)
+        owner, logical_column = self._item_table(column)
+        owner.setCurrentCell(row, logical_column)
 
     def clearSelection(self):
         self._left.clearSelection()
@@ -1029,11 +1104,11 @@ def make_table(cols: list, stretch_cols: list = None,
 # ══════════════════════════════════════════════════════════
 def badge(text: str, bg: str = C_ACCENT, fg: str = "white") -> QLabel:
     """ป้ายสี เช่น "User" "SUM" "ซ้ำ" "ปกติ" """
-    l = QLabel(f"  {text}  ")
-    l.setFont(fnt(F_XS, True))
-    l.setStyleSheet(surfaces_styles.badge(bg, fg))
-    l.setFixedHeight(20)
-    return l
+    label = QLabel(f"  {text}  ")
+    label.setFont(fnt(F_XS, True))
+    label.setStyleSheet(surfaces_styles.badge(bg, fg))
+    label.setFixedHeight(20)
+    return label
 
 # ══════════════════════════════════════════════════════════
 # INFO ROW — แสดงคู่ label:value

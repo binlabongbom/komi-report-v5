@@ -39,7 +39,7 @@ class ReportExportPeriodDialog(QDialog):
         super().__init__(parent)
         self.available_start = available_start
         self.available_end = available_end
-        self.setWindowTitle("Export รายงาน Excel")
+        self.setWindowTitle(tr("ส่งออกรายงาน Excel", "Export Excel reports"))
         self.setModal(True)
         self.setMinimumWidth(540)
         self.resize(580, 480)
@@ -124,7 +124,7 @@ class ReportExportPeriodDialog(QDialog):
             | QDialogButtonBox.StandardButton.Save
         )
         self.export_button = buttons.button(QDialogButtonBox.StandardButton.Save)
-        self.export_button.setText("Export Excel")
+        self.export_button.setText(tr("ส่งออก Excel", "Export Excel"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("ยกเลิก", "Cancel"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

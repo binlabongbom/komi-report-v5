@@ -14,10 +14,10 @@ from collections import OrderedDict, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
-from typing import Literal
-from uuid import uuid4
 from threading import Lock
 from time import monotonic
+from typing import Literal
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, RootModel
@@ -28,17 +28,17 @@ from observability import configure_logging
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfigRepository
 from services.monthly_history import HistoryGranularity, load_usage_history
+from services.peer_sync_authorization import (
+    PeerSyncAuthorizationError,
+    claim_pairing_window,
+    consume_pairing_token,
+)
 from services.polling import PollingPolicy
 from services.pricing import PricingRepository
 from services.report_scope import report_slots
 from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
-from services.peer_sync_authorization import (
-    PeerSyncAuthorizationError,
-    claim_pairing_window,
-    consume_pairing_token,
-)
 from services.secondary_setup import (
     PEER_SYNC_TOKEN_HEADER,
     primary_discovery_payload,
@@ -498,7 +498,7 @@ async def lifespan(_app: FastAPI):
     configure_logging()
     init_db()
     responder = None
-    if os.environ.get("KOMI_DISCOVERY_DISABLED") != "1" and os.environ.get("KOMI_WEB_PORT"):
+    if os.environ.get("KOMI_DISCOVERY_DISABLED") != "1" and os.environ.get("KOMI_V53_WEB_PORT"):
         from database import _open
         from services.lan_discovery import DiscoveryResponder
         from services.secondary_setup import _active_ipv4_subnets
@@ -506,7 +506,7 @@ async def lifespan(_app: FastAPI):
             ready = bool(get_cfg("company_name", "") and conn.execute(
                 "SELECT 1 FROM devices WHERE enabled=1 LIMIT 1").fetchone())
         responder = DiscoveryResponder(lambda: [network for _, network in _active_ipv4_subnets()],
-            https_port=lambda: os.environ["KOMI_WEB_PORT"], ready=lambda: ready)
+            https_port=lambda: os.environ["KOMI_V53_WEB_PORT"], ready=lambda: ready)
         responder.start()
     try:
         yield
@@ -598,9 +598,9 @@ def _device_payload(device) -> dict:
 
 
 def _usage_payload(record) -> dict:
-    result = asdict(record)
-    for internal_field in ("print_color", "print_bw", "copy_color", "copy_bw"):
-        result.pop(internal_field, None)
+    # Only publish Web fields. Desktop evidence and per-category ledger details
+    # can grow independently without changing the API or deep-copying history.
+    result = {name: getattr(record, name) for name in UsageOut.model_fields if hasattr(record, name)}
     result["period_start"] = record.period_start.isoformat()
     result["period_end"] = record.period_end.isoformat()
     result["confirmed_total"] = record.total
@@ -798,8 +798,8 @@ class PeerEnrollmentResponse(RootModel[PeerEnrollmentStart | PeerSettingsPageRes
 
 @app.post('/api/v3/peer/enrollment', response_model=PeerEnrollmentResponse)
 def peer_enrollment(request: Request, body: PeerEnrollmentRequest) -> dict:
-    from services.peer_enrollment import EnrollmentSource
     from services.initial_slot_baselines import InitialBaselineRequired
+    from services.peer_enrollment import EnrollmentSource
     from services.peer_transport_factory import local_membership
     try:
         return EnrollmentSource(local_membership()).call(
@@ -1266,7 +1266,10 @@ def sync_status() -> dict:
                 "status_detail": _redact_status_detail(device.last_error, secrets=(device.password, device.username)),
             }
         )
-    timeline = [asdict(item) for item in build_daily_timeline(_policy(), snmp_minutes=interval_minutes)]
+    timeline = [
+        {field: getattr(item, field) for field in TimelineOut.model_fields}
+        for item in build_daily_timeline(_policy(), snmp_minutes=interval_minutes)
+    ]
     return {
         "server_time": now.isoformat(timespec="seconds"),
         "snmp_interval_minutes": interval_minutes,

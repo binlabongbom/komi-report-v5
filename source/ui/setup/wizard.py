@@ -5,6 +5,7 @@ import ipaddress
 import webbrowser
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from math import isfinite
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,12 +38,14 @@ from PyQt6.QtWidgets import (
 from config import DEFAULT_ADMIN_USERNAME, DEFAULT_BILLING_DAY, DEFAULT_WASTE_PCT, PACKAGE_VERSION
 from database import copy_database_for_first_run, get_cfg, get_db_path, init_db, set_cfg, set_db_path
 from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, THAI, apply_language, get_language, set_language, tr, translate_text
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS
+from komi_snmp_profiler.connectors import TlsPolicy
+from komi_snmp_profiler.credential_store import AdminCredential, CredentialStoreError
 from komi_snmp_profiler.device_profiles import resolve_device_meter_profile
 from runtime_config import RUNTIME_SETTINGS, save_runtime_database_path
 from services.build_edition import is_offline_edition
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.legacy_history_import import detect_legacy_history_sources, load_imported_legacy_history
+from services.parser_mapping import apply_parser_mapping_overrides
 from services.pricing import PriceList, PricingRepository
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION, registration_data_notice
 from services.registration_envelope import runtime_platform
@@ -50,14 +53,14 @@ from services.registration_errors import error_message, safe_support_code
 from services.secondary_setup import SecondaryPeerCandidate, SecondarySetupError, normalize_primary_ipv4
 from services.setup_connectivity import SetupConnectivityCheck, SetupConnectivityReport
 from services.setup_meter_baselines import SetupMeterBaselines
-from services.parser_mapping import apply_parser_mapping_overrides
 from services.support_diagnostics import with_diagnostic
 from services.v5_2_runtime_state import V52RuntimeStateRepository
 from ui.button_system import install_button_system
-from ui.policy import OFFLINE_ACTIVATION_ENABLED
+from ui.policy import OFFLINE_ACTIVATION_ENABLED, configure_emergency_button
 from ui.setup.appearance import style_wizard_combo
 from ui.setup.controls import WizardComboBox
 from ui.setup.legacy_import import LegacyHistoryImportDialog
+from ui.setup.printer_access import PrinterAccessDialog, PrinterTarget, verification_passed
 from ui.setup.steps.company import CompanyStep
 from ui.setup.steps.devices import DevicesStep
 from ui.setup.steps.meter import MeterReviewDevice, MeterStep
@@ -72,12 +75,19 @@ from ui.setup.workers import (
     SecondarySnapshotWorker,
     SetupConnectivityWorker,
     device_test_key,
+    setup_account_ref,
 )
 from ui.shared_settings_confirmation import confirm_shared_settings
 from ui.styles import setup as setup_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_GREEN, C_RED, C_TEXT2, F_2XL, F_LG, F_MD, F_XL
 from widgets import btn, fnt
+
+
+class ManualAddressError(ValueError):
+    def __init__(self, row: int, message: str):
+        super().__init__(message)
+        self.row = row
 
 
 class SetupWizardV5(QDialog):
@@ -101,6 +111,7 @@ class SetupWizardV5(QDialog):
         registration_runtime=None,
         offline_license_public_keys: dict[str, str] | None = None,
         secondary_peer_hosts: list[str] | None = None,
+        fresh_database_path: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self._apply_light_appearance()
@@ -135,6 +146,10 @@ class SetupWizardV5(QDialog):
         self.lab_web_port = lab_web_port
         self.runtime_config_path = Path(runtime_config_path or RUNTIME_SETTINGS.config_path)
         self.selected_database_path = Path(get_db_path()).expanduser().resolve(strict=False)
+        # A startup witness captured before init_db, never inferred from an
+        # empty table, filename, setup mode, or an imported database.
+        self._fresh_database_path = Path(fresh_database_path).resolve() if fresh_database_path else None
+        self._initial_meter_consent = None
         self.legacy_source_paths = detect_legacy_history_sources(
             legacy_source_paths or (),
             include_known_locations=legacy_source_paths is None,
@@ -155,14 +170,16 @@ class SetupWizardV5(QDialog):
         # Wizard lifetime as required by Qt and to keep macOS Accessibility
         # from querying a wrapper that Python has already released.
         self._wizard_child_dialogs: list[QDialog] = []
+        self._access_prompt: PrinterAccessDialog | None = None
         self._thread: QThread | None = None
         self._scan_thread: QThread | None = None
         self._worker: DeviceTestWorker | None = None
         self._scan_worker: NetworkDiscoveryWorker | None = None
         self.setWindowTitle(f"ตั้งค่า KOMI Report V{PACKAGE_VERSION}")
-        self.setMinimumSize(800, 520)
+        self.setMinimumSize(720, 520)
         self._build()
         self._load_existing()
+        self._sync_step_number(0)
         apply_language(self)
         self._sync_language_switch()
         self._fit_to_available_screen()
@@ -172,7 +189,13 @@ class SetupWizardV5(QDialog):
             and not self.repository.setup_complete()
             and QApplication.platformName() != "offscreen"
         ):
-            QTimer.singleShot(350, self._start_secondary_discovery)
+            QTimer.singleShot(350, self._discover_on_first_page)
+
+    def _discover_on_first_page(self) -> None:
+        # A queued startup callback can outlive a quick Cancel or Back.
+        # Starting a child thread after close bypasses _stop_active_workers.
+        if self.isVisible() and self.stack.currentIndex() == 0:
+            self._start_secondary_discovery()
 
     def _fit_to_available_screen(self) -> None:
         """Keep the Wizard a normal centered window on common office displays."""
@@ -252,6 +275,7 @@ class SetupWizardV5(QDialog):
         message: str,
         *,
         icon: QStyle.StandardPixmap = QStyle.StandardPixmap.SP_MessageBoxWarning,
+        notice_details: str | None = None,
     ) -> QDialog:
         """Build a stable cross-platform alert instead of a native QMessageBox.
 
@@ -293,14 +317,22 @@ class SetupWizardV5(QDialog):
         from services.support_diagnostics import diagnose, safe_text, warning_report
         message = safe_text(message)
         heading_text, marker, report_tail = message.partition('KOMI Diagnostic v1\n')
-        report = marker + report_tail if marker else warning_report(title, message)
+        if notice_details is not None:
+            report = safe_text(notice_details)
+        else:
+            report = marker + report_tail if marker else warning_report(title, message)
         visible_message = heading_text.strip()
-        if marker:
+        if notice_details is not None:
+            visible_message = message
+            heading.setTextFormat(Qt.TextFormat.PlainText)
+        elif marker:
             diagnostic = diagnose(report)
             visible_message = (visible_message + '\n' if visible_message else '') + f'Error Code: {diagnostic.error_code}\n' + diagnostic.summary + '\n' + diagnostic.action
         else:
             visible_message = message + f'\nError Code: {diagnose(report).error_code}'
         message_label = QLabel(visible_message)
+        if notice_details is not None:
+            message_label.setTextFormat(Qt.TextFormat.PlainText)
         message_label.setObjectName("wizard_alert_message")
         message_label.setFont(fnt(F_MD))
         message_label.setWordWrap(True)
@@ -312,11 +344,18 @@ class SetupWizardV5(QDialog):
         content.addLayout(copy, 1)
         root.addLayout(content)
 
-        if marker:
+        if marker or notice_details is not None:
             details = QPlainTextEdit(report)
             details.setReadOnly(True)
             details.setMaximumHeight(180)
             details.setObjectName('wizard_diagnostic_details')
+            if notice_details is not None:
+                toggle = btn(tr("รายละเอียดทางเทคนิค", "Technical details"), "outline")
+                toggle.setObjectName("wizard_notice_details_toggle")
+                toggle.setCheckable(True)
+                details.hide()
+                toggle.toggled.connect(details.setVisible)
+                root.addWidget(toggle)
             root.addWidget(details)
 
         actions = QHBoxLayout()
@@ -342,9 +381,10 @@ class SetupWizardV5(QDialog):
         message: str,
         *,
         icon: QStyle.StandardPixmap = QStyle.StandardPixmap.SP_MessageBoxWarning,
+        notice_details: str | None = None,
     ) -> None:
         self._open_wizard_child(
-            self._build_wizard_message(title, message, icon=icon)
+            self._build_wizard_message(title, message, icon=icon, notice_details=notice_details)
         )
 
     def _build(self) -> None:
@@ -419,7 +459,7 @@ class SetupWizardV5(QDialog):
         root.addWidget(self.stack, 1)
 
         nav = QHBoxLayout()
-        self.note = QLabel("ขั้นที่ 1: กรอกชื่อบริษัท · วันที่เริ่มใช้และ Version มาจากระบบอัตโนมัติ")
+        self.note = QLabel("ขั้นที่ 1: กรอกชื่อบริษัท แล้วไปเลือกเครื่องพิมพ์")
         self.note.setWordWrap(True)
         self.note.setStyleSheet(text_styles.label(C_TEXT2))
         nav.addWidget(self.note, 1)
@@ -502,10 +542,14 @@ class SetupWizardV5(QDialog):
         """Apply and persist a language selected on the first setup screen."""
         set_language(language)
         set_cfg("ui_language", language)
+        for row, entry in enumerate(getattr(self, "discovered_devices", ())):
+            if self._legacy_account_mode_unknown(entry):
+                self._render_discovered_row(row)
         if hasattr(self, "review_sections") and self._selected_entries():
             self._update_review()
         apply_language(self)
         self.meter_step.retranslate()
+        self._update_device_actions()
         self._sync_language_switch()
 
     def _sync_language_switch(self) -> None:
@@ -919,7 +963,7 @@ class SetupWizardV5(QDialog):
         start = str(self.selected_database_path)
         selected, _ = QFileDialog.getSaveFileName(
             self,
-            tr("เลือก Path สำหรับสร้าง Database", "Choose where to create the database"),
+            tr("เลือกที่เก็บฐานข้อมูลใหม่", "Choose where to create the database"),
             start,
             "SQLite Database (*.db *.sqlite *.sqlite3)",
         )
@@ -931,14 +975,23 @@ class SetupWizardV5(QDialog):
         candidate = Path(selected).expanduser()
         if not candidate.suffix:
             candidate = candidate.with_suffix(".db")
-        candidate = candidate.resolve(strict=False)
+        from services.side_by_side import NamespaceBlocked, plain_path
+        try:
+            candidate = plain_path(candidate)
+        except NamespaceBlocked:
+            self._show_wizard_message(
+                tr("ใช้ตำแหน่งนี้ไม่ได้", "This path cannot be used"),
+                tr("กรุณาเลือกโฟลเดอร์ภายในเครื่องที่แยกจาก V5 เดิมและไม่ใช่ลิงก์",
+                   "Choose a separate local folder outside legacy V5 without links."),
+            )
+            return False
         active = Path(get_db_path()).expanduser().resolve(strict=False)
         if candidate.exists() and candidate != active:
             self._show_wizard_message(
-                tr("Path นี้มีไฟล์อยู่แล้ว", "A file already exists at this path"),
+                tr("ตำแหน่งนี้มีไฟล์อยู่แล้ว", "A file already exists at this path"),
                 tr(
-                    "กรุณาเลือกชื่อ Database ใหม่ หรือใช้ปุ่ม ‘นำเข้าฐานข้อมูลเดิม’",
-                    "Choose a new database filename or use ‘Import existing database’.",
+                    "เลือกชื่อไฟล์ใหม่เพื่อสร้างฐานใหม่ จะไม่เขียนทับไฟล์เดิม",
+                    "Choose a new filename for the database. The existing file will not be overwritten.",
                 ),
             )
             return False
@@ -947,17 +1000,17 @@ class SetupWizardV5(QDialog):
         self.database_path_input.setToolTip(str(candidate))
         if self.lab_mode:
             status = tr(
-                "SETUP LAB · แสดง Path เพื่อทดสอบเท่านั้น และจะไม่สร้างไฟล์จริง",
+                "SETUP LAB · แสดงตำแหน่งเพื่อทดสอบเท่านั้น และจะไม่สร้างไฟล์จริง",
                 "SETUP LAB · the path is shown for testing and no database file will be created",
             )
         elif candidate == active:
             status = tr(
-                "ใช้ Database Path ค่าเริ่มต้นนี้",
-                "Using this default database path",
+                "ใช้ตำแหน่งฐานข้อมูลที่โปรแกรมเลือกไว้",
+                "Using the currently selected database location",
             )
         else:
             status = tr(
-                "พร้อมสร้าง Database ใหม่เมื่อกดบันทึก · ยังไม่มีการเขียนไฟล์",
+                "พร้อมสร้างฐานใหม่เมื่อบันทึกการตั้งค่า · ยังไม่ได้เขียนไฟล์",
                 "Ready to create the database when setup is saved · no file has been written yet",
             )
         self.database_path_status.setText(status)
@@ -970,7 +1023,8 @@ class SetupWizardV5(QDialog):
         if self.lab_mode:
             return
         active = Path(get_db_path()).expanduser().resolve(strict=False)
-        target = self.selected_database_path.expanduser().resolve(strict=False)
+        from services.side_by_side import plain_path
+        target = plain_path(self.selected_database_path.expanduser())
         if target == active:
             return
         created = copy_database_for_first_run(target)
@@ -981,6 +1035,8 @@ class SetupWizardV5(QDialog):
             raise
         set_db_path(created)
         init_db()
+        if self._fresh_database_path == active:
+            self._fresh_database_path = created.resolve()
 
     def _update_progress(self, active_step: int) -> None:
         for index, label in enumerate(self.progress_labels):
@@ -999,7 +1055,7 @@ class SetupWizardV5(QDialog):
         step.advanced_scan_requested.connect(self._advanced_scan)
         step.manual_setup_requested.connect(self._manual_setup)
         step.device_action_requested.connect(self._device_table_action)
-        step.verify_requested.connect(self._test_all)
+        step.verify_requested.connect(self._confirm_printer_access)
         # Explicit aliases preserve integrations that access wizard controls.
         self.scan_button = step.scan_button
         self.cancel_scan_button = step.cancel_scan_button
@@ -1009,6 +1065,7 @@ class SetupWizardV5(QDialog):
         self.advanced_scan_button = step.advanced_scan_button
         self.manual_setup_button = step.manual_setup_button
         self.scan_status = step.scan_status
+        self.device_status_summary = step.device_status_summary
         self.scan_progress_bar = step.scan_progress_bar
         self.device_table = step.device_table
         self.test_button = step.test_button
@@ -1049,6 +1106,7 @@ class SetupWizardV5(QDialog):
     def _review_page(self) -> QWidget:
         self.review_step = step = ReviewStep(self)
         step.edit_requested.connect(self._go_to_step)
+        step.meter_confirmation_changed.connect(self._confirm_initial_meters)
         # Explicit aliases preserve integrations that access wizard controls.
         self.review_sections = step.review_sections
         self.review_ready_note = step.review_ready_note
@@ -1056,6 +1114,9 @@ class SetupWizardV5(QDialog):
         return step
 
     def _go_to_step(self, target_step: int) -> None:
+        if target_step == 2 and self._fresh_meter_flow():
+            target_step = 1
+            self._clear_initial_meter_consent()
         while self.stack.currentIndex() > target_step:
             previous = self.stack.currentIndex()
             self._back()
@@ -1229,6 +1290,14 @@ class SetupWizardV5(QDialog):
         if select:
             entry["selected"] = True
             self._selection_changed()
+        else:
+            self._update_device_actions()
+
+    @staticmethod
+    def _web_access_diagnostic(result: dict):
+        from services.support_diagnostics import diagnose
+        # The worker appends the Web diagnostic after any SNMP error.
+        return diagnose(str(result.get("error") or "").rpartition("\n\nKOMI Diagnostic v1\n")[-1])
 
     def _render_discovered_row(self, row: int) -> None:
         entry = self.discovered_devices[row]
@@ -1238,13 +1307,20 @@ class SetupWizardV5(QDialog):
         if result.get("testing"):
             status, color = "● กำลังตรวจสอบ SNMP และ Web…", "#1769AA"
             background = QColor("#E3F0FB") if selected else None
-        elif result.get("online") and result.get("web_ok"):
+        elif result.get("web_auth_state") == "public_fallback":
+            status, color = tr("● เข้า Administrator ไม่สำเร็จ อ่านได้เฉพาะ Public",
+                               "● Administrator failed. Public access only."), C_RED
+            background = QColor("#FDECEC") if selected else None
+        elif verification_passed(result):
             prefix = "● VIRTUAL · " if entry.get("is_virtual") else "● "
             status, color = f"{prefix}พร้อมใช้งาน · SNMP + Web ผ่าน", C_GREEN
             background = QColor("#EDF8F2") if selected else None
             if result.get("web_warnings"):
                 status, color = f"{prefix}อ่านมิเตอร์ได้ · มีคำเตือน กรุณาตรวจรายละเอียด", C_TEXT2
                 background = QColor("#FFF4DB") if selected else None
+                if self._legacy_account_mode_unknown(entry):
+                    status = prefix + tr("อ่านมิเตอร์ได้ · สถานะบัญชียังไม่ทราบ", "Meter read received · Account mode unknown")
+                    background = QColor("#EEF6F9") if selected else None
         elif result.get("session_busy"):
             status, color = (
                 "● Web กำลังถูกใช้งาน · Logout หน้าเครื่องแล้วตรวจสอบอีกครั้ง",
@@ -1252,10 +1328,13 @@ class SetupWizardV5(QDialog):
             )
             background = QColor("#FFF7E6") if selected else None
         elif result.get("credential_required"):
-            from services.support_diagnostics import diagnose
-            web_error = str(result.get('error') or '').split('\n\nKOMI Diagnostic v1\n')[-1]
-            diagnostic = diagnose(web_error)
-            status, color = f"● {diagnostic.summary} [{diagnostic.error_code} / {diagnostic.code}]", C_RED
+            diagnostic = self._web_access_diagnostic(result)
+            if diagnostic.code == "admin_required":
+                status = "● " + tr("ต้องใส่รหัส Administrator", "Administrator credentials required")
+                status += f" [{diagnostic.error_code}]"
+            else:
+                status = f"● {diagnostic.summary} [{diagnostic.error_code} / {diagnostic.code}]"
+            color = C_RED
             background = QColor("#FDECEC") if selected else None
         elif result.get("tested"):
             from services.support_diagnostics import diagnose
@@ -1306,17 +1385,17 @@ class SetupWizardV5(QDialog):
             if (
                 result.get("tested")
                 and not result.get("session_busy")
-                and not (result.get("online") and result.get("web_ok"))
+                and not verification_passed(result)
             ):
                 item.setForeground(QColor(C_RED) if column == 4 else QColor("#7F1D1D"))
-            details = "\n\n".join(filter(None, (str(result.get('error') or ''),
+            details = "\n\n".join(filter(None, (str(result.get('error') or ''), str(result.get('meter_error') or ''),
                                                *result.get('web_warnings', ()))))
             item.setToolTip((details or str(value)) if column == 4 else str(value))
             self.device_table.setItem(row, column, item)
         if result.get("session_busy"):
             action_text = "เปิด Web"
         elif result.get("credential_required"):
-            action_text = "ใส่รหัส"
+            action_text = tr("ใส่รหัส", "Enter credentials")
         else:
             action_text = "ตั้งค่า"
         credential_item = QTableWidgetItem(action_text)
@@ -1328,18 +1407,82 @@ class SetupWizardV5(QDialog):
                 f"เปิด Web Connection ของ {entry['name']} เพื่อ Logout แล้วตรวจสอบใหม่"
             )
         else:
-            credential_item.setToolTip(f"ตั้งค่า Username / Password สำหรับ {entry['name']}")
+            credential_item.setToolTip(tr("ตั้งค่าบัญชีที่ใช้เข้าถึงเครื่องพิมพ์", "Configure printer access account") + f" · {entry['name']}")
         if background is not None:
             credential_item.setBackground(background)
         self.device_table.setItem(row, 5, credential_item)
+
+    @staticmethod
+    def _legacy_account_mode_unknown(entry: dict) -> bool:
+        """Present only the exact Legacy-reader limitation, never a failed read.
+
+        This is a display predicate, not meter/registration admission. The
+        reader emits this warning only for Legacy snapshots without subjects.
+        Mixed warnings, fallback authentication and invalid data keep diagnostics.
+        """
+        from komi_snmp_profiler.models import Confidence, MeterReading, WebAuthState
+        from services.counter_evidence import require_consistent_counters
+        from services.reconciliation import reconcile_web_counters
+        from ui.setup.steps.meter import _total
+        result = entry.get("result", {})
+        reading = result.get("meter_reading")
+        warning = "Legacy Web Connection ไม่เปิดเผยสถานะ User Authentication / Account Track ใน snapshot นี้"
+        if result.get("online") is not True or result.get("web_ok") is not True or any(result.get(key) for key in (
+            "error", "meter_error", "credential_required", "session_busy", "testing")):
+            return False
+        if (not isinstance(reading, MeterReading)
+            or reading.source not in {"web_connection_legacy_xml_admin", "web_connection_legacy_xml_public"}
+            or reading.auth_state not in {WebAuthState.ADMIN, WebAuthState.PUBLIC}
+            or result.get("web_auth_state", reading.auth_state.value) != reading.auth_state.value
+            or reading.host.strip().casefold() != str(entry.get("host", "")).strip().casefold()
+            or result.get("web_warnings") not in ((warning,), [warning])
+            or reading.warnings != (warning,) or _total(reading) is None):
+            return False
+        if any(not isinstance(counter.canonical_field, str) or not counter.canonical_field
+               or counter.subject_type or counter.subject_id or counter.confidence != Confidence.VERIFIED
+               or isinstance(counter.count, bool) or not isinstance(counter.count, (int, float))
+               or not isfinite(counter.count) or counter.count < 0 or int(counter.count) != counter.count
+               for counter in reading.counters):
+            return False
+        try:
+            require_consistent_counters(reading)
+            return not reconcile_web_counters({c.canonical_field: c.count for c in reading.counters}).needs_review
+        except (ValueError, TypeError):
+            return False
 
     def _device_table_action(self, row: int, column: int) -> None:
         if column == 4 and 0 <= row < len(self.discovered_devices):
             entry = self.discovered_devices[row]
             result = entry.get('result', {})
-            error = "\n\n".join(filter(None, (str(result.get('error') or ''),
+            if self._legacy_account_mode_unknown(entry):
+                from ui.setup.steps.meter import _total
+                total = _total(result["meter_reading"])
+                self._show_wizard_message(
+                    tr("ผลอ่านมิเตอร์ · ", "Meter reading · ") + str(entry["name"]),
+                    tr(
+                        f"อ่านมิเตอร์ได้ · ยอดรวมจาก Web {total:,} หน้า\n\n"
+                        "Legacy Web ยังไม่ระบุสถานะ User Authentication / Account Track ในผลอ่านนี้ "
+                        "จึงยังบอกไม่ได้ว่าเปิดหรือปิด และไม่ยืนยันยอดรายบัญชีจากข้อมูลนี้\n\n"
+                        "ดูยอดระดับเครื่องได้ หากต้องใช้รายงานแยกบัญชี ให้ตรวจผลอ่านรายบัญชีก่อน",
+                        f"Meter read received · Web total {total:,} pages\n\n"
+                        "This Legacy Web reading does not provide User Authentication / Account Track status. "
+                        "It does not establish whether these modes are enabled or disabled, or verify per-account usage.\n\n"
+                        "Device totals remain available. Verify account readings before using per-account reports.",
+                    ),
+                    icon=QStyle.StandardPixmap.SP_MessageBoxInformation,
+                    notice_details=result["meter_reading"].source + "\n" + "\n".join(result["web_warnings"]),
+                )
+                return
+            error = "\n\n".join(filter(None, (str(result.get('error') or ''), str(result.get('meter_error') or ''),
                                             *result.get('web_warnings', ()))))
-            if error:
+            if error and result.get("credential_required"):
+                diagnostic = self._web_access_diagnostic(result)
+                self._show_wizard_message(
+                    f"ผลการเชื่อมต่อ · {entry['name']}",
+                    f"{diagnostic.summary} [{diagnostic.error_code}]\n\n{diagnostic.action_for('WEB / Setup')}",
+                    notice_details=error,
+                )
+            elif error:
                 self._show_wizard_message(f"ผลการเชื่อมต่อ · {entry['name']}", str(error))
             return
         if column != 5 or row >= len(self.discovered_devices):
@@ -1353,12 +1496,18 @@ class SetupWizardV5(QDialog):
             return
         self._open_credentials(str(entry["host"]))
 
+    @staticmethod
+    def _setup_account_ref(entry: dict) -> str:
+        policy = TlsPolicy(mode=entry.get("tls_mode", "system"),
+                           fingerprint_sha256=entry.get("tls_fingerprint", ""))
+        return setup_account_ref(entry["host"], entry.get("serial") or "", policy)
+
     def _open_credentials(self, host: str) -> None:
         entry = next((item for item in self.discovered_devices if item["host"] == host), None)
         if entry is None:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle(f"Web Connection / User / Password · {host}")
+        dialog.setWindowTitle(tr("บัญชีสำหรับอ่านเครื่องพิมพ์", "Printer access account") + f" · {host}")
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
         username = QLineEdit(entry["username"])
@@ -1376,21 +1525,32 @@ class SetupWizardV5(QDialog):
         protocol.addItem("Legacy XML · Administrator", "legacy_xml_admin")
         protocol.setCurrentIndex(max(0, protocol.findData(entry.get("web_protocol", "auto"))))
         form.addRow("Web Connection", protocol)
-        form.addRow("Username", username)
-        form.addRow("Password", password)
+        form.addRow(tr("ชื่อบัญชีบนเครื่องพิมพ์", "Printer username"), username)
+        form.addRow(tr("รหัสผ่านของบัญชีเครื่องพิมพ์", "Printer account password"), password)
         layout.addLayout(form)
-        profile = resolve_device_meter_profile(str(entry.get("model") or entry.get("name") or ""))
+        remember = QCheckBox(tr("จำบัญชีบนคอมนี้สำหรับตั้งค่าใหม่", "Remember account on this computer for future setup"))
+        remember.setObjectName("remember_printer_account")
+        remember.setToolTip(tr(
+            "บันทึกในคลังรหัสผ่านของระบบหลังตรวจผ่าน ใช้ซ้ำเมื่อ IP, Serial และการยืนยัน HTTPS ตรงกัน แม้ล้างฐานข้อมูล",
+            "Save to the OS vault after verification. Reuse only for matching IP, serial and HTTPS identity, even after a database reset.",
+        ))
+        can_remember = not self.lab_mode and not entry.get("is_virtual")
+        remember.setVisible(can_remember)
+        reference = self._setup_account_ref(entry) if can_remember else ""
+        known_account = bool(entry.get("remember_account"))
+        if reference and not known_account:
+            try:
+                known_account = self.repository.credential_store.load(reference) is not None
+            except CredentialStoreError:
+                pass
+        remember.setChecked(known_account)
+        layout.addWidget(remember)
         hint = QLabel(
             tr(
-                "เครื่องรุ่นนี้อ่าน Counter XML แบบ Administrator · กรอกบัญชีที่ผู้ดูแลอนุญาต "
-                "แล้วกดทดสอบใน KOMI; ไม่ลองรหัสเริ่มต้นอัตโนมัติ",
-                "This model reads Administrator XML counters. Enter an authorized account, "
-                "then test in KOMI; factory passwords are not tried automatically.",
-            ) if not profile.allow_factory_admin_credentials else tr(
-                f"Username: {DEFAULT_ADMIN_USERNAME} · ระบบลองรหัสเริ่มต้น 2 แบบอัตโนมัติแล้ว "
-                "กรอกเฉพาะเมื่อเครื่องถูกเปลี่ยนรหัส",
-                f"Username: {DEFAULT_ADMIN_USERNAME} · Two public defaults are tested automatically; "
-                "enter a password only when the customer changed it",
+                "Auto เลือกวิธีอ่านตามรุ่นเครื่อง · หากเครื่องขอบัญชี Administrator "
+                "ให้กรอกบัญชีที่ผู้ดูแลอนุญาต แล้วกดตรวจสอบใน KOMI · ไม่ลองรหัสผ่านที่ไม่ได้กรอก",
+                "Auto selects the reading method for the model. If the printer requests an Administrator account, "
+                "enter an authorized account, then verify in KOMI. Unentered passwords are not tried.",
             )
         )
         auto_hint = hint.text()
@@ -1399,10 +1559,13 @@ class SetupWizardV5(QDialog):
             public = selected == "legacy_xml_public"
             username.setEnabled(not public)
             password.setEnabled(not public)
+            remember.setEnabled(not public)
             hint.setText(
-                "Public XML: อ่าน Counter โดยไม่เข้าสู่ระบบ แม้เคยบันทึกบัญชีไว้"
+                tr("Public XML: อ่าน Counter โดยไม่เข้าสู่ระบบ แม้เคยบันทึกบัญชีไว้",
+                   "Public XML: reads counters without signing in, even if an account was saved")
                 if public else
-                "Administrator XML: ใช้บัญชีที่คุณกรอกเท่านั้น ไม่ลองรหัสเริ่มต้น"
+                tr("Administrator XML: ใช้บัญชีที่คุณกรอกเท่านั้น ไม่ลองรหัสเริ่มต้น",
+                   "Administrator XML: uses only the account you enter; no default passwords are tried")
                 if selected == "legacy_xml_admin" else auto_hint
             )
         protocol.currentIndexChanged.connect(protocol_changed)
@@ -1421,6 +1584,15 @@ class SetupWizardV5(QDialog):
         layout.addLayout(actions)
         def credentials_finished(result: int) -> None:
             if result == int(QDialog.DialogCode.Accepted):
+                keep = can_remember and remember.isEnabled() and remember.isChecked() and bool(password.text())
+                if reference and known_account and not remember.isChecked():
+                    try:
+                        self.repository.credential_store.delete(reference)
+                    except CredentialStoreError as exc:
+                        self._show_wizard_message(tr("ลบบัญชีที่จำไว้ไม่สำเร็จ", "Could not forget account"), str(exc))
+                        return
+                entry["remember_account"] = keep
+                entry["skip_restore"] = not (known_account and remember.isChecked() and not password.text())
                 entry["web_protocol"] = str(protocol.currentData())
                 entry["username"] = username.text().strip() or DEFAULT_ADMIN_USERNAME
                 entry["password"] = password.text()
@@ -1498,10 +1670,10 @@ class SetupWizardV5(QDialog):
     def _manual_setup(self) -> None:
         """Add up to three devices directly when network discovery is not useful."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Manual setup")
+        dialog.setWindowTitle(tr("เพิ่มเครื่องพิมพ์ด้วย IP", "Add printers by IP"))
         dialog.setMinimumWidth(650)
         layout = QVBoxLayout(dialog)
-        hint = QLabel("กรอก IP ของเครื่องที่ต้องการตั้งค่าได้สูงสุด 3 เครื่อง · Username ใช้ administrator")
+        hint = QLabel(tr("ดูที่อยู่ IPv4 บนหน้าจอเครื่องพิมพ์ในเมนูเครือข่าย แล้วกรอกได้ครั้งละ 1–3 เครื่อง", "Find the IPv4 address in the printer’s network settings. Enter up to three printers."))
         hint.setWordWrap(True)
         hint.setStyleSheet(text_styles.label(C_TEXT2))
         layout.addWidget(hint)
@@ -1509,21 +1681,26 @@ class SetupWizardV5(QDialog):
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(9)
-        for column, text in enumerate(("เครื่อง", "IP address", "Username", "Password")):
+        for column, text in enumerate((tr("เครื่อง", "Printer"), "IPv4", tr("บัญชีผู้ดูแลเครื่องพิมพ์", "Printer administrator"), tr("รหัสผ่านเครื่องพิมพ์", "Printer password"))):
             header = QLabel(text)
             header.setStyleSheet(text_styles.label('#123A63', font_weight='700'))
             grid.addWidget(header, 0, column)
+        error = QLabel()
+        error.setStyleSheet(text_styles.label(C_RED, font_weight="600"))
+        error.setWordWrap(True)
+        error.hide()
         rows: list[tuple[QLineEdit, QLineEdit]] = []
         for index in range(3):
-            grid.addWidget(QLabel(f"MFP {index + 1}"), index + 1, 0)
+            row = 2 * index + 1
+            grid.addWidget(QLabel(str(index + 1)), row, 0)
             host = QLineEdit()
             host.setPlaceholderText(self._manual_ip_example(index))
-            grid.addWidget(host, index + 1, 1)
-            grid.addWidget(QLabel(DEFAULT_ADMIN_USERNAME), index + 1, 2)
+            grid.addWidget(host, row, 1)
+            grid.addWidget(QLabel(DEFAULT_ADMIN_USERNAME), row, 2)
             password = QLineEdit()
-            password.setPlaceholderText(tr("กรอก Administrator password", "Enter Administrator password"))
+            password.setPlaceholderText(tr("รหัสผ่านผู้ดูแลเครื่องพิมพ์", "Printer administrator password"))
             password.setEchoMode(QLineEdit.EchoMode.Password)
-            grid.addWidget(password, index + 1, 3)
+            grid.addWidget(password, row, 3)
             rows.append((host, password))
         layout.addLayout(grid)
 
@@ -1532,27 +1709,24 @@ class SetupWizardV5(QDialog):
         cancel = btn("ยกเลิก", "outline")
         confirm = btn("เพิ่มเครื่องที่กรอก", "primary")
         cancel.clicked.connect(dialog.reject)
-        confirm.clicked.connect(dialog.accept)
         actions.addWidget(cancel)
         actions.addWidget(confirm)
         layout.addLayout(actions)
-        def manual_finished(result: int) -> None:
-            if result != int(QDialog.DialogCode.Accepted):
-                return
+        def submit():
             try:
-                self._add_manual_entries(
-                    [
-                        (
-                            host.text().strip(),
-                            password.text(),
-                        )
-                        for host, password in rows
-                    ]
-                )
-            except ValueError as exc:
-                self._show_wizard_message("IP address ไม่ถูกต้อง", with_diagnostic(str(exc), exc, "IP address ไม่ถูกต้อง"))
+                self._add_manual_entries([(host.text().strip(), pwd.text()) for host, pwd in rows])
+            except ManualAddressError as exc:
+                grid.addWidget(error, 2 * exc.row + 2, 1, 1, 3)
+                error.setText(str(exc))
+                error.show()
+                rows[exc.row][0].setFocus()
+                rows[exc.row][0].selectAll()
+                return
+            dialog.accept()
 
-        self._open_wizard_child(dialog, manual_finished)
+        confirm.setDefault(True)
+        confirm.clicked.connect(submit)
+        self._open_wizard_child(dialog)
 
     @staticmethod
     def _manual_ip_example(index: int) -> str:
@@ -1562,20 +1736,20 @@ class SetupWizardV5(QDialog):
         """Validate manual rows, then make those rows the current selection."""
         valid_entries: list[tuple[str, str]] = []
         seen: set[str] = set()
-        for host, password in entries:
+        for index, (host, password) in enumerate(entries):
             if not host:
                 continue
             try:
                 address = ipaddress.ip_address(host)
             except ValueError as exc:
-                raise ValueError(f"{host} ไม่ใช่ IP address ที่ถูกต้อง") from exc
+                raise ManualAddressError(index, tr("IPv4 ไม่ถูกต้อง · ตัวอย่าง 192.168.1.101", "Invalid IPv4 address · for example 192.168.1.101")) from exc
             if address.version != 4:
-                raise ValueError(f"{host} ต้องเป็น IPv4 address")
+                raise ManualAddressError(index, tr("ช่องนี้รับเฉพาะที่อยู่ IPv4", "Enter an IPv4 address in this field"))
             if host not in seen:
                 valid_entries.append((host, password))
                 seen.add(host)
         if not valid_entries:
-            raise ValueError("กรุณากรอก IP อย่างน้อย 1 เครื่อง")
+            raise ManualAddressError(0, tr("กรุณากรอก IP อย่างน้อย 1 เครื่อง", "Enter at least one printer IP address"))
 
         self.device_table.clearSelection()
         for host, password in valid_entries[:3]:
@@ -1719,6 +1893,7 @@ class SetupWizardV5(QDialog):
         thread.finished.connect(self._scan_finished)
         self._scan_thread = thread
         self._scan_worker = worker
+        self._update_device_actions()
         thread.start()
 
     def _scan_progress_changed(self, completed: int, total: int) -> None:
@@ -1805,6 +1980,10 @@ class SetupWizardV5(QDialog):
             event.ignore()
             return
         super().closeEvent(event)
+
+    def accept(self):
+        if self._stop_active_workers():
+            super().accept()
 
     def reject(self):
         if self._enrollment_commit_thread is not None:
@@ -1896,13 +2075,93 @@ class SetupWizardV5(QDialog):
         for entry, slot in zip(pending, available, strict=False):
             entry["slot"] = slot
 
-    def _test_all(self) -> None:
+    def _confirm_printer_access(self) -> None:
+        """Only a user-initiated verification opens the password form."""
+        if self._thread is not None or self._scan_thread is not None or self._access_prompt is not None:
+            return
+        selected = self._selected_entries()
+        if not selected:
+            return
+        if len(selected) > 3 or len({entry["host"] for entry in selected}) != len(selected):
+            self._show_wizard_message(
+                tr("ตรวจสอบเครื่องที่เลือก", "Verify selected printers"),
+                tr("เลือกเครื่องพิมพ์ไม่ซ้ำกันได้สูงสุด 3 เครื่อง", "Select up to three distinct printers."),
+            )
+            return
+        targets = tuple(PrinterTarget.from_entry(entry) for entry in selected)
+        if self.lab_mode:
+            self._test_all()
+            return
+        public_only = all(target.public_only for target in targets)
+        prompt = PrinterAccessDialog(targets, self)
+        self._access_prompt = prompt
+
+        def finished(result: int) -> None:
+            if self._access_prompt is not prompt:
+                return
+            self._access_prompt = None
+            prompt.clear_fields()
+            if result == int(QDialog.DialogCode.Accepted) and self.stack.currentIndex() == 1:
+                self._auto_advance_pending = True
+                QTimer.singleShot(0, self._auto_advance_after_successful_test)
+
+        def verify() -> None:
+            if self._access_prompt is not prompt or self._thread is not None or self._scan_thread is not None:
+                return
+            if prompt.reviewing:
+                prompt.reject()
+                if not public_only:
+                    self._confirm_printer_access()
+                return
+            try:
+                current = self._selected_entries()
+                if tuple(PrinterTarget.from_entry(entry) for entry in current) != targets:
+                    prompt.reject()
+                    self._show_wizard_message(
+                        tr("รายการเครื่องพิมพ์เปลี่ยนไป", "Printer selection changed"),
+                        tr("ตรวจรายชื่อแล้วกดตรวจสอบเครื่องที่เลือกอีกครั้ง", "Review the list and verify again."),
+                    )
+                    return
+                for entry, target in zip(current, targets, strict=True):
+                    password = prompt.password_for(target)
+                    if password:
+                        entry.update(username=DEFAULT_ADMIN_USERNAME, password=password, credential_origin="verification",
+                                     remember_account=prompt.remember.isChecked(), skip_restore=True)
+                    elif entry["result"].get("credential_required"):
+                        # A blank retry must not resend a rejected credential.
+                        entry.update(password="", credential_origin="", skip_restore=True)
+            finally:
+                prompt.clear_fields()
+            if public_only:
+                self._test_all()
+            else:
+                self._test_all(allow_restore=True)
+            if self._thread is None:
+                prompt.reject()
+            else:
+                prompt.begin_checks()
+
+        prompt.verify.clicked.connect(verify)
+        self._open_wizard_child(prompt, finished)
+        if public_only:
+            verify()
+
+    def _test_all(self, *, allow_restore: bool = False) -> None:
+        if self._thread is not None:
+            return
+        restore_hosts = set()
+        for entry in self._selected_entries():
+            if entry.get("credential_origin") == "restored":
+                # Require a fresh identity match on every new verification.
+                entry["password"] = ""
+                entry["credential_origin"] = ""
+            if (allow_restore and not self.lab_mode and not entry.get("is_virtual")
+                    and not entry.get("skip_restore") and not entry.get("password")):
+                restore_hosts.add(entry["host"])
         try:
             devices = self._configs()
         except ValueError as exc:
             self._show_wizard_message("ข้อมูลไม่ครบ", with_diagnostic(str(exc), exc, "ข้อมูลไม่ครบ"))
-            return
-        if self._thread is not None:
             return
         self._auto_advance_pending = False
         self._test_generation += 1
@@ -1925,6 +2184,8 @@ class SetupWizardV5(QDialog):
             web_port=443,
             endpoint_ports=self._lab_endpoint_ports(),
             generation=generation,
+            restore_account=lambda: self.repository.credential_store,
+            restore_hosts=frozenset(restore_hosts),
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -1935,6 +2196,7 @@ class SetupWizardV5(QDialog):
         thread.finished.connect(self._test_finished)
         self._thread = thread
         self._worker = worker
+        self._update_device_actions()
         thread.start()
 
     def _test_result(
@@ -1988,15 +2250,30 @@ class SetupWizardV5(QDialog):
             )
         entry["tls_mode"] = payload.get("tls_mode") or entry.get("tls_mode", "system")
         entry["tls_fingerprint"] = payload.get("tls_fingerprint") or entry.get("tls_fingerprint", "")
-        default_index = payload.get("credential_default_index")
-        if (
-            not entry.get("password")
-            and isinstance(default_index, int)
-            and not isinstance(default_index, bool)
-            and 0 <= default_index < len(PUBLIC_FACTORY_ADMIN_PASSWORDS)
+        if payload.get("identity_changed") or (
+            entry.get("credential_origin") == "verification"
+            and (payload.get("public_only") or payload.get("credential_required")
+                 or payload.get("web_auth_state") == "public_fallback")
         ):
-            entry["password"] = PUBLIC_FACTORY_ADMIN_PASSWORDS[default_index]
-            entry["credential_origin"] = "public_factory_default"
+            entry.update(password="", credential_origin="", remember_account=False, skip_restore=True)
+        if payload.get("credential_required"):
+            entry["skip_restore"] = True
+        if payload.get("web_ok") and payload.get("web_auth_state") == "admin" and payload.get("serial"):
+            if report.restored_account is not None:
+                entry.update(username=report.restored_account.username, password=report.restored_account.password,
+                             credential_origin="restored", remember_account=True)
+            elif (entry.get("remember_account") and entry.get("password") and not self.lab_mode
+                  and not entry.get("is_virtual")):
+                reference = self._setup_account_ref(entry)
+                if reference:
+                    try:
+                        self.repository.credential_store.save(
+                            reference, AdminCredential(password=entry["password"], username=entry["username"])
+                        )
+                    except CredentialStoreError:
+                        entry["remember_account"] = False
+                        warning = tr("อ่านได้ แต่บันทึกบัญชีสำหรับตั้งค่าใหม่ไม่สำเร็จ", "Read succeeded, but the OS could not remember the account.")
+                        payload["web_warnings"] = (*payload.get("web_warnings", ()), warning)
         current_slot = entry.get("slot")
         if current_slot is not None:
             self.results[int(current_slot)] = payload
@@ -2015,6 +2292,8 @@ class SetupWizardV5(QDialog):
                 except (ValueError, TypeError) as error:
                     payload["meter_error"] = str(error)
         self._render_discovered_row(row)
+        if self._access_prompt is not None and self._access_prompt.checking:
+            self._access_prompt.show_result(report.host, payload)
         self._update_device_actions()
 
     def _test_finished(self) -> None:
@@ -2026,19 +2305,19 @@ class SetupWizardV5(QDialog):
         self.advanced_scan_button.setEnabled(True)
         self.manual_setup_button.setEnabled(True)
         self.fallback_toggle.setEnabled(True)
+        self._update_device_actions()
+        if self._access_prompt is not None and self._access_prompt.checking:
+            self._access_prompt.finish_checks({e["host"]: e["result"] for e in self._selected_entries()})
+            return
         try:
             self._configs()
         except ValueError:
             return
         all_ready = all(
-            entry.get("result", {}).get("online")
-            and entry.get("result", {}).get("web_ok")
+            verification_passed(entry.get("result", {}))
             for entry in self._selected_entries()
         )
         if all_ready:
-            if self.lab_mode:
-                self.scan_status.setText("Virtual Printer พร้อมใช้งาน · ผ่าน SNMP และ Web แล้ว")
-            self._update_device_actions()
             if self._secondary_auto_review:
                 self._secondary_auto_review = False
                 self._show_review_step()
@@ -2051,10 +2330,7 @@ class SetupWizardV5(QDialog):
             failed = [
                 str(entry.get("name") or entry.get("host"))
                 for entry in self._selected_entries()
-                if not (
-                    entry.get("result", {}).get("online")
-                    and entry.get("result", {}).get("web_ok")
-                )
+                if not verification_passed(entry.get("result", {}))
             ]
             self._show_wizard_message(
                 tr("ต้องตรวจสอบบางเครื่อง", "Some printers need attention"),
@@ -2076,8 +2352,7 @@ class SetupWizardV5(QDialog):
             return
         selected = self._selected_entries()
         if not selected or not all(
-            entry.get("result", {}).get("online")
-            and entry.get("result", {}).get("web_ok")
+            verification_passed(entry.get("result", {}))
             for entry in selected
         ):
             return
@@ -2085,19 +2360,49 @@ class SetupWizardV5(QDialog):
 
     def _update_device_actions(self) -> None:
         selected = self._selected_entries()
-        all_ready = bool(selected) and all(
-            entry.get("result", {}).get("online")
-            and entry.get("result", {}).get("web_ok")
-            for entry in selected
-        )
+        counts = {"ready": 0, "waiting": 0, "access": 0, "failed": 0}
+        for entry in selected:
+            result = entry.get("result", {})
+            # Keep the same precedence as the visible row, including an active
+            # test or occupied Web session rather than an old successful read.
+            if result.get("testing"):
+                state = "waiting"
+            elif verification_passed(result):
+                state = "ready"
+            elif result.get("session_busy"):
+                state = "waiting"
+            elif result.get("credential_required"):
+                state = "access"
+            elif result.get("tested") or result.get("error"):
+                state = "failed"
+            else:
+                state = "waiting"
+            counts[state] += 1
+        busy = self._scan_thread is not None or self._thread is not None
+        all_ready = bool(selected) and counts["ready"] == len(selected) and not busy
         if self.stack.currentIndex() == 1:
             self.next_button.setEnabled(all_ready)
         if self._thread is None:
-            self.test_button.setEnabled(bool(selected))
-        if all_ready:
-            self.scan_status.setText(
-                f"พร้อมนำเข้าระบบ {len(selected)} เครื่อง · ผ่าน SNMP และ Web ครบแล้ว"
+            self.test_button.setEnabled(bool(selected) and self._scan_thread is None)
+        if not selected:
+            text = tr(
+                "ยังไม่ได้เลือกเครื่องพิมพ์ · เลือกเครื่องแล้วกดตรวจสอบเครื่องที่เลือก",
+                "No printers selected. Select printers, then choose Verify selected printers.",
             )
+        else:
+            text = tr(
+                f"เครื่องที่เลือก {len(selected)} เครื่อง · พร้อม {counts['ready']} · รอตรวจ {counts['waiting']} · ต้องตั้งค่าสิทธิ์ {counts['access']} · ไม่ผ่าน {counts['failed']}",
+                f"Selected {len(selected)} · Ready {counts['ready']} · Awaiting check {counts['waiting']} · Access required {counts['access']} · Failed {counts['failed']}",
+            )
+            text += "\n" + (
+                tr("กำลังตรวจสอบเครื่องที่เลือก…", "Verifying selected printers…") if self._thread is not None else
+                tr("รอค้นหาเสร็จ แล้วตรวจสอบเครื่องที่เลือก", "Wait for discovery to finish, then verify selected printers.") if self._scan_thread is not None else
+                tr("ผ่าน SNMP และ Web ครบแล้ว · กดถัดไป", "SNMP and Web verified. Choose Next.") if all_ready else
+                tr("กด “ตรวจสอบเครื่องที่เลือก” เพื่อกรอกรหัสร่วม หรือเลือก “ใส่รหัส” ท้ายแถว",
+                   "Choose Verify selected printers to enter a shared password, or Enter credentials on a printer row.") if counts["access"] else
+                tr("แก้รายการที่ยังไม่พร้อม แล้วกดตรวจสอบเครื่องที่เลือก", "Resolve the pending rows, then choose Verify selected printers.")
+            )
+        self.device_status_summary.setText(text)
 
     def _next(self) -> None:
         index = self.stack.currentIndex()
@@ -2123,10 +2428,7 @@ class SetupWizardV5(QDialog):
             not_ready = [
                 str(entry.get("name") or entry.get("host"))
                 for entry in self._selected_entries()
-                if not (
-                    entry.get("result", {}).get("online")
-                    and entry.get("result", {}).get("web_ok")
-                )
+                if not verification_passed(entry.get("result", {}))
             ]
             if not_ready:
                 self._show_wizard_message(
@@ -2279,6 +2581,7 @@ class SetupWizardV5(QDialog):
         self.stack.setCurrentIndex(1)
         self.title.setText("นำเครื่องพิมพ์เข้าระบบ")
         self.step_label.setText("2 / 5")
+        self._sync_step_number(1)
         self.language_switch.setVisible(False)
         self.note.setText("ขั้นที่ 2: ค้นหา เลือก และตรวจสอบเครื่องพิมพ์ก่อนนำเข้าระบบ")
         self._update_progress(1)
@@ -2303,6 +2606,51 @@ class SetupWizardV5(QDialog):
     def _meter_readiness_changed(self, ready: bool) -> None:
         if hasattr(self, "next_button") and self.stack.currentIndex() == 2:
             self.next_button.setEnabled(ready)
+        if hasattr(self, "review_step") and self.stack.currentIndex() == 4 and self._fresh_meter_flow():
+            if self._initial_meter_consent != self._meter_consent_key():
+                self._clear_initial_meter_consent()
+            self.next_button.setEnabled(self._initial_meter_consent is not None)
+
+    def _fresh_meter_flow(self) -> bool:
+        return bool(
+            self._fresh_database_path == Path(get_db_path()).resolve()
+            and not self.edit_mode and not self.has_legacy_history
+            and self.secondary_candidate is None and self.secondary_enrollment is None
+            and not self.repository.setup_complete()
+            and all(item.baseline_operation == "initial" for item in self.meter_step.devices)
+        )
+
+    def _meter_consent_key(self):
+        return (str(self.selected_database_path), self.meter_step.devices,
+                tuple(sorted(self._meter_evidence.items())))
+
+    def _clear_initial_meter_consent(self) -> None:
+        self._initial_meter_consent = None
+        if hasattr(self, "review_step"):
+            checkbox = self.review_step.meter_confirmation
+            checkbox.blockSignals(True)
+            checkbox.setChecked(False)
+            checkbox.blockSignals(False)
+            self.review_step.refresh_meter_confirmation_caption()
+
+    def _confirm_initial_meters(self, checked: bool) -> None:
+        self._clear_initial_meter_consent()
+        if checked and self._fresh_meter_flow() and self.meter_step.devices and all(
+            self.meter_step._can_confirm(item) for item in self.meter_step.devices
+        ):
+            self._initial_meter_consent = self._meter_consent_key()
+            self.review_step.meter_confirmation.blockSignals(True)
+            self.review_step.meter_confirmation.setChecked(True)
+            self.review_step.meter_confirmation.blockSignals(False)
+            self.review_step.refresh_meter_confirmation_caption()
+        if self.stack.currentIndex() == 4:
+            self.next_button.setEnabled(self._initial_meter_consent is not None)
+
+    def _sync_step_number(self, index: int) -> None:
+        combined = self._fresh_meter_flow()
+        self.progress_labels[2].setVisible(not combined)
+        number = index + 1 - int(combined and index > 2)
+        self.step_label.setText(f"{number} / {4 if combined else 5}")
 
     def _refresh_meter_step(self):
         devices = self._configs()
@@ -2324,15 +2672,32 @@ class SetupWizardV5(QDialog):
                     error = str(exc)
             normalized = apply_parser_mapping_overrides(raw, device.serial) if raw is not None else None
             views.append(MeterReviewDevice(device=device, reading=normalized,
-                requires_confirmation=required, error=error if required else "", raw_reading=raw))
+                requires_confirmation=required, error=error if required else "", raw_reading=raw,
+                baseline_operation=requirements[device.slot].operation))
         self._meter_step_required = any(item.requires_confirmation for item in requirements.values())
         self.meter_step.set_devices(views)
+        if self._initial_meter_consent is not None and self._initial_meter_consent != self._meter_consent_key():
+            self._clear_initial_meter_consent()
         return devices
 
     def _prepare_meter_plan(self, devices=None):
         devices = devices if devices is not None else self._configs()
+        together = self._initial_meter_consent is not None
+        self._refresh_meter_step()
+        if self._fresh_meter_flow():
+            if not self.review_step.meter_confirmation.isChecked() or self._initial_meter_consent != self._meter_consent_key():
+                invalid = [item.device.name for item in self.meter_step.devices if not self.meter_step._can_confirm(item)]
+                raise ValueError(tr("กรุณาตรวจและยืนยันค่าตั้งต้นทุกเครื่องในหน้าตรวจสอบก่อนบันทึก",
+                                    "Review and confirm every printer's starting values on Review before saving")
+                                 + (" · " + ", ".join(invalid) if invalid else ""))
+            confirmed = {item.device.slot for item in self.meter_step.devices}
+        else:
+            if together:
+                raise ValueError(tr("ฐานข้อมูลหรือหลักฐานเปลี่ยน กรุณาตรวจสอบใหม่ก่อนบันทึก",
+                                    "The database or evidence changed. Review again before saving."))
+            confirmed = self.meter_step.confirmed_slots
         return SetupMeterBaselines().prepare(devices, self._meter_evidence,
-                                              self.meter_step.confirmed_slots)
+                                              confirmed)
 
     def _enter_meter_step(self) -> None:
         """Review new baselines; ordinary edits/upgrades retain existing history."""
@@ -2347,9 +2712,13 @@ class SetupWizardV5(QDialog):
         if not self._meter_step_required:
             self._enter_price_step()
             return
+        if self._fresh_meter_flow():
+            self._enter_price_step()
+            return
         self.stack.setCurrentIndex(2)
         self.title.setText(tr("มิเตอร์เริ่มต้น", "Initial meter"))
         self.step_label.setText("3 / 5")
+        self._sync_step_number(2)
         self.note.setText(tr("ขั้นที่ 3: ตรวจค่ามิเตอร์และยืนยันฐานของเครื่องใหม่",
                              "Step 3: Review meter readings and confirm new printer baselines"))
         self._update_progress(2)
@@ -2366,10 +2735,17 @@ class SetupWizardV5(QDialog):
         self.test_button.setVisible(False)
         self.title.setText("ตั้งค่าราคา")
         self.step_label.setText("4 / 5")
+        self._sync_step_number(3)
         self.note.setText(
             tr("ขั้นที่ 4: ตั้งราคาตอนนี้ หรือเลือกตั้งค่าภายหลังอย่างชัดเจน",
                "Step 4: Set prices now or explicitly choose to set them later")
         )
+        if self._fresh_meter_flow():
+            self.note.setText(tr("ขั้นที่ 3: ตั้งราคา แล้วตรวจค่าตั้งต้นทุกเครื่องก่อนบันทึก",
+                                 "Step 3: Set prices, then review every printer's starting values before saving"))
+        elif self.meter_step.devices and not self._meter_step_required:
+            self.note.setText(tr("ใช้ฐานมิเตอร์เดิม ไม่ต้องยืนยันใหม่ · ตั้งราคาตอนนี้หรือภายหลัง",
+                                 "Existing meter baselines are retained; no new confirmation is needed. Set prices now or later."))
         self._update_progress(3)
         self.back_button.setVisible(True)
         self.next_button.setText("ตรวจสอบการตั้งค่า →")
@@ -2380,16 +2756,21 @@ class SetupWizardV5(QDialog):
     def _show_review_step(self) -> None:
         """Enter the shared final review from normal or Secondary setup flow."""
 
+        self._refresh_meter_step()
         self._update_review()
         self.stack.setCurrentIndex(4)
         self.title.setText("ตรวจสอบและเริ่มใช้งาน")
         self.step_label.setText("5 / 5")
+        self._sync_step_number(4)
         self.note.setText(tr("ขั้นที่ 5: ตรวจสอบแต่ละส่วนก่อนนำเครื่องพิมพ์เข้าระบบ",
                              "Step 5: Review all settings before saving printers"))
+        if self._fresh_meter_flow():
+            self.note.setText(tr("ขั้นที่ 4: ตรวจค่าตั้งต้นและยืนยันทุกเครื่องก่อนบันทึก",
+                                 "Step 4: Review and confirm every printer's starting values before saving"))
         self._update_progress(4)
         self.back_button.setVisible(True)
         self.test_button.setVisible(False)
-        self.next_button.setEnabled(True)
+        self.next_button.setEnabled(not self._fresh_meter_flow() or self._initial_meter_consent is not None)
         self.next_button.setText("จบการทดสอบ" if self.lab_mode else "บันทึกและเปิดโปรแกรม")
         if self.secondary_candidate is not None:
             self.review_ready_note.setText(
@@ -2410,7 +2791,7 @@ class SetupWizardV5(QDialog):
         if index == 4:
             self._enter_price_step()
             return
-        if index == 3 and self._meter_step_required:
+        if index == 3 and self._meter_step_required and not self._fresh_meter_flow():
             self._enter_meter_step()
             return
         if index in (2, 3):
@@ -2419,7 +2800,8 @@ class SetupWizardV5(QDialog):
         self.stack.setCurrentIndex(0)
         self.title.setText("ข้อมูลองค์กร")
         self.step_label.setText("1 / 5")
-        self.note.setText("ขั้นที่ 1: กรอกชื่อบริษัท · วันที่เริ่มใช้และ Version มาจากระบบอัตโนมัติ")
+        self._sync_step_number(0)
+        self.note.setText("ขั้นที่ 1: กรอกชื่อบริษัท แล้วไปเลือกเครื่องพิมพ์")
         self._update_progress(0)
         self.back_button.setVisible(False)
         self.test_button.setVisible(False)
@@ -2431,17 +2813,21 @@ class SetupWizardV5(QDialog):
 
     def _update_review(self) -> None:
         entries = {str(entry.get("host")): entry for entry in self._selected_entries()}
+        meter_views = {item.device.slot: item for item in self.meter_step.devices}
         devices = tuple(
             ReviewDevice(device.slot, device.name, device.model,
-                         entries.get(device.host, {}).get("result", {}).get("total"))
+                         entries.get(device.host, {}).get("result", {}).get("total"),
+                         self.meter_step._can_confirm(meter_views[device.slot]) if device.slot in meter_views else None)
             for device in self._configs()
         )
         self.review_step.render(SetupReviewData(
             company_name=self.company_name_input.text(), first_started=self.first_started_input.text(),
             version=PACKAGE_VERSION, devices=devices, pricing=self.pricing_step.selection(),
             edit_mode=self.edit_mode, offline_edition=is_offline_edition(), platform=runtime_platform(),
-            meter_summary=tuple(self.meter_step.summary_lines()),
+            meter_summary=tuple(self.meter_step.initial_review_lines() if self._fresh_meter_flow() else self.meter_step.summary_lines()),
             meter_editable=self._meter_step_required,
+            meter_confirm_together=self._fresh_meter_flow(),
+            meter_confirmation_enabled=bool(self.meter_step.devices) and all(self.meter_step._can_confirm(item) for item in self.meter_step.devices),
         ))
         apply_language(self)
         self._sync_language_switch()
@@ -2511,7 +2897,6 @@ class SetupWizardV5(QDialog):
                 "pricing_mode": "deferred" if deferred else ("shared" if shared else "per_device"),
                 "work_start": get_cfg("work_start", "08:00") or "08:00",
                 "work_end": get_cfg("work_end", "17:00") or "17:00",
-                "snmp_interval_minutes": "5",
                 "db_path": str(get_db_path()),
                 "company_name": company_name,
                 "client_first_started_at": get_cfg("client_first_started_at", "") or date.today().isoformat(),
@@ -2519,7 +2904,8 @@ class SetupWizardV5(QDialog):
                 "v52_registration_mode": registration_mode,
             }
             if not self.edit_mode:
-                settings.update(billing_day=str(self._billing_day()),
+                settings.update(snmp_interval_minutes=get_cfg("snmp_interval_minutes", "5") or "5",
+                                billing_day=str(self._billing_day()),
                                 waste_paper_pct=str(round(self.waste_paper_pct.value(), 1)))
             installation_id = settings["installation_id"]
             if self.secondary_enrollment is not None:
@@ -2607,9 +2993,7 @@ class SetupWizardV5(QDialog):
         self._complete_setup_registration(*self._enrollment_registration)
 
     def _complete_setup_registration(self, company_name, registration_mode, installation_id):
-        # Configuration stays local and durable if registration fails. The
-        # application itself remains closed until Online Registration succeeds
-        # or a valid Host-signed Offline License is imported.
+        # Keep one durable installation identity for registration retries.
         try:
             self.registration_state.configure(
                 registration_mode,
@@ -2634,22 +3018,17 @@ class SetupWizardV5(QDialog):
                 dialog.open()
             self._show_registration_failure("contract_invalid")
             return
-        if is_offline_edition():
-            # Edition is fixed by the signed/staged installer.  There is no
-            # online call and no request/license exchange in this package.
-            if self.registration_runtime is not None:
-                try:
-                    self.registration_runtime.set_mode("offline")
-                except (OSError, RuntimeError, ValueError):
-                    self._show_wizard_message(
-                        tr("เปิดใช้งาน Offline ไม่สำเร็จ", "Could not enable Offline mode"),
-                        tr("บันทึกการตั้งค่าแล้ว แต่สถานะภายในไม่พร้อม กรุณาเปิดโปรแกรมใหม่", "Setup was saved, but local state is not ready. Restart the app."),
-                    )
-                    return
-            self.registration_status_label.setText(
-                tr("พร้อมใช้แบบ Offline", "Offline ready")
-            )
+        if (self.registration_runtime is not None
+                and getattr(self.registration_runtime, 'emergency_active', lambda: False)()):
+            self.registration_status_label.setText(tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'))
             self.accept()
+            return
+        if is_offline_edition():
+            runtime = self._registration_service()
+            if runtime.usage_eligibility()[0]:
+                self.accept()
+            else:
+                self._open_emergency_mode()
         else:
             self._start_online_registration()
 
@@ -2661,9 +3040,9 @@ class SetupWizardV5(QDialog):
         dialog.setMinimumWidth(520)
         dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         layout = QVBoxLayout(dialog)
-        title = QLabel(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
-        title.setFont(fnt(F_XL, True))
-        layout.addWidget(title)
+        self.registration_title = QLabel(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
+        self.registration_title.setFont(fnt(F_XL, True))
+        layout.addWidget(self.registration_title)
         self.registration_progress = QProgressBar()
         self.registration_progress.setRange(0, 0)
         self.registration_progress.setTextVisible(False)
@@ -2673,19 +3052,39 @@ class SetupWizardV5(QDialog):
         )
         self.registration_result_copy.setWordWrap(True)
         layout.addWidget(self.registration_result_copy)
+        self.outage_phone = QLineEdit(dialog)
+        self.outage_phone.setPlaceholderText(tr("เบอร์โทรบริษัท", "Company phone number"))
+        self.outage_phone.setAccessibleName(self.outage_phone.placeholderText())
+        self.outage_phone.setEchoMode(QLineEdit.EchoMode.Password)
+        self.outage_phone.returnPressed.connect(self._enter_outage_mode)
+        self.outage_phone.hide()
+        layout.addWidget(self.outage_phone)
         actions = QHBoxLayout()
+        self.outage_enter = btn(tr("เข้าใช้งานออฟไลน์", "Use offline"), "primary")
+        self.outage_enter.clicked.connect(self._enter_outage_mode)
+        self.outage_enter.hide()
+        self.continue_pending = btn(tr("เข้าใช้งาน", "Continue"), "primary")
+        self.continue_pending.clicked.connect(self._continue_pending_registration)
+        self.continue_pending.hide()
         actions.addStretch()
         self.registration_cancel_button = btn(tr("ยกเลิก", "Cancel"), "outline")
         self.registration_retry_button = btn(tr("ลองอีกครั้ง", "Retry"), "outline")
         self.registration_offline_button = btn(
-            tr("ลงทะเบียน Offline", "Offline Registration"), "primary"
+            tr("โหมดฉุกเฉิน", "Emergency mode"), "primary"
         )
+        configure_emergency_button(self.registration_offline_button)
         self.registration_cancel_button.clicked.connect(dialog.reject)
         self.registration_retry_button.clicked.connect(self._retry_online_registration)
-        self.registration_offline_button.clicked.connect(self._open_offline_registration)
+        self.registration_offline_button.clicked.connect(self._open_emergency_mode)
         actions.addWidget(self.registration_cancel_button)
         actions.addWidget(self.registration_retry_button)
         actions.addWidget(self.registration_offline_button)
+        actions.addWidget(self.outage_enter)
+        actions.addWidget(self.continue_pending)
+        for button in (self.continue_pending, self.registration_cancel_button, self.registration_retry_button,
+                       self.registration_offline_button, self.outage_enter):
+            button.setAutoDefault(False)
+        dialog.finished.connect(lambda _: self.outage_phone.clear())
         layout.addLayout(actions)
         self.registration_retry_button.setVisible(False)
         self.registration_offline_button.setVisible(False)
@@ -2703,6 +3102,11 @@ class SetupWizardV5(QDialog):
         self._registration_in_progress = True
         self.next_button.setEnabled(False)
         dialog = self._registration_dialog_ui()
+        self.outage_phone.clear()
+        self.outage_phone.hide()
+        self.outage_enter.hide()
+        self.continue_pending.hide()
+        self.registration_title.setText(tr("กำลังลงทะเบียนออนไลน์", "Registering online"))
         self.registration_progress.setVisible(True)
         self.registration_progress.setRange(0, 0)
         self.registration_result_copy.setStyleSheet(text_styles.label('#334155'))
@@ -2749,10 +3153,14 @@ class SetupWizardV5(QDialog):
         if snapshot.get("request_in_progress"):
             if self._registration_deadline and datetime.now().astimezone() >= self._registration_deadline:
                 self.registration_result_copy.setText(tr(*error_message("registration_pending")))
+                self.registration_offline_button.setVisible(True)
             return
         status = str(snapshot.get("status") or "")
         if status == "registered":
             self._registration_succeeded()
+            return
+        if status in {"deactivated", "revoked"}:
+            self._show_registration_failure(status)
             return
         if status in {"needs_review", "retrying"}:
             self._show_registration_failure(str(snapshot.get("support_code") or status))
@@ -2761,11 +3169,13 @@ class SetupWizardV5(QDialog):
             # The UI deadline is not a network diagnosis. Keep observing so a
             # late success updates this same dialog; Cancel remains available.
             self.registration_result_copy.setText(tr(*error_message("registration_pending")))
+            self.registration_offline_button.setVisible(True)
 
     def _registration_succeeded(self) -> None:
         if self._registration_poll_timer is not None:
             self._registration_poll_timer.stop()
         self._registration_in_progress = False
+        self.registration_title.setText(tr("ลงทะเบียนแล้ว", "Registered"))
         self.registration_progress.setRange(0, 1)
         self.registration_progress.setValue(1)
         self.registration_cancel_button.setVisible(False)
@@ -2788,6 +3198,7 @@ class SetupWizardV5(QDialog):
         if self._registration_poll_timer is not None:
             self._registration_poll_timer.stop()
         self._registration_in_progress = False
+        self.registration_title.setText(tr("ยังลงทะเบียนไม่สำเร็จ", "Registration not completed"))
         self.next_button.setEnabled(True)
         self.registration_progress.setVisible(False)
         safe = safe_support_code(code)
@@ -2797,8 +3208,73 @@ class SetupWizardV5(QDialog):
             + "\n" + tr("การตั้งค่าถูกเก็บไว้แล้ว กดยกเลิกเพื่อกลับไปตรวจสอบ", "Your setup is saved. Cancel to review it.")
         )
         self.registration_retry_button.setVisible(True)
-        self.registration_offline_button.setVisible(OFFLINE_ACTIVATION_ENABLED)
-        self.registration_status_label.setText(tr("ต้องลงทะเบียน", "Registration required"))
+        configure_emergency_button(self.registration_offline_button)
+        self.registration_offline_button.setVisible(True)
+        self.registration_status_label.setText(tr("ยังไม่ได้ลงทะเบียน", "Not registered"))
+        self.continue_pending.hide()
+        self.outage_phone.hide()
+        self.outage_enter.hide()
+        runtime = self.registration_runtime
+        if runtime and getattr(runtime, "can_use_outage", lambda: False)() is True:
+            self.registration_title.setText(tr("โหมดฉุกเฉิน · ออฟไลน์", "Emergency offline mode"))
+            self.registration_result_copy.setText(tr(
+                "ติดต่อ Host ไม่ได้ กรอกเบอร์โทรบริษัทเพื่อใช้งานออฟไลน์ ระบบจะลองลงทะเบียนอีกครั้งเมื่อเปิดโปรแกรมครั้งถัดไป",
+                "Host unreachable. Enter the company phone number to work offline. Registration will retry on the next launch.",
+            ))
+            self.registration_offline_button.hide()
+            self.outage_phone.show()
+            self.outage_enter.show()
+            self.outage_phone.setFocus()
+        elif (runtime and safe not in {"contract_invalid", "client_not_configured"}
+              and runtime.usage_eligibility() == (True, "registration_pending")):
+            self.registration_offline_button.hide()
+            self.registration_title.setText(tr("รอลงทะเบียน", "Registration pending"))
+            self.registration_result_copy.setStyleSheet(text_styles.label("#334155"))
+            self.registration_result_copy.setText(tr(
+                "บันทึกการตั้งค่าแล้ว ใช้งานได้ฟรี ระบบจะลองลงทะเบียนใหม่เบื้องหลังทุกครั้งที่เปิดโปรแกรม",
+                "Setup saved. You can use the app for free. Registration will retry in the background at each launch.",
+            ))
+            self.continue_pending.show()
+
+    def _continue_pending_registration(self) -> None:
+        runtime = self.registration_runtime
+        if runtime is None or self.continue_pending.isHidden():
+            return
+        if runtime.usage_eligibility()[0]:
+            self._complete_registered_setup()
+        else:
+            snapshot = runtime.snapshot()
+            self._show_registration_failure(str(snapshot.get("support_code") or snapshot["status"]))
+
+    def _enter_outage_mode(self) -> None:
+        if self.outage_phone.isHidden():
+            return
+        runtime = self.registration_runtime
+        try:
+            outcome = runtime.activate_outage(self.outage_phone.text())
+        except Exception:
+            outcome = "save_failed"
+        finally:
+            self.outage_phone.clear()
+        if outcome == "outage_offline":
+            set_cfg("v52_registration_mode", "offline")
+            self.registration_status_label.setText(tr("โหมดฉุกเฉิน · ออฟไลน์", "Emergency offline mode"))
+            self._complete_registered_setup()
+            return
+        if outcome == "unavailable":
+            self.outage_phone.hide()
+            self.outage_enter.hide()
+            snapshot = runtime.snapshot()
+            if snapshot.get("status") == "registered":
+                self._registration_succeeded()
+            else:
+                self._show_registration_failure(str(snapshot.get("support_code") or snapshot["status"]))
+            return
+        self.registration_result_copy.setText({
+            "wrong_number": tr("เบอร์โทรบริษัทไม่ถูกต้อง กรุณาลองอีกครั้ง", "Incorrect company phone number. Try again."),
+            "busy": tr("กำลังตรวจสอบกับ Host กรุณารอสักครู่", "Checking with Host. Please wait."),
+        }.get(outcome, tr("บันทึกโหมดออฟไลน์ไม่ได้ กรุณาลองอีกครั้ง", "Could not save offline mode. Try again.")))
+        self.outage_phone.setFocus()
 
     def _retry_online_registration(self) -> None:
         self._start_online_registration()
@@ -2817,6 +3293,25 @@ class SetupWizardV5(QDialog):
 
             self.registration_runtime = V52RuntimeCoordinator(parent=self)
         return self.registration_runtime
+
+    def _open_emergency_mode(self) -> None:
+        from ui.emergency_dialog import EmergencyDialog
+        if self._registration_poll_timer is not None:
+            self._registration_poll_timer.stop()
+        self._registration_in_progress = False
+        runtime = self._registration_service()
+        dialog = EmergencyDialog(runtime, self)
+        self._emergency_dialog = dialog
+        def completed(result):
+            if result != QDialog.DialogCode.Accepted:
+                return
+            set_cfg('v52_registration_mode', 'offline')
+            self.registration_status_label.setText(tr('โหมดฉุกเฉิน · ออฟไลน์ถาวร', 'Emergency mode · permanent offline'))
+            if self._registration_dialog is not None:
+                self._registration_dialog.accept()
+            self.accept()
+        dialog.finished.connect(completed)
+        self._open_wizard_child(dialog)
 
     def _open_offline_registration(self) -> None:
         if not OFFLINE_ACTIVATION_ENABLED:

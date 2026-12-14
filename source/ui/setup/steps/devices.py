@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from i18n import tr
 from ui.setup.controls import SetupDeviceStatusDelegate
 from ui.styles import setup as setup_styles
 from ui.styles import text as text_styles
@@ -83,6 +84,17 @@ class DevicesStep(QWidget):
         self.scan_status.setStyleSheet(text_styles.label("#245268", background="#EEF6F9", padding="8px 10px"))
         self.scan_status.setAccessibleName("สถานะการค้นหาเครื่องพิมพ์")
         layout.addWidget(self.scan_status)
+
+        # Verification belongs to the selected rows; discovery progress has a
+        # separate lifetime and must never stand in for their readiness.
+        self.device_status_summary = QLabel(tr(
+            "ยังไม่ได้เลือกเครื่องพิมพ์ · เลือกเครื่องแล้วกดตรวจสอบเครื่องที่เลือก",
+            "No printers selected. Select printers, then choose Verify selected printers.",
+        ))
+        self.device_status_summary.setWordWrap(True)
+        self.device_status_summary.setStyleSheet(text_styles.label(C_TEXT2))
+        self.device_status_summary.setAccessibleName(tr("ผลตรวจเครื่องที่เลือก", "Selected printer verification"))
+        layout.addWidget(self.device_status_summary)
 
         self.scan_progress_bar = QProgressBar()
         self.scan_progress_bar.setRange(0, 1)

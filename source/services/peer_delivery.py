@@ -7,11 +7,11 @@ from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from threading import Lock
 
+from services.peer_billing_amendments import PeerBillingAmendments
 from services.peer_history_session import PeerHistorySession
 from services.peer_settings_transfer import PeerSettingsTransfer
-from services.peer_billing_amendments import PeerBillingAmendments
 from services.web_catchup import WebCatchup
-from services.web_observations import WebObservationStore, validate_event, MAX_PAGE_BYTES
+from services.web_observations import MAX_PAGE_BYTES, WebObservationStore, validate_event
 
 
 class PeerWebDelivery:
@@ -27,11 +27,13 @@ class PeerWebDelivery:
         if sum(len(document.encode('utf-8')) for document in documents) > MAX_PAGE_BYTES:
             raise ValueError('Oversized Web delivery')
         with self.history.store._connection(write=True) as conn:
-            for event, document in zip(events, documents):
+            for event, document in zip(events, documents, strict=False):
                 self.history._allowed(member, event)
+                self.history._admit(conn, member, event)
                 WebObservationStore._insert(conn, event, document)
             for event in events:
                 self.history._allowed(member, event)
+                self.history._admit(conn, member, event)
         return {'event_ids': [event['id'] for event in events], 'committed': True}
 
 

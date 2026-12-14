@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const apiTarget = process.env.KOMI_API_URL ?? "http://127.0.0.1:8766";
+const apiTarget = process.env.KOMI_V53_API_URL ?? "http://127.0.0.1:8873";
 const projectRoot = process.cwd();
 
 const nextConfig: NextConfig = {

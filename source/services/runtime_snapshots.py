@@ -5,6 +5,7 @@ from datetime import datetime
 from threading import RLock
 
 from komi_snmp_profiler.models import MeterReading, WebCounterValue
+from services.counter_evidence import require_consistent_counters
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class RuntimeDeviceSnapshot:
     serial: str = ''
     epoch_id: str = ''
     event_id: str = ''
+    host: str = ''
 
 
 class RuntimeSnapshotStore:
@@ -51,6 +53,7 @@ class RuntimeSnapshotStore:
 
     def update(self, slot: int, reading: MeterReading, *, serial='', epoch_id='', event_id='',
                preserve_newer=False) -> RuntimeDeviceSnapshot:
+        require_consistent_counters(reading)
         rows = tuple(RuntimeCounterRow.from_counter(counter) for counter in reading.counters)
         snapshot = RuntimeDeviceSnapshot(
             device_slot=slot,
@@ -59,9 +62,17 @@ class RuntimeSnapshotStore:
             web_rows=tuple(row for row in rows if row.subject_type is None),
             subject_rows=tuple(row for row in rows if row.subject_type is not None),
             serial=serial, epoch_id=epoch_id or '', event_id=event_id,
+            host=reading.host,
         )
         with self._lock:
             previous = self._snapshots.get(slot)
+            if serial and previous and (previous.serial, previous.epoch_id) == (serial, epoch_id or ''):
+                current_at = datetime.fromisoformat(snapshot.collected_at.replace('Z', '+00:00'))
+                previous_at = datetime.fromisoformat(previous.collected_at.replace('Z', '+00:00'))
+                current_at = current_at if current_at.tzinfo is not None else current_at.astimezone()
+                previous_at = previous_at if previous_at.tzinfo is not None else previous_at.astimezone()
+                if current_at < previous_at:
+                    return previous
             if preserve_newer and previous and (previous.serial, previous.epoch_id) == (serial, epoch_id or ''):
                 old = {(row.canonical_field, row.subject_type, row.subject_id): row.count
                        for row in previous.web_rows or previous.subject_rows}

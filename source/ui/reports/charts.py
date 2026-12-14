@@ -92,7 +92,9 @@ def render_chart(model: ChartModel) -> QChart:
         chart.addAxis(axis, Qt.AlignmentFlag.AlignBottom)
         chart.series()[0].attachAxis(axis)
     if model.estimated:
-        chart.setTitle(tr('วันที่ไม่มีข้อมูล Web แสดงค่าเฉลี่ยประมาณการ', 'Days without Web readings show estimated averages'))
+        title = (tr('* มีค่าเฉลี่ยประมาณการ', '* Includes an estimated average') if model.day_labels
+                 else tr('วันที่ไม่มีข้อมูล Web แสดงค่าเฉลี่ยประมาณการ', 'Days without Web readings show estimated averages'))
+        chart.setTitle(title)
     return chart
 
 

@@ -14,13 +14,16 @@ from database import get_db_path, report_read_database
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfigRepository
 from services.legacy_history_import import load_imported_legacy_history
+from services.legacy_readings import load_latest_readings
 from services.monthly_history import load_usage_history
 from services.raw_counter_history import load_raw_counter_history, load_usage_meter_baselines
+from services.report_account_print import print_columns
 from services.report_chart_models import build_report_chart_models
-from services.report_models import build_legacy_raw_tables, build_printer_rows, build_user_rows
+from services.report_models import build_legacy_raw_tables, build_printer_rows, build_user_rows, cooperate
 from services.report_period_policy import current_preview_period, validate_preview_period
 from services.report_public_users import build_public_user_rows
 from services.report_scope import report_slots
+from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.subject_history import SubjectDailyCacheStore, load_subject_history
 
@@ -99,6 +102,9 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
 
     checkpoint()
     slots = read("slots", lambda: tuple(report_slots()))
+    from services.report_source_consistency import ReportSourceAmbiguity, require_comparable_report_sources
+    if index != 4:
+        require_comparable_report_sources(slots, *map(date.fromisoformat, selected))
     monthly = read("monthly", lambda: tuple(load_usage_history(slots, granularity="monthly", cache=cache)))
     checkpoint()
     periods = sorted({key(record) for record in monthly}, reverse=True)
@@ -124,15 +130,24 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
         if record.period_start == start and record.period_end == end
     ), selected) if index in {0, 1} else ()
     checkpoint()
-    raw = read("raw", lambda: load_raw_counter_history(slots, period_start=start, period_end=end), selected) if index == 4 else ()
+    raw = ()
+    legacy_unverified = False
+    if index == 4:
+        try:
+            raw = read("raw", lambda: load_raw_counter_history(slots, period_start=start, period_end=end), selected)
+        except ReportSourceAmbiguity:
+            legacy_unverified = True
     checkpoint()
-    legacy = read("legacy", lambda: tuple(load_imported_legacy_history())) if index in {3, 4} else ()
+    legacy = read("legacy", lambda: tuple(load_imported_legacy_history())) if index == 3 else ()
     baselines = read("baselines", lambda: tuple(load_usage_meter_baselines(slots))) if index == 3 else ()
     devices = read("devices", lambda: tuple(repository.list(enabled_only=False)))
     category_costs = ()
+    category_costs_gross = ()
     if index == 1 and subjects:
         from services.report_excel_export import build_daily_category_costs
         category_costs = read("user_costs", lambda: build_daily_category_costs(daily), selected)
+        category_costs_gross = read("user_costs_gross", lambda: build_daily_category_costs(
+            daily, include_waste_adjustment=False), selected)
     models = {}
     if index in {0, 2}:
         models["printers"] = read("printer_model", lambda: build_printer_rows(selected_monthly or daily, devices), selected)
@@ -145,13 +160,28 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
             # thousands of temporary Counter rows in either snapshot cache.
             counters = (load_user_counter_history(slots, period_start=start, period_end=end, incremental=True)
                         if index == 1 and subjects else ())
-            return build_user_rows(subjects, counters, category_costs=category_costs, cancelled=cancelled)
-        models["users"] = read(("user_model", index), prepare_users, selected)
+            names = build_subject_name_index(subjects, counters,
+                checkpoint=lambda index: cooperate(cancelled, index))
+            users = build_user_rows(subjects, counters, category_costs=category_costs,
+                                    cancelled=cancelled, name_index=names)
+            # build_user_rows returns deeply immutable rows. Equal allocations
+            # have identical inputs; reuse them without repeating aggregation.
+            users_gross = users if category_costs_gross == category_costs else build_user_rows(
+                subjects, counters, category_costs=category_costs_gross, cancelled=cancelled, name_index=names)
+            return {
+                "users": users,
+                "users_gross": users_gross,
+            }
+        models.update(read(("user_model", index), prepare_users, selected))
     if index == 1:
+        models["account_print_columns"] = read("account_print_columns",
+            lambda: tuple(print_columns(devices, models["users"], selected)), selected)
         def prepare_public_users():
             return build_public_user_rows(daily, devices, subjects=subjects, cancelled=cancelled)
         models["public_users"] = read("public_user_model", prepare_public_users, selected)
     if index == 4:
+        models["legacy_latest"] = read("latest_readings", lambda: load_latest_readings(devices, cache, cancelled=cancelled))
+        models["legacy_unverified"] = legacy_unverified
         models["legacy_raw"] = read("raw_model", lambda: build_legacy_raw_tables(raw, devices, cancelled=cancelled), selected)
     checkpoint()
     last_sync = max((str(device.last_success_at) for device in devices if getattr(device, "last_success_at", None)), default=None)
@@ -159,6 +189,7 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
         records=selected_monthly or daily, daily_records=daily, usage_daily_records=usage_daily,
         chart_daily_records=chart_daily,
         monthly_records=monthly, subjects=subjects, devices=devices, legacy_history=legacy,
-        category_costs=category_costs, raw_counter_records=raw, usage_meter_baselines=baselines, period=selected, last_sync_at=last_sync,
+        category_costs=category_costs, category_costs_gross=category_costs_gross,
+        raw_counter_records=raw, usage_meter_baselines=baselines, period=selected, last_sync_at=last_sync,
         prepared_models=MappingProxyType(models),
     )))

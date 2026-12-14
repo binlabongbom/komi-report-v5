@@ -104,7 +104,9 @@ class _NoParserMatchDialog(QDialog):
 
         title = QLabel("ไม่พบ Parser ที่ตรงกับไฟล์นี้")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        f = QFont(); f.setPointSize(13); f.setBold(True)
+        f = QFont()
+        f.setPointSize(13)
+        f.setBold(True)
         title.setFont(f)
         lay.addWidget(title)
 
@@ -246,11 +248,14 @@ class PreviewDialog(QDialog):
         # ── ข้อมูลไฟล์
         d = self.parsed
         info_card = mk_preview_card()
-        il = QVBoxLayout(info_card); il.setContentsMargins(16,12,16,12); il.setSpacing(8)
+        il = QVBoxLayout(info_card)
+        il.setContentsMargins(16,12,16,12)
+        il.setSpacing(8)
 
         # Header: ชื่อ + Mode badge (Account/User)
         header_lay = QHBoxLayout()
-        header_lbl = QLabel("ข้อมูลจากไฟล์"); header_lbl.setFont(fnt(F_LG, True))
+        header_lbl = QLabel("ข้อมูลจากไฟล์")
+        header_lbl.setFont(fnt(F_LG, True))
         header_lay.addWidget(header_lbl)
         header_lay.addStretch()
 
@@ -321,12 +326,18 @@ class PreviewDialog(QDialog):
                 ("รวมทั้งหมด",   fn(sm.get("total",0)),                            C_GREEN,  True),
                 ("ค่าใช้จ่าย",   fmt_baht(cost),                                    C_GREEN,  True),
             ]
-        g = QGridLayout(); g.setSpacing(6)
+        g = QGridLayout()
+        g.setSpacing(6)
         for r, (lbl, val, col, bold) in enumerate(rows_info):
-            tl = QLabel(f"{lbl} :"); tl.setFont(fnt(F_MD)); tl.setStyleSheet(text_styles.label(C_TEXT3))
+            tl = QLabel(f"{lbl} :")
+            tl.setFont(fnt(F_MD))
+            tl.setStyleSheet(text_styles.label(C_TEXT3))
             tl.setFixedWidth(110)
-            vl = QLabel(val); vl.setFont(fnt(F_MD, bold)); vl.setStyleSheet(text_styles.label(col))
-            g.addWidget(tl, r, 0); g.addWidget(vl, r, 1)
+            vl = QLabel(val)
+            vl.setFont(fnt(F_MD, bold))
+            vl.setStyleSheet(text_styles.label(col))
+            g.addWidget(tl, r, 0)
+            g.addWidget(vl, r, 1)
         il.addLayout(g)
         lay.addWidget(info_card)
 
@@ -410,14 +421,16 @@ class PageImport(QWidget):
         lay.addWidget(sec_title("📥  นำเข้ารีพอร์ต"))
 
         # ── 3 Import Cards แถวบน
-        cr = QHBoxLayout(); cr.setSpacing(14)
+        cr = QHBoxLayout()
+        cr.setSpacing(14)
         for i in range(3):
             cr.addWidget(self._mk_import_card(i))
         lay.addLayout(cr)
         lay.addWidget(hline())
 
         # ── ประวัติการอัพโหลด (Activity Log)
-        act_hdr = QHBoxLayout(); act_hdr.setContentsMargins(0, 0, 0, 4)
+        act_hdr = QHBoxLayout()
+        act_hdr.setContentsMargins(0, 0, 0, 4)
         act_hdr.addWidget(sub_title("📋  ประวัติการอัพโหลดไฟล์"))
         act_hdr.addStretch()
         self.btn_edit_mode = QPushButton("✏️  แก้ไข")
@@ -511,31 +524,45 @@ class PageImport(QWidget):
 
         # Header
         hr = QHBoxLayout()
-        dot = QLabel("●"); dot.setFont(fnt(F_LG, True))
+        dot = QLabel("●")
+        dot.setFont(fnt(F_LG, True))
         dot.setStyleSheet(text_styles.label(color))
         name_l = QLabel(get_cfg(f"machine_name_{i}", SLOT_NAMES[i]))
         name_l.setFont(fnt(F_LG, True))
-        mode_l = QLabel(""); mode_l.setFont(fnt(F_SM, True))
+        mode_l = QLabel("")
+        mode_l.setFont(fnt(F_SM, True))
         mode_l.setStyleSheet(text_styles.label(color))
-        hr.addWidget(dot); hr.addWidget(name_l); hr.addStretch(); hr.addWidget(mode_l)
+        hr.addWidget(dot)
+        hr.addWidget(name_l)
+        hr.addStretch()
+        hr.addWidget(mode_l)
         lay.addLayout(hr)
 
-        mach_l = QLabel("—"); mach_l.setFont(fnt(F_LG, True))
+        mach_l = QLabel("—")
+        mach_l.setFont(fnt(F_LG, True))
         mach_l.setStyleSheet(text_styles.label(C_TEXT))
-        sn_l = QLabel(""); sn_l.setFont(fnt(F_SM, True))
+        sn_l = QLabel("")
+        sn_l.setFont(fnt(F_SM, True))
         sn_l.setStyleSheet(text_styles.label(C_TEXT))
-        date_l = QLabel(""); date_l.setFont(fnt(F_SM, True))
+        date_l = QLabel("")
+        date_l.setFont(fnt(F_SM, True))
         date_l.setStyleSheet(text_styles.label(C_TEXT))
-        lay.addWidget(mach_l); lay.addWidget(sn_l); lay.addWidget(date_l)
+        lay.addWidget(mach_l)
+        lay.addWidget(sn_l)
+        lay.addWidget(date_l)
         lay.addStretch()
 
         # ปุ่มนำเข้าและล้าง
-        br = QHBoxLayout(); br.setSpacing(8)
+        br = QHBoxLayout()
+        br.setSpacing(8)
         b_imp = btn("📥  นำเข้าไฟล์", "primary")
         b_imp.setStyleSheet(buttons_styles.dialog_action())
-        b_clr = btn("🗑", "danger"); b_clr.setFixedWidth(50); b_clr.setMinimumHeight(38)
+        b_clr = btn("🗑", "danger")
+        b_clr.setFixedWidth(50)
+        b_clr.setMinimumHeight(38)
         b_clr.setStyleSheet(devices_styles.IMPORT_B_CLR)
-        br.addWidget(b_imp); br.addWidget(b_clr)
+        br.addWidget(b_imp)
+        br.addWidget(b_clr)
         lay.addLayout(br)
 
         b_imp.clicked.connect(lambda _, s=i: self._import(s))
@@ -665,7 +692,8 @@ class PageImport(QWidget):
         if QMessageBox.question(self, "ยืนยัน", f"ล้างข้อมูล {mname}?") \
                 == QMessageBox.StandardButton.Yes:
             clear_slot(slot)
-            self.refresh(); self.changed.emit()
+            self.refresh()
+            self.changed.emit()
 
     def _set_drag_highlight(self, slot_index: int):
         """Highlight นาง drag destination ด้วย overlay + shade อื่นๆ"""
@@ -692,7 +720,7 @@ class PageImport(QWidget):
         if self._current_drag_card is None:
             return
 
-        for i, card_frame in enumerate(self._slot_widgets):
+        for card_frame in self._slot_widgets:
             # รีเซ็ต stylesheet เป็นค่าปกติ
             card_frame.setStyleSheet(devices_styles.IMPORT_CARD_FRAME)
             if hasattr(card_frame, '_overlay'):
@@ -824,7 +852,9 @@ class PageImport(QWidget):
 
             if not curr:
                 w["mach"].setText("— ยังไม่มีข้อมูล —")
-                w["sn"].setText(""); w["date"].setText(""); w["mode"].setText("")
+                w["sn"].setText("")
+                w["date"].setText("")
+                w["mode"].setText("")
                 continue
 
             w["mach"].setText(curr.get("machine_name", mname))
@@ -843,7 +873,8 @@ class PageImport(QWidget):
         self.tbl_activity.blockSignals(True)
         activities = get_activity_log()
         for act in activities:
-            r = self.tbl_activity.rowCount(); self.tbl_activity.insertRow(r)
+            r = self.tbl_activity.rowCount()
+            self.tbl_activity.insertRow(r)
             slot_name = get_cfg(f"machine_name_{act['slot']}", SLOT_NAMES[act["slot"]])
             vals = [
                 act["imported_at"],

@@ -1,10 +1,15 @@
 """Stale-safe review of closed-day manual amounts, preserving unsafe evidence."""
-from datetime import date
 import json
+from datetime import date
 
 from database import _open
-from services.billing_ledger import (_load_correction_source, _source_hash,
-    _approve_held_entry, _replace_entry, _reverse_entry)
+from services.billing_ledger import (
+    _approve_held_entry,
+    _load_correction_source,
+    _replace_entry,
+    _reverse_entry,
+    _source_hash,
+)
 from services.peer_change_events import notify_local_change
 
 

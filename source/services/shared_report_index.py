@@ -4,12 +4,12 @@ The journal remains the source of actual reads. This index keeps real first,
 maximum and last points per counter/day, not a second copy of every user reading.
 It is updated in the observation transaction and never changes issued reports.
 """
-from contextlib import closing
-from datetime import datetime
 import json
 import sqlite3
+from contextlib import closing
+from datetime import datetime
 
-from services.slot_meter_continuity import counter_key, counter_values, _fraction, _number, _encoded_number
+from services.slot_meter_continuity import _encoded_number, _fraction, _number, counter_key, counter_values
 
 
 def _json(value):
@@ -158,8 +158,8 @@ def backfill_batch(path, *, limit=32, include_archives=False):
     """Upgrade retained evidence off the UI thread; old archive files are opt-in."""
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError('Invalid report index batch')
-    from services.web_observations import WebObservationStore, validate_event
     from services.slot_epoch_store import SlotEpochStore
+    from services.web_observations import WebObservationStore, validate_event
     with closing(sqlite3.connect(path, timeout=30)) as conn, conn:
         conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('BEGIN IMMEDIATE')

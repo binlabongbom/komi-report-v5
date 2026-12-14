@@ -3,13 +3,13 @@
 Cold files remain immutable. Call inside the same transaction as ledger
 replacements, only in response to a requested historical recalculation.
 """
+import sqlite3
 from contextlib import closing
 from copy import deepcopy
 from datetime import date
-import sqlite3
 
 from services.billing_ledger import _source_hash
-from services.report_detail_archive import ReportDetailArchive, _billing_day, _json, _digest
+from services.report_detail_archive import ReportDetailArchive, _billing_day, _digest, _json
 
 MAX_ARCHIVES = 32
 MAX_DETAIL_BYTES = 64 * 1024 * 1024

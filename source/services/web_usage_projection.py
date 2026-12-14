@@ -4,12 +4,12 @@ An epoch must be supplied by the caller after slot/baseline review. This module
 does not infer resets, membership, price approval or monetary ledger postings.
 Calendar dates describe an allocation rule; they are not invented read events.
 """
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from fractions import Fraction
-import hashlib
-import json
 
 from services.billing_periods import billing_month_range
 from services.web_observations import validate_event
@@ -44,8 +44,17 @@ class UsageInterval:
 
     @property
     def remark(self):
+        return self.display_remark("th")
+
+    def display_remark(self, language):
         if not self.empty_days:
             return ""
+        if language == "en":
+            return (
+                f"Usage between {self.start.at:%d/%m/%Y %H:%M} and {self.end.at:%d/%m/%Y %H:%M} "
+                f"is posted to {self.allocation_day:%d/%m/%Y}. "
+                "The exact day of usage is unknown. The graph shows an average across days without Web readings."
+            )
         return (
             f"ยอดสะสมช่วงขาดการอ่าน: {self.start.at:%d/%m/%Y %H:%M}–{self.end.at:%d/%m/%Y %H:%M} "
             f"ลงวันที่ {self.allocation_day:%d/%m/%Y} ก่อนกลับมาอ่านได้ "
@@ -82,18 +91,19 @@ class CounterProjection:
     def total_usage(self):
         return sum((interval.amount for interval in self.intervals), Fraction())
 
-    def daily_graph(self):
+    def daily_graph(self, language="th"):
         """Replace gap allocation bars with estimates; never append both."""
         buckets = {}
         for interval in self.intervals:
             days = interval.empty_days or (interval.allocation_day,)
             amount = interval.amount / len(days)
+            remark = interval.display_remark(language)
             for day in days:
                 row = buckets.setdefault(day, [Fraction(), Fraction(), False, set()])
                 row[1 if interval.empty_days else 0] += amount
                 row[2] |= bool(interval.empty_days)
-                if interval.remark:
-                    row[3].add(interval.remark)
+                if remark:
+                    row[3].add(remark)
         return tuple(DailyUsagePoint(day, row[0], row[1], row[2], tuple(sorted(row[3])))
                      for day, row in sorted(buckets.items()))
 
@@ -182,7 +192,7 @@ def project_points(points, *, epoch_id, web_days, issues, billing_day, price_cha
     if opening_high is not None:
         high = max(high, opening_high)
     counter_review = False
-    for left, right in zip(points, points[1:]):
+    for left, right in zip(points, points[1:], strict=False):
         if right.value < high:
             counter_review = True
             issues.add("lower_counter_or_clock_conflict")

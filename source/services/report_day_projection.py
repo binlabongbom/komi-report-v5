@@ -6,11 +6,11 @@ changed days fetch source rows again. Archives remain verified by their ordinary
 reader, and amendments are applied before caching hot rows. The cache is private
 to this process and never persists serialized objects to disk.
 """
+import pickle
+import zlib
 from collections import OrderedDict, defaultdict
 from datetime import date, timedelta
-import pickle
 from threading import RLock
-import zlib
 
 from database import get_db_path, report_read_checkpoint
 
@@ -136,7 +136,7 @@ def iter_projected_days(conn, kind, query, parameters, columns, decoder, archive
                 report_read_checkpoint()
             pair = row[slot_index], row[day_index]
             ignored = excluded.get(pair)
-            if ignored and _key(kind, dict(zip(columns, row))) in ignored:
+            if ignored and _key(kind, dict(zip(columns, row, strict=False))) in ignored:
                 continue
             prepared[pair].append(decoder(row))
     for slot, day, key, signature, payload in selected:
@@ -145,7 +145,7 @@ def iter_projected_days(conn, kind, query, parameters, columns, decoder, archive
             records = DAY_PROJECTIONS.restore(payload)
         else:
             records = DAY_PROJECTIONS.read(key, signature,
-                                           lambda: prepared.pop((slot, day), ()))
+                                           lambda pair=(slot, day): prepared.pop(pair, ()))
         for record in records:
             yield record, None
     for item in archived:

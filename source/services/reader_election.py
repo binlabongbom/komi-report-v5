@@ -5,11 +5,11 @@ in charge; simultaneous starts and partition healing use a stable member order.
 This is availability-oriented election, not consensus: partitions may both read.
 Transport calls must have bounded timeouts and authenticate the responder.
 """
+import math
+import uuid
 from dataclasses import dataclass
 from threading import RLock
 from time import monotonic
-import math
-import uuid
 
 from services.reader_jobs import ReadScope, VerifiedReader, _text
 

@@ -4,6 +4,7 @@ from threading import Event
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication
+
 from database import get_db_path, report_read_database
 
 

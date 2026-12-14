@@ -16,6 +16,9 @@ from functools import lru_cache
 
 from database import _open
 from komi_snmp_profiler.models import MeterReading
+from komi_snmp_profiler.subject_identity import prefer_subject_name
+from services.counter_evidence import require_consistent_counters
+from services.observation_time import compare_observation_time, observation_stamp
 
 
 @dataclass(frozen=True)
@@ -225,10 +228,11 @@ class RawCounterHistoryStore:
         *,
         at: datetime | None = None,
     ) -> int:
+        require_consistent_counters(reading)
         stamp = at or datetime.fromisoformat(
             reading.collected_at.replace("Z", "+00:00")
         ).astimezone()
-        stamp_text = stamp.isoformat(timespec="seconds")
+        stamp_text = observation_stamp(stamp)
         day = stamp.date().isoformat()
         with _open() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -254,7 +258,7 @@ class RawCounterHistoryStore:
                     raise ValueError("Web counter must be finite and non-negative")
                 existing = connection.execute(
                     """SELECT closing_value,delta_value,reset_count,sample_count,
-                              last_success,counter_review_json
+                              last_success,counter_review_json,subject_name
                        FROM daily_raw_counter_records
                        WHERE device_slot=? AND record_date=? AND canonical_field=?
                          AND source_path=? AND subject_type=? AND subject_id=?
@@ -271,7 +275,7 @@ class RawCounterHistoryStore:
                 ).fetchone()
                 if existing is None:
                     previous_day = connection.execute(
-                        """SELECT closing_value,counter_review_json,last_success
+                        """SELECT closing_value,counter_review_json,last_success,subject_name
                            FROM daily_raw_counter_records
                            WHERE device_slot=? AND record_date<? AND canonical_field=?
                              AND source_path=? AND subject_type=? AND subject_id=?
@@ -290,6 +294,8 @@ class RawCounterHistoryStore:
                     ).fetchone()
                     opening = float(previous_day[0]) if previous_day else value
                     review = json.loads(previous_day[1]) if previous_day else None
+                    if subject_type and previous_day and value >= opening and not review:
+                        subject_name = prefer_subject_name(subject_id, previous_day[3], subject_name)
                     from services.slot_cache_bridge import raw_baseline_after_gap
                     resolved = raw_baseline_after_gap(epoch, counter, previous_day[2] if previous_day else None)
                     if resolved:
@@ -342,19 +348,19 @@ class RawCounterHistoryStore:
                     changed += 1
                     continue
 
-                closing, delta, resets, samples, last_success, review_json = existing
+                closing, delta, resets, samples, last_success, review_json, previous_name = existing
                 review = json.loads(review_json)
                 try:
-                    previous_stamp = datetime.fromisoformat(str(last_success))
-                    if previous_stamp.tzinfo is None:
-                        previous_stamp = previous_stamp.astimezone()
+                    ordering = compare_observation_time(stamp, str(last_success))
                 except (TypeError, ValueError):
-                    previous_stamp = stamp
-                if stamp < previous_stamp:
+                    ordering = 0
+                if ordering < 0:
                     continue
                 previous = float(closing)
-                if stamp == previous_stamp:
+                if ordering == 0:
                     continue
+                if subject_type and value >= previous and not review:
+                    subject_name = prefer_subject_name(subject_id, previous_name, subject_name)
                 if review:
                     next_delta = float(delta)
                     next_resets = int(resets)
@@ -450,6 +456,12 @@ def load_raw_counter_history(
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> tuple[RawCounterDailyRecord, ...]:
+    from services.report_source_consistency import require_comparable_report_sources
+    selected = slots
+    if selected is None:
+        with _open(commit=False) as connection:
+            selected = [row[0] for row in connection.execute('SELECT slot FROM devices')]
+    require_comparable_report_sources(selected, period_start, period_end)
     columns = ("device_slot", "record_date", "canonical_field", "label", "source_path",
         "subject_type", "subject_id", "subject_name", "opening_value", "closing_value", "delta_value",
         "reset_count", "sample_count", "first_success", "last_success", "source_name", "device_name_snapshot",

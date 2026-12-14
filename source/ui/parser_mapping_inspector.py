@@ -1,10 +1,6 @@
-"""Separate V5.2 window for inspecting and correcting counter mappings."""
+"""Separate window for inspecting and correcting counter mappings."""
 
 from __future__ import annotations
-from ui.styles import surfaces as surfaces_styles
-from ui.styles import buttons as buttons_styles
-from ui.styles import text as text_styles
-from services.support_diagnostics import with_diagnostic
 
 from collections.abc import Callable
 
@@ -23,6 +19,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from config import PACKAGE_VERSION
+from i18n import tr
+from services import collector_activation
 from services.device_config import DeviceConfigRepository
 from services.parser_mapping import (
     DEFAULT_TARGET,
@@ -31,6 +30,10 @@ from services.parser_mapping import (
     raw_counter_key,
 )
 from services.raw_counter_history import load_raw_counter_history
+from services.support_diagnostics import with_diagnostic
+from ui.styles import buttons as buttons_styles
+from ui.styles import surfaces as surfaces_styles
+from ui.styles import text as text_styles
 
 
 def _button(text: str, *, primary: bool = False) -> QPushButton:
@@ -50,13 +53,15 @@ class ParserMappingInspector(QDialog):
         parent=None,
         *,
         read_requested: Callable[[int], None] | None = None,
+        read_action_available: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("ตรวจสอบ Parser Mapping · KOMI Report V5.2")
+        self.setWindowTitle(tr("ตรวจการจับคู่ตัวนับ", "Review counter mappings") + f" (Parser Mapping) · KOMI Report V{PACKAGE_VERSION}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(1120, 700)
         self.setMinimumSize(900, 560)
         self._read_requested = read_requested
+        self._read_action_available = read_action_available
         self._repository = ParserMappingRepository()
         self._devices = ()
         self._rows: list[tuple[object, QComboBox]] = []
@@ -153,6 +158,7 @@ class ParserMappingInspector(QDialog):
         if device is None:
             self.device_detail.setText("ยังไม่มีเครื่องพิมพ์ที่ตั้งค่าไว้")
             self.status.setText("เพิ่มเครื่องพิมพ์จาก Setup Wizard ก่อนเปิดเครื่องมือนี้")
+            self.read_button.setEnabled(False)
             return
         serial = str(device.serial or "").strip()
         self.device_detail.setText(
@@ -200,8 +206,11 @@ class ParserMappingInspector(QDialog):
         latest = records[0].last_success if records else ""
         self.status.setText(
             f"พบ Raw Counter {len(records)} รายการ"
-            + (f" · อ่านล่าสุด {latest}" if latest else " · ยังไม่มีข้อมูล กรุณากดอ่าน / ทดสอบอีกครั้ง")
+            + (f" · อ่านล่าสุด {latest}" if latest else tr(" · ยังไม่มีผลอ่านจากเครื่อง", " · No device reading yet"))
         )
+        self.read_button.setEnabled(self._can_request_read())
+        if not self._can_request_read():
+            self.status.setText(self.status.text() + "\n" + self._read_unavailable_text())
 
     def _refresh_preview(self, row: int) -> None:
         if row >= len(self._rows):
@@ -223,11 +232,25 @@ class ParserMappingInspector(QDialog):
             combo.setCurrentIndex(combo.findData(DEFAULT_TARGET))
         self.status.setText("คืนค่าบนหน้าจอแล้ว · กดบันทึกและทดสอบเพื่อยืนยัน")
 
+    def _can_request_read(self) -> bool:
+        return bool(self._read_requested is not None and collector_activation.desktop_collection_permitted()
+                    and (self._read_action_available is None or self._read_action_available()))
+
+    @staticmethod
+    def _read_unavailable_text() -> str:
+        return tr("ยังเริ่มอ่านใหม่ไม่ได้ · ยังไม่ได้ขออ่านหรือบันทึกมิเตอร์รอบใหม่ · ตรวจเหตุผลที่สถานะการอ่าน",
+                  "A new read is unavailable. No new meter read or save was requested. Check reading status for the reason.")
+
     def _read_again(self) -> None:
+        if not self._can_request_read():
+            self.read_button.setEnabled(False)
+            self.status.setText(self._read_unavailable_text())
+            return
         device = self._current_device()
         if device is None or self._read_requested is None:
             return
-        self.status.setText("กำลังขออ่านข้อมูลใหม่… หน้าต่างนี้จะรีเฟรชอัตโนมัติ")
+        self.status.setText(tr("กำลังขออ่านข้อมูลใหม่… หน้าต่างนี้จะรีเฟรชอัตโนมัติ", "Requesting a new reading. This window will refresh automatically."))
+        self.read_button.setEnabled(False)
         self._read_requested(int(device.slot))
         QTimer.singleShot(1800, self.refresh)
 
@@ -247,6 +270,8 @@ class ParserMappingInspector(QDialog):
         self.status.setText(
             f"บันทึกแล้ว {changed} การเปลี่ยนแปลง · มีผลกับข้อมูลที่อ่านใหม่หลังจากนี้"
         )
-        if self._read_requested is not None:
+        if self._can_request_read():
             self._read_requested(int(device.slot))
             QTimer.singleShot(1800, self.refresh)
+        else:
+            self.status.setText(self.status.text() + "\n" + self._read_unavailable_text())

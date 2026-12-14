@@ -4,18 +4,18 @@ An authenticated adapter supplies publish/fetch. Both operate on immutable
 parsed observations, not HTML or databases. No configured provider means the
 legacy local collector is used; this module never invents LAN membership.
 """
+import hashlib
+import json
+import math
+import sqlite3
 from concurrent.futures import CancelledError
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
-import math
-import json
-import hashlib
-import sqlite3
 from threading import Lock
 from time import monotonic, sleep
 
-from komi_snmp_profiler.models import MeterReading, WebCounterValue, Confidence, WebAuthState
+from komi_snmp_profiler.models import Confidence, MeterReading, WebAuthState, WebCounterValue
 from services.web_observations import validate_event
 
 

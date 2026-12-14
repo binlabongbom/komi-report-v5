@@ -5,13 +5,13 @@ epoch(epoch_id), with bounded network timeouts. This module neither discovers
 members nor establishes TLS trust. It must be invoked by an explicit startup,
 reconnect or resume event, never a periodic settings poll.
 """
-from dataclasses import dataclass
 import threading
+from dataclasses import dataclass
 
 from services.slot_epoch_exchange import SlotEpochExchange
 from services.slot_meter_continuity import _json
 from services.web_catchup import WebCatchup
-from services.web_observations import validate_event, MAX_PAGE_BYTES
+from services.web_observations import MAX_PAGE_BYTES, validate_event
 
 
 class _BudgetReached(Exception):

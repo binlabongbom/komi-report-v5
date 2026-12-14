@@ -3,18 +3,17 @@
 Results are derived usage, not issued invoices. Immutable ledger/detail revisions
 take priority; overlapping closed days are never summed with this projection.
 """
-from dataclasses import dataclass
-from datetime import date, datetime
-from fractions import Fraction
 import hashlib
 import json
 from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
+from datetime import date, datetime
+from fractions import Fraction
 
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
 from services.slot_meter_continuity import _number
-from services.web_usage_projection import CounterPoint, project_points
-
+from services.web_usage_projection import CounterPoint, UsageInterval, project_points
 
 SHARED_REMARK = 'ข้อมูลจากหลักฐาน Web ที่ใช้ร่วมกัน'
 
@@ -41,6 +40,42 @@ class SharedCounterDay:
     covered_days: tuple[date, ...]
     billing_safe: bool
     estimated: bool = False
+    gaps: tuple[UsageInterval, ...] = ()
+
+
+def _settled_device_gaps(conn, slots):
+    bounds = {}
+    placeholders = ','.join('?' for _ in slots)
+    for slot, raw in conn.execute(f"""SELECT device_slot,
+            json_extract(attestation_json, '$.reconciliation.settled_meter_gap')
+        FROM billing_ledger
+        WHERE device_slot IN ({placeholders}) AND entry_kind='posting'
+          AND json_valid(attestation_json)""", slots):
+        if raw:
+            gap = json.loads(raw)
+            bounds.setdefault((slot, gap['epoch']), []).append((
+                datetime.fromisoformat(gap['start']), datetime.fromisoformat(gap['end']), gap['counters'],
+            ))
+    return bounds
+
+
+def _restore_settled_endpoints(by_time, gaps, field, issues):
+    if not by_time:
+        return ()
+    first, last = min(by_time), max(by_time)
+    covered = []
+    for start, end, counters in gaps:
+        pair = counters.get(field)
+        if pair is None or end < first or start > last:
+            continue
+        covered.append((start, end))
+        # A late sample may split an interval, including on the recovery day.
+        # Keep the original settlement boundary so only later usage remains.
+        for stamp, value in zip((start, end), pair, strict=False):
+            if stamp in by_time and by_time[stamp][0] != value:
+                issues.add('same_time_counter_conflict')
+            by_time.setdefault(stamp, (Fraction(value), set()))
+    return covered
 
 
 def load_shared_counter_days(conn, slots, *, start=None, end=None, kind='all', graph=False):
@@ -77,6 +112,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
     billing_day = effective_billing_day(cfg[0] if cfg else None)
     prices = {}
     result = []
+    settled_gaps = _settled_device_gaps(conn, slots) if kind == 'device' else {}
     for epoch_id, slot, raw_epoch, raw_issues in epochs:
         report_read_checkpoint()
         epoch = json.loads(raw_epoch)
@@ -169,6 +205,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
                         by_time[stamp] = (value, {p['id']})
                     elif value == previous[0]:
                         previous[1].add(p['id'])
+            covered = _restore_settled_endpoints(by_time, settled_gaps.get((slot, epoch_id), ()), field, issues)
             points = tuple(CounterPoint(at, value, tuple(sorted(ids))) for at, (value, ids) in sorted(by_time.items()))
             projection = project_points(points, epoch_id=epoch_id, web_days=web_days, issues=issues,
                 billing_day=billing_day, price_change_dates=changes,
@@ -177,10 +214,12 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
                                'price_dates': [d.isoformat() for d in changes]}, opening_high=high_before)
             daily = {}
             for interval in projection.intervals:
+                if any(left <= interval.start.at and interval.end.at <= right for left, right in covered):
+                    continue
                 allocation_days = interval.empty_days if graph and interval.empty_days else (interval.allocation_day,)
                 amount = interval.amount / len(allocation_days)
                 for day in allocation_days:
-                    bucket = daily.setdefault(day, [Fraction(), set(), set(), set(), False, set()])
+                    bucket = daily.setdefault(day, [Fraction(), set(), set(), set(), False, set(), []])
                     bucket[0] += amount
                     if interval.remark:
                         bucket[1].add(interval.remark)
@@ -188,11 +227,13 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
                     bucket[3].update(interval.start.evidence_ids + interval.end.evidence_ids)
                     bucket[4] |= bool(graph and interval.empty_days)
                     bucket[5].update((*interval.empty_days, interval.end.at.date()))
+                    if kind == 'device' and not graph and interval.empty_days:
+                        bucket[6].append(interval)
             # Include actual first readings even at zero usage; a used printer's
             # opening meter is a baseline, never a new usage charge.
             for day in details:
-                daily.setdefault(day, [Fraction(), set(), set(), set(), False, {day}])
-            for day, (amount, remarks, holds, evidence, estimated, covered) in sorted(daily.items()):
+                daily.setdefault(day, [Fraction(), set(), set(), set(), False, {day}, []])
+            for day, (amount, remarks, holds, evidence, estimated, covered_days, gaps) in sorted(daily.items()):
                 if (start is not None and day < start) or (end is not None and day > end):
                     continue
                 item = details.get(day)
@@ -207,7 +248,8 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
                     item['count'] if item else 0, item['first']['at'] if item else None,
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
-                    tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered)), billing_safe, estimated))
+                    tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered_days)),
+                    billing_safe, estimated, tuple(gaps)))
     return tuple(result)
 
 

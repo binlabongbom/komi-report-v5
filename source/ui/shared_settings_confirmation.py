@@ -1,10 +1,19 @@
 """User-facing review for settings shared with the other computers."""
+from contextlib import closing
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHeaderView, QLabel,
-    QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QHeaderView,
+    QLabel,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
 
+from database import get_db_path, read_only_connection
 from i18n import tr
 from services.sync_schedule import load_schedule_windows
 
@@ -36,7 +45,7 @@ def _display(key, value):
             return tr("ปิดการอ่านอัตโนมัติ", "Automatic reading disabled")
         days = [tr(th, en) for th, en in zip(
             ("จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."),
-            ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+            ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), strict=False,
         )]
         return "\n".join(
             f"{window.label}: {window.start:%H:%M}–{window.end:%H:%M} "
@@ -68,7 +77,14 @@ def setting_labels():
 class SharedSettingsConfirmation(QDialog):
     def __init__(self, preview, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(tr("ยืนยันการตั้งค่าร่วม", "Confirm shared settings"))
+        with closing(read_only_connection(getattr(preview, "database_path", None) or get_db_path())) as conn:
+            has_members = bool(conn.execute("""
+                SELECT 1 FROM lan_peer_members WHERE revoked=0
+                AND origin <> COALESCE((SELECT value FROM web_observation_state WHERE key='origin'), '')
+                LIMIT 1
+            """).fetchone())
+        self.setWindowTitle(tr("ยืนยันการตั้งค่าร่วม", "Confirm shared settings") if has_members else
+                            tr("ยืนยันการตั้งค่า", "Confirm settings"))
         if set(preview.changes) & {"sync_schedule_windows", "devices", "price_history"}:
             self.resize(980, 620)
         else:
@@ -83,7 +99,8 @@ class SharedSettingsConfirmation(QDialog):
             "The settings are then sent automatically to group members when connected. "
             "Offline members receive pending revisions after reconnecting. "
             "Check delivery in collaboration status.",
-        ))
+        ) if has_members else tr("เมื่อยืนยัน โปรแกรมจะบันทึกค่าที่แสดงด้านล่างและประวัติการแก้ไขบนคอมพิวเตอร์นี้",
+                                  "Confirm to save these settings and their change history on this computer."))
         notice.setWordWrap(True)
         layout.addWidget(notice)
         if getattr(preview, "remote_head", None) and not preview.changes:

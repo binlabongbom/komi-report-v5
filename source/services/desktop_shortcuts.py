@@ -126,8 +126,8 @@ def create_desktop_shortcuts(
 
     if platform_id == "darwin":
         items = (
-            ("KOMI Report V5.app", root / "Open KOMI Report V5.command"),
-            ("KOMI Report Web.app", root / "Open KOMI Report Web.command"),
+            ("KOMI Report V5.3.app", root / "Open KOMI Report V5.command"),
+            ("KOMI Report V5.3 Web.app", root / "Open KOMI Report Web.command"),
         )
         for filename, launcher in items:
             destination = target_desktop / filename
@@ -139,7 +139,12 @@ def create_desktop_shortcuts(
         candidates = (root / "runtime" / "pythonw.exe", root / ".venv" / "Scripts" / "pythonw.exe")
         python = next((path for path in candidates if path.is_file()), None)
         app_script = root / "source" / "app.py"
-        if python is not None and app_script.is_file():
+        frozen = getattr(sys, "frozen", False)
+        if frozen:
+            launcher = Path(sys.executable)
+            root = launcher.parent
+            desktop_args, web_args = "", "--open-web"
+        elif python is not None and app_script.is_file():
             launcher = python
             desktop_args = subprocess.list2cmdline([str(app_script)])
             web_args = subprocess.list2cmdline([str(app_script), "--open-web"])
@@ -149,17 +154,18 @@ def create_desktop_shortcuts(
                 raise FileNotFoundError(f"ไม่พบตัวเปิดโปรแกรม: {launcher}")
             desktop_args, web_args = "", "web"
         items = (
-            ("KOMI Report V5.lnk", desktop_args),
-            ("KOMI Report Web.lnk", web_args),
+            ("KOMI Report V5.3.lnk", desktop_args),
+            ("KOMI Report V5.3 Web.lnk", web_args),
         )
         for filename, arguments in items:
             destination = target_desktop / filename
-            _write_windows_link(destination, launcher, root / "source" / "Logo.ico", root, arguments)
+            icon = launcher if frozen else root / "source" / "Logo.ico"
+            _write_windows_link(destination, launcher, icon, root, arguments)
             created.append(destination)
     else:
         items = (
-            ("komi-report-v5.desktop", root / "Open KOMI Report V5 Linux.sh", "KOMI Report V5"),
-            ("komi-report-web.desktop", root / "Open KOMI Report Web Linux.sh", "KOMI Report Web"),
+            ("komi-report-v53.desktop", root / "Open KOMI Report V5 Linux.sh", "KOMI Report V5.3"),
+            ("komi-report-v53-web.desktop", root / "Open KOMI Report Web Linux.sh", "KOMI Report V5.3 Web"),
         )
         for filename, launcher, label in items:
             destination = target_desktop / filename

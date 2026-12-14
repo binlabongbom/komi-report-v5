@@ -1,15 +1,15 @@
 """Member roles and evidence times in Automation, without network refresh work."""
-from ui.styles import tables as tables_styles
-from ui.styles import text as text_styles
-from ui.resource_cleanup import close_executor_with
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QHeaderView
+from PyQt6.QtWidgets import QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
 from database import get_db_path
 from i18n import tr
-from services.reader_status import member_evidence, member_rows, display_time
+from services.reader_status import display_time, member_evidence, member_rows
+from ui.resource_cleanup import close_executor_with
+from ui.styles import tables as tables_styles
+from ui.styles import text as text_styles
 
 
 class StatusLinkLabel(QLabel):
@@ -49,17 +49,15 @@ class ReaderMembersPanel(QWidget):
         self._timer.timeout.connect(self.refresh)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 8, 0, 12)
-        title = QLabel(tr('สมาชิกคอมพิวเตอร์และสถานะการอ่าน', 'Computer members and reader roles'))
+        title = QLabel('สมาชิกคอมพิวเตอร์และสถานะการอ่าน')
         title.setStyleSheet(text_styles.label('#123262', font_weight='700'))
         layout.addWidget(title)
-        self.note = QLabel(tr('บทบาทที่ระบบเลือกล่าสุด · เวลาเชื่อมต่อแยกจากเวลาข้อมูลที่อ่านหรือยืนยันรับแล้ว',
-                              'Last selected roles · Connection time is separate from saved reading / acknowledged data time'))
+        self.note = QLabel('บทบาทที่ระบบเลือกล่าสุด · เวลาเชื่อมต่อแยกจากเวลาข้อมูลที่อ่านหรือยืนยันรับแล้ว')
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels([tr('คอมพิวเตอร์', 'Computer'), tr('บทบาท', 'Role'),
-            tr('เครื่องพิมพ์\nที่อ่าน / รับ', 'Printers\nread / received'),
-            tr('เชื่อมต่อสำเร็จ\nล่าสุด', 'Last successful\nconnection'), tr('ข้อมูลล่าสุด', 'Latest data')])
+        self.table.setHorizontalHeaderLabels(['คอมพิวเตอร์', 'บทบาท', 'เครื่องพิมพ์\nที่อ่าน / รับ',
+                                              'เชื่อมต่อสำเร็จ\nล่าสุด', 'ข้อมูลล่าสุด'])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.verticalHeader().hide()

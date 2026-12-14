@@ -38,6 +38,8 @@ from database import (
     get_price_snapshot,
     get_waste_paper_pct,
 )
+from i18n import tr
+from services.billing_periods import billing_month_range
 from services.support_diagnostics import with_diagnostic
 from tools.check_parser import load_profiles
 from ui.chart_lifecycle import replace_chart
@@ -177,7 +179,9 @@ class PageHistory(QWidget):
 
         # ── เลือกอุปกรณ์ (ปุ่มแยก) - ซ่อนในแท็บผู้ใช้งาน
         self.machine_selector_container = QWidget()
-        bar = QHBoxLayout(self.machine_selector_container); bar.setContentsMargins(0,0,0,0); bar.setSpacing(12)
+        bar = QHBoxLayout(self.machine_selector_container)
+        bar.setContentsMargins(0,0,0,0)
+        bar.setSpacing(12)
         bar.addWidget(QLabel("อุปกรณ์ที่แสดง:", font=fnt(F_LG)))
         self.slot_btns = {}
         for i in range(3):
@@ -191,7 +195,8 @@ class PageHistory(QWidget):
 
         bar.addStretch()
         self.lbl_info = QLabel("")
-        self.lbl_info.setFont(fnt(F_XS)); self.lbl_info.setStyleSheet(text_styles.label(C_TEXT3))
+        self.lbl_info.setFont(fnt(F_XS))
+        self.lbl_info.setStyleSheet(text_styles.label(C_TEXT3))
         bar.addWidget(self.lbl_info)
         lay.addWidget(self.machine_selector_container)
         self._current_slot = 0
@@ -332,7 +337,8 @@ class PageHistory(QWidget):
         lay.addWidget(_note_monthly)
 
         # ── Summary stat cards — 2×4 ──────────────────────────────
-        sc_grid = QGridLayout(); sc_grid.setSpacing(8)
+        sc_grid = QGridLayout()
+        sc_grid.setSpacing(8)
 
         # Col 0–1: Color/BW + Cost (compact, 2 rows)
         self.sc_m_total_color = StatCard("Color",    C_ORANGE, compact=True)
@@ -373,7 +379,8 @@ class PageHistory(QWidget):
         self._monthly_filter = key
         for k, b in self._monthly_filter_btns.items():
             b.setObjectName("btn_primary" if k == key else "btn_outline")
-            b.style().unpolish(b); b.style().polish(b)
+            b.style().unpolish(b)
+            b.style().polish(b)
         self._refresh_monthly(self._current_slot)
 
     def _set_waste_checkbox_text(self):
@@ -424,7 +431,7 @@ class PageHistory(QWidget):
                 if isinstance(data_json, str):
                     try:
                         data = json.loads(data_json)
-                    except:
+                    except json.JSONDecodeError:
                         continue
                 else:
                     data = data_json
@@ -486,8 +493,8 @@ class PageHistory(QWidget):
             bm = _rows[-1][2] if _rows else "—"
             headers += [
                 f"{mname}\nปัจจุบัน\n({d_curr})\nรอบบิล {bm}",
-                f"ครั้งก่อน",
-                f"ส่วนต่าง",
+                "ครั้งก่อน",
+                "ส่วนต่าง",
             ]
 
         tbl.setColumnCount(len(headers))
@@ -505,22 +512,32 @@ class PageHistory(QWidget):
             slot_data.append((curr, prev))
 
         def _get_val(data, key):
-            if data is None: return None
+            if data is None:
+                return None
             pc = data.get("paper_color", {})
             sm = data.get("summary", {})
-            if key == "grand_total":    return data.get("total_counter", 0)
-            if key == "total_color":    return sm.get("total_color", 0)
-            if key == "total_bw":       return sm.get("total_bw", 0)
-            if key == "a4_color":       return pc.get("a4_color", 0)
-            if key == "a4_bw":          return pc.get("a4_bw", 0)
-            if key == "a3_color":       return pc.get("a3_color", 0)
-            if key == "a3_bw":          return pc.get("a3_bw", 0)
+            if key == "grand_total":
+                return data.get("total_counter", 0)
+            if key == "total_color":
+                return sm.get("total_color", 0)
+            if key == "total_bw":
+                return sm.get("total_bw", 0)
+            if key == "a4_color":
+                return pc.get("a4_color", 0)
+            if key == "a4_bw":
+                return pc.get("a4_bw", 0)
+            if key == "a3_color":
+                return pc.get("a3_color", 0)
+            if key == "a3_bw":
+                return pc.get("a3_bw", 0)
             mt = data.get("meters", {})
-            if key == "color_meter":    return mt.get("color_meter", 0)
-            if key == "bw_meter":       return mt.get("bw_meter", 0)
+            if key == "color_meter":
+                return mt.get("color_meter", 0)
+            if key == "bw_meter":
+                return mt.get("bw_meter", 0)
             return 0
 
-        for r, (label, ck, pk, dk, is_header, col) in enumerate(rows_spec):
+        for r, (label, ck, pk, _dk, is_header, col) in enumerate(rows_spec):
             lbl_item = QTableWidgetItem(label)
             lbl_item.setFont(fnt(F_MD, is_header))
             lbl_item.setForeground(QColor("#000000" if is_header else col))
@@ -543,21 +560,21 @@ class PageHistory(QWidget):
 
                     c_item = QTableWidgetItem(fn(cv) if cv is not None else "—")
                     c_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    c_item.setFont(fnt(F_MD, True, True))
+                    c_item.setFont(fnt(F_MD, True))
                     c_item.setForeground(QColor(SLOT_COLORS[si]))
                     c_item.setFlags(c_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     tbl.setItem(r, base_col, c_item)
 
                     p_item = QTableWidgetItem(fn(pv) if pv is not None else "—")
                     p_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    p_item.setFont(fnt(F_MD, False, True))
+                    p_item.setFont(fnt(F_MD))
                     p_item.setForeground(QColor(C_TEXT3))
                     p_item.setFlags(p_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     tbl.setItem(r, base_col + 1, p_item)
 
                     d_item = QTableWidgetItem(fd(dv) if dv is not None else "—")
                     d_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    d_item.setFont(fnt(F_MD, True, True))
+                    d_item.setFont(fnt(F_MD, True))
                     d_item.setForeground(QColor(C_GREEN if dv and dv > 0 else C_TEXT2))
                     d_item.setFlags(d_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     tbl.setItem(r, base_col + 2, d_item)
@@ -634,7 +651,7 @@ class PageHistory(QWidget):
             md_slot = {}
             all_readings = get_all_readings(s)
             prev = None
-            for data_json, imp_at, billing_month, rec_id in all_readings:
+            for data_json, _imp_at, billing_month, rec_id in all_readings:
                 if isinstance(data_json, str):
                     try:
                         data = json.loads(data_json)
@@ -678,7 +695,7 @@ class PageHistory(QWidget):
                     md_slot[billing_month]["bw_meter"]    += mt.get("bw_meter", 0)
                 prev = data
             # Compute costs per month
-            for month, mdat in md_slot.items():
+            for _month, mdat in md_slot.items():
                 _a4c_p = _a4bw_p = _a3c_p = _a3bw_p = 0.0
                 # [V4.5] ใช้ snapshot ของ reading สุดท้ายของเดือน (ราคาที่ใช้จริงตอนสิ้นเดือน)
                 # — เดิมใช้ reading แรกซึ่งไม่สะท้อนราคาปัจจุบัน
@@ -751,8 +768,6 @@ class PageHistory(QWidget):
 
         # --- Update billing day label ---
         billing_day = get_billing_day()
-        _thai_mo = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
-                    "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
         self.lbl_billing_day.setText(
             f"📅  วันตัดรอบบิล: วันที่ {billing_day} ของทุกเดือน  "
             f"  (เช่น วันที่ {billing_day} ม.ค. ถึง วันที่ {billing_day} ก.พ. = รอบเดือน ก.พ.)")
@@ -760,16 +775,9 @@ class PageHistory(QWidget):
         def _fmt_billing_col(bm_str):
             try:
                 dt = datetime.strptime(bm_str, "%Y-%m")
-                mo_name = _thai_mo[dt.month - 1]
-                year_be = dt.year + 543
-                if dt.month == 1:
-                    prev_mo = datetime(dt.year - 1, 12, 1)
-                else:
-                    prev_mo = datetime(dt.year, dt.month - 1, 1)
-                start_lbl = f"{billing_day + 1} {_thai_mo[prev_mo.month - 1]}"
-                end_lbl   = f"{billing_day} {mo_name}"
-                return f"{mo_name} {year_be}\n({start_lbl} – {end_lbl})"
-            except Exception:
+                start, end = billing_month_range(dt.date(), billing_day)
+                return f"{end:%m/%Y}\n({start:%d/%m/%Y} – {end:%d/%m/%Y})"
+            except (TypeError, ValueError):
                 return bm_str
 
         # ─── Build dynamic headers with per-slot COL_SPEC ───────────────
@@ -830,7 +838,7 @@ class PageHistory(QWidget):
                 total_md["color_meter"]   += md.get("color_meter", 0)
                 total_md["bw_meter"]      += md.get("bw_meter", 0)
                 total_md["cost"]          += md.get("cost", 0.0)
-                for col_lbl, key in slot_specs[si]:
+                for _col_lbl, key in slot_specs[si]:
                     val = md.get(key, 0)
                     if key == "cost":
                         val = val * waste_factor
@@ -849,7 +857,7 @@ class PageHistory(QWidget):
 
             # กลุ่มข้อมูล "รวมทั้งหมด" (1+2+3) ขวาสุด
             total_fg = QColor(C_ACCENT)
-            for col_lbl, key in TOT_SPEC:
+            for _col_lbl, key in TOT_SPEC:
                 val = total_md.get(key, 0)
                 if key == "cost":
                     val = val * waste_factor
@@ -1280,8 +1288,6 @@ class PageHistory(QWidget):
     # ── Prepare graph data ────────────────────────────────────────────
     def _prepare_graph_data(self) -> dict:
         """เตรียมข้อมูลรายเดือนสำหรับวาดกราฟแท่ง (ทุก mode: summary/production/account)"""
-        thai_months = {1:"ม.ค.", 2:"ก.พ.", 3:"มี.ค.", 4:"เม.ย.", 5:"พ.ค.", 6:"มิ.ย.",
-                       7:"ก.ค.", 8:"ส.ค.", 9:"ก.ย.", 10:"ต.ค.", 11:"พ.ย.", 12:"ธ.ค."}
 
         # เก็บข้อมูลแต่ละเครื่อง แยกตามเดือน
         # slot_monthly[slot][billing_month] = {a4_color, a4_bw, a3_color, a3_bw, total, total_color, total_bw, users:{name:{color,bw,total}}}
@@ -1291,11 +1297,11 @@ class PageHistory(QWidget):
         for slot in range(3):
             all_readings = get_all_readings(slot)
             prev = None
-            for data_json, _, billing_month, rec_id in all_readings:
+            for data_json, _, billing_month, _rec_id in all_readings:
                 if isinstance(data_json, str):
                     try:
                         data = json.loads(data_json)
-                    except:
+                    except json.JSONDecodeError:
                         continue
                 else:
                     data = data_json
@@ -1417,12 +1423,12 @@ class PageHistory(QWidget):
         if not all_months and all_months_full:
             all_months = [all_months_full[-1]]  # Fallback
 
-        # สร้าง x_labels (ชื่อเดือนไทย)
+        # สร้าง x_labels (เดือน/ปี ค.ศ.)
         x_labels = []
         for m in all_months:
             try:
                 dt = datetime.strptime(m, "%Y-%m")
-                x_labels.append(f"{thai_months.get(dt.month, '')} {dt.year + 543}")
+                x_labels.append(f'{dt:%m/%Y}')
             except Exception:
                 x_labels.append(m)
 
@@ -1558,7 +1564,7 @@ class PageHistory(QWidget):
 
                     # เพิ่มค่าบน bar ถ้า checkbox ถูกเลือก
                     if hasattr(self, 'chk_show_values') and self.chk_show_values.isChecked():
-                        for x, y in zip(xs, ys):
+                        for x, y in zip(xs, ys, strict=True):
                             if y > 0:
                                 label_text = f"[{m_names[si]}] : {int(y):,} แผ่น"
                                 text = pg.TextItem(label_text, anchor=(0.5, 1.0))
@@ -2096,14 +2102,11 @@ class PageHistory(QWidget):
         """เติมข้อมูลลงใน combobox from/to เมื่อครั้งแรก"""
         if not self._available_months_for_filter:
             return
-        # เปลี่ยนชื่อเดือนให้เป็นภาษาไทย
-        thai_months = {1:"ม.ค.", 2:"ก.พ.", 3:"มี.ค.", 4:"เม.ย.", 5:"พ.ค.", 6:"มิ.ย.",
-                       7:"ก.ค.", 8:"ส.ค.", 9:"ก.ย.", 10:"ต.ค.", 11:"พ.ย.", 12:"ธ.ค."}
         thai_items = []
         for m in self._available_months_for_filter:
             try:
                 dt = datetime.strptime(m, "%Y-%m")
-                label = f"{thai_months.get(dt.month, '')} {dt.year + 543}  ({m})"
+                label = f'{dt:%m/%Y}'
             except Exception:
                 label = m
             thai_items.append((m, label))
@@ -2335,7 +2338,8 @@ class PageHistory(QWidget):
         self.tbl_users.setRowCount(0)
         n_cols = 17
         for _, rv in rows:
-            r = self.tbl_users.rowCount(); self.tbl_users.insertRow(r)
+            r = self.tbl_users.rowCount()
+            self.tbl_users.insertRow(r)
             is_total = (rv[0] == "รวมทั้งหมด")
             item0 = tbl_item(rv[0], Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             if is_total:
@@ -2346,11 +2350,20 @@ class PageHistory(QWidget):
                 v = rv[c]
                 color = None
                 bold = False
-                if c in (1, 2, 3, 6, 7): color = "#000000"; bold = True   # Total Counter/Color/BW/Print/Copy
-                elif c == 4:              color = "#7C3AED"; bold = True   # Meter สี → ม่วง
-                elif c == 5:              color = "#6B7280"; bold = True   # Meter ขาวดำ → เทา
-                elif 8 <= c <= 15:        color = "#6B7280"               # Print/Copy A4/A3 → เทา
-                elif c == 16:             color = "#6B7280"; bold = True  # ค่าใช้จ่าย → เทา
+                if c in (1, 2, 3, 6, 7):
+                    color = "#000000"
+                    bold = True   # Total Counter/Color/BW/Print/Copy
+                elif c == 4:
+                    color = "#7C3AED"
+                    bold = True   # Meter สี → ม่วง
+                elif c == 5:
+                    color = "#6B7280"
+                    bold = True   # Meter ขาวดำ → เทา
+                elif 8 <= c <= 15:
+                    color = "#6B7280"               # Print/Copy A4/A3 → เทา
+                elif c == 16:
+                    color = "#6B7280"
+                    bold = True  # ค่าใช้จ่าย → เทา
                 item = tbl_item(v, color=color, bold=(bold or is_total))
                 if is_total:
                     item.setBackground(QColor("#F1F5F9"))
@@ -2360,7 +2373,8 @@ class PageHistory(QWidget):
         """เติมข้อมูลลงตาราง Users — มุมมองแบ่งตามเครื่อง (14 คอลัมน์)"""
         self.tbl_users.setRowCount(0)
         for _, rv in rows:
-            r = self.tbl_users.rowCount(); self.tbl_users.insertRow(r)
+            r = self.tbl_users.rowCount()
+            self.tbl_users.insertRow(r)
             is_total = (rv[0] == "รวมทั้งหมด")
             item0 = tbl_item(rv[0], Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             if is_total:
@@ -2371,8 +2385,10 @@ class PageHistory(QWidget):
                 v = rv[c]
                 mi = (c - 1) // 3
                 color = SLOT_COLORS[mi] if v != "—" and c <= 9 else None
-                if c in (10, 11, 12): color = "#000000"  # รวมสี, รวมขาวดำ, รวมทั้งหมด → ดำ
-                if c == 13:           color = "#6B7280"  # ค่าใช้จ่าย → เทา
+                if c in (10, 11, 12):
+                    color = "#000000"  # รวมสี, รวมขาวดำ, รวมทั้งหมด → ดำ
+                if c == 13:
+                    color = "#6B7280"  # ค่าใช้จ่าย → เทา
                 item = tbl_item(v, color=color, bold=(c >= 10 or is_total), mono=(c == 13))
                 if is_total:
                     item.setBackground(QColor("#F1F5F9"))
@@ -2437,7 +2453,7 @@ class PageHistory(QWidget):
                 if isinstance(data_json, str):
                     try:
                         curr = json.loads(data_json)
-                    except:
+                    except json.JSONDecodeError:
                         continue
                 else:
                     curr = data_json
@@ -2634,7 +2650,8 @@ class PageHistory(QWidget):
                     v_ca4c, v_ca4b, v_ca3c, v_ca3b]
             rv = [name] + [fn(x) for x in vals] + [fmt_baht(cost)]
             self._users_rows_overview.append((v_total, rv))
-            for j, x in enumerate(vals): g[j] += x
+            for j, x in enumerate(vals):
+                g[j] += x
             g_cost += cost
 
         if has_public:
@@ -2671,7 +2688,8 @@ class PageHistory(QWidget):
                     v_ca4c, v_ca4b, v_ca3c, v_ca3b]
             rv = ["Public"] + [fn(x) for x in vals] + [fmt_baht(cost)]
             self._users_rows_overview.append((v_total, rv))
-            for j, x in enumerate(vals): g[j] += x
+            for j, x in enumerate(vals):
+                g[j] += x
             g_cost += cost
 
         if has_label_public:
@@ -2695,7 +2713,8 @@ class PageHistory(QWidget):
                     v_ca4c, v_ca4b, v_ca3c, v_ca3b]
             rv = ["Public (Label)"] + [fn(x) for x in vals] + [fmt_baht(cost)]
             self._users_rows_overview.append((v_total, rv))
-            for j, x in enumerate(vals): g[j] += x
+            for j, x in enumerate(vals):
+                g[j] += x
             g_cost += cost
 
         self._users_rows_overview.sort(key=lambda x: x[0], reverse=True)
@@ -2707,11 +2726,14 @@ class PageHistory(QWidget):
         # มุมมอง 2: แบ่งตามเครื่อง (By Machine)
         # ══════════════════════════════════════════════════════════
         self._users_rows_machine = []
-        gt_tc = gt_tb = gt_tt = 0; gt_cost = 0.0
+        gt_tc = gt_tb = gt_tt = 0
+        gt_cost = 0.0
         gt_slot = [[0, 0, 0] for _ in range(3)]
 
         for name, slots in sorted(user_map.items()):
-            rv = [name]; tc = tb = tt = 0; total_cost = 0.0
+            rv = [name]
+            tc = tb = tt = 0
+            total_cost = 0.0
             for i in range(3):
                 a = slots[i]
                 if isinstance(a, dict) and a:
@@ -2721,16 +2743,26 @@ class PageHistory(QWidget):
                     cost = calc_cost(a.get("color_a4",0), a.get("bw_a4",0),
                                      a.get("color_a3",0), a.get("bw_a3",0), i)
                     total_cost += cost
-                    rv += [fn(c), fn(b), fn(t)]; tc += c; tb += b; tt += t
-                    gt_slot[i][0] += c; gt_slot[i][1] += b; gt_slot[i][2] += t
+                    rv += [fn(c), fn(b), fn(t)]
+                    tc += c
+                    tb += b
+                    tt += t
+                    gt_slot[i][0] += c
+                    gt_slot[i][1] += b
+                    gt_slot[i][2] += t
                 else:
                     rv += ["—", "—", "—"]
             rv += [fn(tc), fn(tb), fn(tt), fmt_baht(total_cost)]
             self._users_rows_machine.append((tt, rv))
-            gt_tc += tc; gt_tb += tb; gt_tt += tt; gt_cost += total_cost
+            gt_tc += tc
+            gt_tb += tb
+            gt_tt += tt
+            gt_cost += total_cost
 
         if has_public:
-            rv = ["Public"]; tc = tb = tt = 0; total_cost = 0.0
+            rv = ["Public"]
+            tc = tb = tt = 0
+            total_cost = 0.0
             for i in range(3):
                 m = public_data[i]
                 if m["total"] > 0:
@@ -2743,16 +2775,26 @@ class PageHistory(QWidget):
                     else:
                         cost = calc_cost(m["a4c"], m["a4bw"], m["a3c"], m["a3bw"], i)
                     total_cost += cost
-                    rv += [fn(c), fn(b), fn(t)]; tc += c; tb += b; tt += t
-                    gt_slot[i][0] += c; gt_slot[i][1] += b; gt_slot[i][2] += t
+                    rv += [fn(c), fn(b), fn(t)]
+                    tc += c
+                    tb += b
+                    tt += t
+                    gt_slot[i][0] += c
+                    gt_slot[i][1] += b
+                    gt_slot[i][2] += t
                 else:
                     rv += ["—", "—", "—"]
             rv += [fn(tc), fn(tb), fn(tt), fmt_baht(total_cost)]
             self._users_rows_machine.append((tt, rv))
-            gt_tc += tc; gt_tb += tb; gt_tt += tt; gt_cost += total_cost
+            gt_tc += tc
+            gt_tb += tb
+            gt_tt += tt
+            gt_cost += total_cost
 
         if has_label_public:
-            rv = ["Public (Label)"]; tc = tb = tt = 0; total_cost = 0.0
+            rv = ["Public (Label)"]
+            tc = tb = tt = 0
+            total_cost = 0.0
             for i in range(3):
                 m = label_public_data[i]
                 if m["total"] > 0:
@@ -2762,13 +2804,21 @@ class PageHistory(QWidget):
                     cost = (m["meter_color"] * get_price("a4_color", i) +
                             m["meter_bw"]    * get_price("a4_bw",    i))
                     total_cost += cost
-                    rv += [fn(c), fn(b), fn(t)]; tc += c; tb += b; tt += t
-                    gt_slot[i][0] += c; gt_slot[i][1] += b; gt_slot[i][2] += t
+                    rv += [fn(c), fn(b), fn(t)]
+                    tc += c
+                    tb += b
+                    tt += t
+                    gt_slot[i][0] += c
+                    gt_slot[i][1] += b
+                    gt_slot[i][2] += t
                 else:
                     rv += ["—", "—", "—"]
             rv += [fn(tc), fn(tb), fn(tt), fmt_baht(total_cost)]
             self._users_rows_machine.append((tt, rv))
-            gt_tc += tc; gt_tb += tb; gt_tt += tt; gt_cost += total_cost
+            gt_tc += tc
+            gt_tb += tb
+            gt_tt += tt
+            gt_cost += total_cost
 
         self._users_rows_machine.sort(key=lambda x: x[0], reverse=True)
         # แถว Total
@@ -2786,38 +2836,39 @@ class PageHistory(QWidget):
     def _export_to_excel(self, table: QTableWidget, default_name: str):
         """ส่งออกข้อมูลใน QTableWidget ปัจจุบันเป็นไฟล์ Excel"""
         if table.rowCount() == 0:
-            QMessageBox.warning(self, "ไม่มีข้อมูล", "ตารางไม่มีข้อมูลสำหรับส่งออก")
+            QMessageBox.warning(self, tr("ไม่มีข้อมูล", "No data"), tr("ตารางไม่มีข้อมูลสำหรับส่งออก", "The table is empty"))
             return
 
         path, _ = QFileDialog.getSaveFileName(
-            self, "บันทึกเป็นไฟล์ Excel", f"{default_name}.xlsx", "Excel Files (*.xlsx);;All Files (*)"
+            self, tr("บันทึกเป็นไฟล์ Excel", "Save Excel workbook"), f"{default_name}.xlsx", "Excel Files (*.xlsx);;All Files (*)"
         )
-        if not path: return
+        if not path:
+            return
 
         try:
             # Keep the large Excel dependency off the interactive startup path.
             import openpyxl
             from openpyxl.styles import Alignment, Font
 
+            from services.report_excel_export import BODY_FONT, EXCEL_AMOUNT, EXCEL_COUNT, EXCEL_FONT, _set_cell_value
+
             wb = openpyxl.Workbook()
             ws = wb.active
-            ws.title = "Report"
+            ws.title = tr("รายงาน", "Report")
 
             # Header
             headers = []
             for c in range(table.columnCount()):
                 it = table.horizontalHeaderItem(c)
                 headers.append(it.text().replace('\n', ' ') if it else "")
-            ws.append(headers)
 
             for col in range(1, len(headers)+1):
-                cell = ws.cell(row=1, column=col)
-                cell.font = Font(bold=True)
+                cell = _set_cell_value(ws, 1, col, headers[col - 1])
+                cell.font = Font(name=EXCEL_FONT, bold=True)
                 cell.alignment = Alignment(horizontal='center', vertical='center')
 
             # Data
             for r in range(table.rowCount()):
-                row_data = []
                 for c in range(table.columnCount()):
                     it = table.item(r, c)
                     val = it.text() if it else ""
@@ -2825,15 +2876,22 @@ class PageHistory(QWidget):
                     clean_val = val.replace(',', '').replace('฿', '').strip()
                     # ตัด leading +/- สำหรับเช็ค isdigit, แต่ keep ค่าเดิมตอน float()
                     test_val = clean_val.lstrip('+-').replace('.', '', 1)
-                    if clean_val and test_val.isdigit() and val != "—":
+                    if c > 0 and clean_val and test_val.isdigit() and val != "—":
                         try:
                             val = float(clean_val)
-                            if val.is_integer(): val = int(val)
-                        except: pass
-                    row_data.append(val)
-                ws.append(row_data)
+                            if val.is_integer():
+                                val = int(val)
+                        except ValueError:
+                            pass
+                    cell = _set_cell_value(ws, r + 2, c + 1, val)
+                    cell.font = BODY_FONT
+                    if isinstance(val, (int, float)):
+                        is_money = "฿" in it.text() or any(term in headers[c].casefold() for term in ("฿", "บาท", "cost", "thb"))
+                        cell.number_format = EXCEL_AMOUNT if is_money or isinstance(val, float) else EXCEL_COUNT
 
             wb.save(path)
-            QMessageBox.information(self, "สำเร็จ", "ส่งออกไฟล์ Excel เรียบร้อยแล้ว")
+            QMessageBox.information(self, tr("สำเร็จ", "Export complete"), tr("ส่งออกไฟล์ Excel เรียบร้อยแล้ว", "Excel workbook saved"))
         except Exception as e:
-            QMessageBox.critical(self, "ข้อผิดพลาด", with_diagnostic(f"ไม่สามารถบันทึกไฟล์ได้:\n{e}", e, "ข้อผิดพลาด"))
+            title = tr("ข้อผิดพลาด", "Export failed")
+            message = tr("ไม่สามารถบันทึกไฟล์ได้", "Could not save the workbook")
+            QMessageBox.critical(self, title, with_diagnostic(f"{message}\n{e}", e, title))

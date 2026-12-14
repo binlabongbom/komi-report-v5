@@ -231,7 +231,7 @@ class PageManual(QWidget):
             if not sections or (only_english is not None and english != only_english):
                 continue
             for section_index, (section, (indexes, _thai_captions), section_captions) in enumerate(zip(
-                sections, groups, captions,
+                sections, groups, captions, strict=False,
             )):
                 if only_index is not None and section_index != only_index:
                     continue
@@ -583,7 +583,7 @@ class PageManual(QWidget):
                     self._step(3, "Discover or add printers manually, then select and verify up to three devices."),
                     self._step(4, "Set A4/A3 Color and B&W prices, billing-cycle end day and waste-paper discount."),
                     self._step(5, "Review and save. Online Registration completes before the main window opens."),
-                    self._tip("If Online Registration cannot connect, the Wizard offers the Offline License flow."),
+                    self._tip("If Online registration cannot complete, choose Emergency mode. Export the device request, send it to your authorized issuer, and import the signed grant on the same installation."),
                 ]),
                 ("Additional computer setup", [
                     self._txt("An additional desktop can review the company configuration offered by an authorized computer on the same LAN.", bold=True),
@@ -601,6 +601,7 @@ class PageManual(QWidget):
                 ("Device information", [
                     self._txt("Each device card shows model, serial number, Total Meter, available toner, paper-tray status and raw counters."),
                     self._txt("Closing the window may keep KOMI Report running in System Tray. Choose Exit to stop the application completely."),
+                    self._txt("If no system tray is available, closing the window asks whether to keep running or quit. Keep running cancels closing; quitting stops collection, so meter usage cannot be separated for the closed interval."),
                 ]),
             ]),
             self._english_manual_section("Reports", [
@@ -632,7 +633,7 @@ class PageManual(QWidget):
                     self._step(1, "Online Registration is the normal first-run mode."),
                     self._step(2, "Status and aggregate Total Meter are scheduled approximately every six hours."),
                     self._step(3, "The Host marks a missing Desktop connection only after three days; this is not a printer-failure claim."),
-                    self._step(4, "Offline License stops Registration, Status and Meter telemetry without deleting local reports."),
+                    self._step(4, "Emergency mode stops Registration, Status and Meter telemetry without deleting local reports."),
                 ]),
                 ("Computers and recovery", [
                     self._txt("Primary and Secondary desktops can run together and continue serving the same read-only Web Report on the LAN."),
@@ -665,7 +666,7 @@ class PageManual(QWidget):
             self._step(2, "เมื่อลงทะเบียนแล้ว โปรแกรมส่งสถานะโดยประมาณทุก 6 ชั่วโมง พร้อม Total Meter รวมของเครื่องที่เลือก"),
             self._step(3, "Host จะแจ้งการขาดการเชื่อมต่อเมื่อไม่ได้รับข้อมูลเกิน 3 วัน โดยไม่สรุปว่าเครื่องพิมพ์เสีย"),
             self._step(4, "กรณีไม่มี Internet ให้ส่งออก .komirequest และนำเข้า .komilicense ที่ได้รับจากผู้ดูแล"),
-            self._tip("Offline License ปิดการส่ง Registration, Status และ Meter แต่ไม่ลบฐานข้อมูลหรือรายงานในเครื่อง"),
+            self._tip("โหมดฉุกเฉินเปิดใช้งานออฟไลน์ถาวรและหยุดส่ง Registration, Status และ Meter โดยเก็บข้อมูลในเครื่อง"),
         ]))
         self._manual_diagram_cards = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self._manual_diagram_cards.setSpacing(14)
@@ -769,7 +770,7 @@ class PageManual(QWidget):
             self._txt("ค่าเริ่มต้นเมื่อกดปิดหน้าต่าง โปรแกรมยังทำงานต่อใน System Tray เพื่ออ่านข้อมูลตามเวลา", bold=True),
             self._step(1, "ต้องการเปิดหน้าต่างอีกครั้ง ให้คลิกไอคอน KOMI Report ใน System Tray"),
             self._step(2, "ต้องการหยุดโปรแกรมจริง ให้เลือก Exit / ออกจากโปรแกรมจากเมนู System Tray"),
-            self._step(3, "ปรับพฤติกรรมนี้ได้ใน Settings → การตั้งค่าขั้นสูง → โปรแกรม Log และการบำรุงรักษา"),
+            self._step(3, "หากไม่มี System Tray การปิดหน้าต่างจะแสดงคำเตือน เลือกเปิดทำงานต่อเพื่อยกเลิกการปิด หรือปิดโปรแกรมเพื่อหยุดจริง ระหว่างปิดจะไม่สามารถแยกมิเตอร์ได้"),
             self._tip("ก่อน Backup, Restore หรือลบ Database ควร Exit โปรแกรมให้หยุดสนิท"),
         ]))
 
@@ -803,15 +804,15 @@ class PageManual(QWidget):
             self._tip("การรับค่าเริ่มต้นไม่คัดลอกตัวตนของอีกคอม ตรวจสถานะการเชื่อมสมาชิกและคิว Sync ในการตั้งค่าเครือข่าย"),
         ]))
 
-        lay.addWidget(self._card("ลงทะเบียนก่อนเปิดโปรแกรม", [
-            self._step(1, "หลังคลิก [บันทึกและเปิดโปรแกรม] ระบบจะลงทะเบียน Online และแสดงสถานะรอผล"),
-            self._step(2, "เมื่อลงทะเบียนสำเร็จจะแสดงเครื่องหมายถูก แล้วเปิดหน้าหลักอัตโนมัติ"),
-            self._step(3, "ถ้าเชื่อมต่อ Host ไม่ได้ ให้เลือก [ลงทะเบียน Offline] เพื่อส่งออก Request และนำเข้า License ที่ได้รับ"),
-            self._tip("Offline License จะหยุดการส่ง Registration, Status และ Meter แต่ข้อมูลรายงานในเครื่องยังทำงานตามปกติ"),
+        lay.addWidget(self._card("การลงทะเบียนเพื่อเก็บสถิติ", [
+            self._step(1, "KOMI Report ใช้งานฟรี เมื่อบันทึกการตั้งค่า ระบบจะลงทะเบียนตามประกาศข้อมูลการลงทะเบียน"),
+            self._step(2, "หากติดต่อ Host ไม่ได้ตอนตั้งค่าครั้งแรก ให้กรอกเบอร์โทรบริษัทเพื่อใช้งานออฟไลน์"),
+            self._step(3, "หากยังลงทะเบียนไม่สำเร็จ ระบบจะลองใหม่เบื้องหลังทุกครั้งที่เปิดโปรแกรม คุณทำงานต่อได้ระหว่างรอ"),
+            self._tip("ตรวจสถานะได้ที่ ตั้งค่า > ทั่วไป เมื่อลงทะเบียนสำเร็จแล้ว ระบบจะใช้รหัสติดตั้งเดิมและหยุดลองลงทะเบียนซ้ำ"),
         ]))
 
         lay.addWidget(self._card("ตรวจผลครั้งแรก", [
-            self._step(1, "เปิดเมนูอุปกรณ์ แล้วกด [อ่านข้อมูลตอนนี้]"),
+            self._step(1, "เปิดเมนูอุปกรณ์ แล้วกด [อ่านจากเครื่อง]"),
             self._step(2, "ตรวจชื่อรุ่น, Serial, Total Meter, หมึก, ถาดกระดาษ และ Counter จากเครื่องจริง"),
             self._step(3, "ถ้าข้อมูลไม่อัปเดต ให้เปิด Settings → สถานะและประวัติ"),
             self._tip("สถานะ Online เพียงอย่างเดียวไม่ยืนยันว่าข้อมูล Meter ครบ ต้องตรวจ Total Meter และเวลาอ่านล่าสุดด้วย"),
@@ -896,7 +897,7 @@ class PageManual(QWidget):
             self._step(1, "เครื่องพิมพ์และราคา — เพิ่มหรือเปลี่ยนเครื่อง 1–3 เครื่อง และแก้ราคาต่อหน้า"),
             self._step(2, "รอบบิล — วันสิ้นสุดรอบบิลและเปอร์เซ็นต์กระดาษเสีย"),
             self._step(3, "การอ่านข้อมูลอัตโนมัติ — เปิดพร้อมระบบและตารางเวลาที่แนะนำ"),
-            self._step(4, "การลงทะเบียน — ดูสถานะล่าสุด ลองส่งอีกครั้ง หรือใช้ Offline License"),
+            self._step(4, "การลงทะเบียน — ดูสถานะล่าสุด ลองส่งอีกครั้ง หรือเปิดโหมดฉุกเฉิน"),
             self._tip("หน้า Settings ไม่มีรหัสผ่าน แต่คำสั่งที่ลบหรือเขียนทับข้อมูลยังต้องยืนยัน"),
         ]))
 

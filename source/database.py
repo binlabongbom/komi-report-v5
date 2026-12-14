@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -63,6 +62,7 @@ def _clear_read_caches(slot: int | None = None):
 
 
 _USAGE_RESET_TABLES = (
+    "activity_timeline",
     "peer_billing_deliveries",
     "report_detail_revisions",
     "report_revision_subject_periods",
@@ -111,6 +111,7 @@ _USAGE_RESET_SEQUENCES = (
 )
 
 _FACTORY_RESET_TABLES = (
+    "activity_timeline",
     'lan_evidence_origins',
     'lan_peer_members',
     'lan_peer_group',
@@ -217,7 +218,8 @@ def _ensure_first_run_setting_defaults(connection: sqlite3.Connection) -> None:
 def set_db_path(path: Path):
     """เปลี่ยน path ของ database (ต้องเรียกก่อน init_db)"""
     global _db_path, _cfg_cache
-    _db_path = Path(path)
+    from services.side_by_side import plain_path
+    _db_path = plain_path(path)
     _cfg_cache = None
     _clear_read_caches()
 
@@ -271,14 +273,15 @@ def report_read_components():
     return _report_read_components.get()
 
 
-def copy_database_for_first_run(destination: Path) -> Path:
+def copy_database_for_first_run(destination: Path, *, snapshot_source: Path | None = None) -> Path:
     """Create a verified SQLite copy at a new first-run destination.
 
     The active database remains untouched. Existing destination files are
     rejected so choosing a creation path can never overwrite customer data.
     """
-    source = Path(_db_path).expanduser().resolve(strict=False)
-    target = Path(destination).expanduser().resolve(strict=False)
+    from services.side_by_side import plain_path, publish_new_database, require_owned_database
+    source = require_owned_database(Path(snapshot_source or _db_path).expanduser())
+    target = plain_path(Path(destination).expanduser())
     if source == target:
         return target
     if not source.is_file():
@@ -304,8 +307,7 @@ def copy_database_for_first_run(destination: Path) -> Path:
                 raise sqlite3.DatabaseError("Database copy failed integrity check")
         from tools.db_recovery import copy_referenced_archives
         copy_referenced_archives(temporary_path, source.parent, target.parent)
-        os.link(temporary_path, target)
-        temporary_path.unlink()
+        publish_new_database(temporary_path, target)
     except Exception:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
@@ -331,7 +333,8 @@ def _conn():
     conn = sqlite3.connect(_db_path, timeout=30)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    # Make a committed posting durable before the UI confirms a successful read.
+    conn.execute("PRAGMA synchronous = FULL")
     conn.execute("PRAGMA temp_store = MEMORY")
     return conn
 
@@ -394,15 +397,23 @@ def _date_to_iso(date_str: str) -> str:
     return ""
 
 
-def init_db():
+def init_db(*, _inactive_copy_sha256=None):
     """
     [V4.5] สร้าง/อัปเกรด database — ใช้ transaction + PRAGMA user_version
     รองรับ: DB ใหม่ (สร้างเปล่า) และ DB เก่า v1.x → v4.x (migration อัตโนมัติ)
     Schema version: 9; additive migrations are recorded in schema_migrations.
     """
+    from services.maintenance_admission import require_writer_admission
+    require_writer_admission(_db_path)
+    from services.side_by_side import require_inactive_copy, require_owned_database
+    if _inactive_copy_sha256 is None:
+        require_owned_database(_db_path, create=True)
+    else:
+        require_inactive_copy(_db_path, digest=_inactive_copy_sha256)
+    new_empty_namespace = Path(_db_path).stat().st_size == 0
     before_version = schema_version(_db_path)
     require_supported_schema_version(before_version)
-    backup_path = backup_before_migration(_db_path, from_version=before_version)
+    backup_path = None if new_empty_namespace else backup_before_migration(_db_path, from_version=before_version)
     if backup_path:
         log.info("database backup created before migration: %s", backup_path)
     with _open() as c:
@@ -494,6 +505,13 @@ def init_db():
             new_value   TEXT,
             changed_at  TEXT
         )""")
+        # Local diagnostics only. No account names, credentials or raw reports.
+        c.execute("""CREATE TABLE IF NOT EXISTS activity_timeline(
+            at_utc TEXT NOT NULL, kind TEXT NOT NULL, slot INTEGER,
+            serial TEXT NOT NULL DEFAULT '', printer TEXT NOT NULL DEFAULT '',
+            amount INTEGER
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_activity_time ON activity_timeline(at_utc)")
 
         # [V4.5] indexes สำหรับ query ที่ใช้บ่อย
         c.execute("CREATE INDEX IF NOT EXISTS idx_readings_slot_id ON readings(slot, id DESC)")
@@ -523,6 +541,26 @@ def init_db():
             last_error        TEXT NOT NULL DEFAULT '',
             last_total        INTEGER,
             updated_at        TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS account_print_snapshots(
+            slot INTEGER NOT NULL,
+            host TEXT NOT NULL,
+            serial TEXT NOT NULL,
+            observed_at TEXT NOT NULL,
+            counts_json TEXT NOT NULL,
+            track_print_json TEXT,
+            web_json TEXT,
+            web_epoch_id TEXT,
+            PRIMARY KEY (slot, host, serial, observed_at)
+        )""")
+        account_columns = {row[1] for row in c.execute("PRAGMA table_info(account_print_snapshots)")}
+        for column in ("web_json", "web_epoch_id", "track_print_json"):
+            if column not in account_columns:
+                c.execute(f"ALTER TABLE account_print_snapshots ADD COLUMN {column} TEXT")
+        c.execute("""CREATE TABLE IF NOT EXISTS synced_printer_status(
+            slot INTEGER NOT NULL, host TEXT NOT NULL, serial TEXT NOT NULL,
+            epoch_id TEXT, observed_at TEXT NOT NULL, status_json TEXT NOT NULL,
+            PRIMARY KEY (slot, host, serial)
         )""")
         c.execute("""CREATE TABLE IF NOT EXISTS daily_meter_records(
             id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -632,6 +670,7 @@ def init_db():
         _ensure_first_run_setting_defaults(c)
 
         applied = apply_migrations(c)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_observation_saved ON web_observations(recorded_at)")
         validate_current_schema(c)
         if applied:
             log.info("database migrations applied: %s", applied)
@@ -683,7 +722,10 @@ def set_cfg(key: str, value: str):
             or key.startswith("machine_type_")
             or key.startswith("multiplier_")
             or key.startswith("parser_")
-            or key in {"billing_day", "waste_paper_pct", "db_path"}
+            or key in {"billing_day", "waste_paper_pct", "db_path", "sync_schedule_windows",
+                       "snmp_interval_minutes", "web_interval_minutes", "peak_web_interval_minutes",
+                       "work_start", "work_end", "log_retention_days", "close_to_tray",
+                       "web_service_enabled", "autostart_enabled", "ui_language", "v52_registration_mode"}
         )
         with _open() as c:
             c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value))
@@ -753,6 +795,8 @@ def set_settings_password(plain: str) -> None:
     if not plain:
         raise ValueError("password cannot be empty")
     set_cfg("settings_password", _hash_pwd(plain))
+    from services.activity_timeline import record_event
+    record_event("password")
 
 
 # ══════════════════════════════════════════════════════════
@@ -861,7 +905,8 @@ def get_last_two(slot: int):
         rows = c.execute(
             "SELECT data_json FROM readings WHERE slot=? ORDER BY id DESC LIMIT 2", (slot,)
         ).fetchall()
-    if not rows: return None, None
+    if not rows:
+        return None, None
     return json.loads(rows[0][0]), (json.loads(rows[1][0]) if len(rows)>1 else None)
 
 def get_all_readings(slot: int) -> list:
@@ -909,7 +954,8 @@ def get_monthly_summary(slot: int) -> dict:
         pc = data.get("paper_color",{})
         mt = data.get("meters", {})
         if prev_data:
-            psm = prev_data.get("summary",{}); ppc = prev_data.get("paper_color",{})
+            psm = prev_data.get("summary",{})
+            ppc = prev_data.get("paper_color",{})
             pmt = prev_data.get("meters", {})
             m["a4_color"]    += max(0, pc.get("a4_color",0)    - ppc.get("a4_color",0))
             m["a4_bw"]       += max(0, pc.get("a4_bw",0)       - ppc.get("a4_bw",0))
@@ -1329,7 +1375,7 @@ def get_activity_log(limit: int = 200) -> list:
                          (limit,)).fetchall()
     keys = ["id", "slot", "machine_name", "serial",
             "file_name", "read_date", "imported_at", "billing_month", "parser_name"]
-    return [dict(zip(keys, r)) for r in rows]
+    return [dict(zip(keys, r, strict=False)) for r in rows]
 
 
 def get_month_top_users(billing_month: str) -> list:

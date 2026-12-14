@@ -4,27 +4,30 @@ The installation team handles undiscoverable groups. A company name/broadcast
 is not authority; persistent source permission and a pinned TLS connection are.
 No Host contract, registration privilege or printer secret is changed here.
 """
-from contextlib import closing
-from dataclasses import dataclass, field
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from database import get_db_path, config_write_transaction
-from services.peer_membership import PeerMembership, _json, _unbase, _text
+from database import config_write_transaction, get_db_path
+from services.installation_identity import load_or_create_installation_identity
+from services.peer_contacts import PeerContactExchange
+from services.peer_membership import PeerMembership, _json, _text, _unbase
 from services.peer_settings_history import SettingsHistory
 from services.peer_setup_application import PeerSetupApplication
-from services.peer_transport_factory import local_membership, PeerTransportFactory
 from services.peer_sync_authorization import (
-    open_pairing_window, consume_pairing_token, enrollment_grant, PeerSyncAuthorizationError,
+    PeerSyncAuthorizationError,
+    consume_pairing_token,
+    enrollment_grant,
+    open_pairing_window,
 )
+from services.peer_transport_factory import PeerTransportFactory, local_membership
+from services.registration_vault import SessionRegistrationSecretStore, platform_registration_secret_store
 from services.slot_epoch_exchange import SlotEpochExchange
-from services.peer_contacts import PeerContactExchange
-from services.registration_vault import platform_registration_secret_store, SessionRegistrationSecretStore
-from services.installation_identity import load_or_create_installation_identity
 
 ROUTE = '/api/v3/peer/enrollment'
 MAX_BYTES = 8 * 1024 * 1024
@@ -46,7 +49,7 @@ def _connect(path):
 def _state(conn):
     digest = hashlib.sha256()
     for table in TABLES:
-        rows = sorted((_json(list(row)) for row in conn.execute(f'SELECT * FROM {table}')))
+        rows = sorted(_json(list(row)) for row in conn.execute(f'SELECT * FROM {table}'))
         digest.update(_json([table, rows]).encode())
     return digest.hexdigest()
 
@@ -62,8 +65,8 @@ def _fresh(conn):
 
 def prepare_enrollment_source(access, *, runtime_root=None, host=None, port=37853):
     """Prepare reviewed source data under the installation's persistent policy."""
-    from services.lan_tls import discover_primary_lan_ip
     from runtime_config import RUNTIME_SETTINGS
+    from services.lan_tls import discover_primary_lan_ip
     path = access.path
     from services.initial_slot_baselines import ensure_initial_slot_baselines
     ensure_initial_slot_baselines(path)
@@ -108,7 +111,8 @@ class EnrollmentSource:
         if operation == 'begin':
             if set(data) != {'member_id', 'public_key'}:
                 raise ValueError('Invalid enrollment identity')
-            _text(data['member_id']); _unbase(data['public_key'], 32)
+            _text(data['member_id'])
+            _unbase(data['public_key'], 32)
             if data['member_id'] == access.member_id:
                 raise PermissionError('Cannot enroll a copy of the source installation')
             # The app/agent enables persistent joining at startup. Bootstrap
@@ -190,6 +194,7 @@ class EnrollmentPreview:
     def snapshot(self):
         """Compatibility view for the existing Wizard; history stays complete."""
         from datetime import date
+
         from services.secondary_setup import SECONDARY_SETUP_CONTRACT
         devices = []
         for device in self.payload['devices']:
@@ -260,8 +265,9 @@ class EnrollmentPreview:
 def prepare_enrollment(request, *, vault=None, runtime_root=None, host=None, port=37853, cancelled=lambda: False):
     """Fetch and verify into a temporary local DB; live setup stays untouched."""
     from concurrent.futures import CancelledError
-    from services.lan_tls import discover_primary_lan_ip
+
     from runtime_config import RUNTIME_SETTINGS
+    from services.lan_tls import discover_primary_lan_ip
     def call(operation, data):
         if cancelled():
             raise CancelledError()

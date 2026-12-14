@@ -1,7 +1,7 @@
 """Identify days whose meter opening is governed by an accepted group epoch."""
 
-from datetime import date, datetime
 import json
+from datetime import date, datetime
 
 
 def group_epoch_covers_day(conn, slot: int, day: date) -> bool:

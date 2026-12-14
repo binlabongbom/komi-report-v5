@@ -10,26 +10,41 @@ check_parser.py  —  เครื่องมือปรับแต่ง Par
   python tools/check_parser.py
 """
 
-import sys
 import json
+import sys
 from pathlib import Path
 
-
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFont
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem,
-    QLineEdit, QComboBox, QFileDialog, QMessageBox,
-    QFrame, QScrollArea, QHeaderView, QAbstractItemView,
-    QSizePolicy, QCheckBox, QStackedWidget,
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSize, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QDragEnterEvent, QDropEvent
 
 # ── เพิ่ม path โปรแกรมหลัก ──────────────────────────────
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from services.support_diagnostics import with_diagnostic
-
 import config as cfg
+from services.support_diagnostics import with_diagnostic
 
 # ════════════════════════════════════════════════════════════
 # CONSTANTS
@@ -1181,7 +1196,7 @@ class ParserEditorWindow(QMainWindow):
             existing_key = col_to_key.get(i, "")
             bg = QColor(f"{cfg.C_ACCENT}18") if existing_key else None
 
-            def _cell(text, color=None, bold=False, center=False, col_idx=None):
+            def _cell(text, color=None, bold=False, center=False, *, bg=bg):
                 it = QTableWidgetItem(text)
                 it.setForeground(QColor(color or cfg.C_TEXT))
                 if bold:
@@ -1244,7 +1259,7 @@ class ParserEditorWindow(QMainWindow):
                     if cmb.itemData(j) == existing_key:
                         cmb.setCurrentIndex(j)
                         break
-                cmb.currentIndexChanged.connect(lambda idx, r=i: self._on_db_field_changed(r, mult_cmb))
+                cmb.currentIndexChanged.connect(lambda idx, r=i, mult=mult_cmb: self._on_db_field_changed(r, mult))
                 self.tbl_cols.setCellWidget(i, 5, cmb)
 
             else:
@@ -1300,7 +1315,7 @@ class ParserEditorWindow(QMainWindow):
                     if cmb.itemData(j) == existing_key:
                         cmb.setCurrentIndex(j)
                         break
-                cmb.currentIndexChanged.connect(lambda idx, r=i: self._on_db_field_changed(r, mult_cmb))
+                cmb.currentIndexChanged.connect(lambda idx, r=i, mult=mult_cmb: self._on_db_field_changed(r, mult))
                 self.tbl_cols.setCellWidget(i, 6, cmb)
 
     def _on_db_field_changed(self, row: int, mult_cmb):

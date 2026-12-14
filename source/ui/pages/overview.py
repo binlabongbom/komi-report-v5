@@ -1,27 +1,40 @@
 """Overview UI; owns its widgets and their lifecycle."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 
-from PyQt6.QtCharts import QBarCategoryAxis, QChart, QChartView, QLineSeries, QValueAxis
-from PyQt6.QtCore import QMargins, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QDesktopServices, QPainter, QPen
+from PyQt6.QtCharts import (
+    QBarCategoryAxis,
+    QBarSet,
+    QCategoryAxis,
+    QChart,
+    QChartView,
+    QHorizontalBarSeries,
+    QLineSeries,
+    QValueAxis,
+)
+from PyQt6.QtCore import QMargins, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
-    QBoxLayout,
     QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
+    QLayout,
     QSizePolicy,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
 
-from i18n import ENGLISH, apply_language, get_language, tr
+from i18n import apply_language, tr
+from services import collector_activation
+from services.reader_status import display_time
 from services.summary_service import build_overview_summary
 from ui.chart_lifecycle import replace_chart
+from ui.common_dialogs import pinned_counter_label
 from ui.components.metric_card import MetricCard
 from ui.components.toner_bar import TonerBar
 from ui.styles import devices as devices_styles
@@ -44,6 +57,7 @@ from ui.styles.tokens import (
     C_TONER_M,
     C_TONER_Y,
     F_2XL,
+    F_LG,
     F_MD,
     F_SM,
     F_XL,
@@ -64,45 +78,93 @@ class _OverviewMetricCard(MetricCard):
         super().__init__(title, object_prefix="overview_metric", accent=accent, parent=parent)
         # Preserve the existing public attribute used by overview refreshes.
         self.lbl_diff = self.lbl_detail
-        self.setFixedHeight(56)
-        layout = QHBoxLayout(self)
-        # Keep long currency values and their context fully visible at the
-        # supported 1024 px minimum window size.
-        layout.setContentsMargins(14, 5, 14, 5)
-        layout.setSpacing(8)
-        left = QWidget()
-        left.setObjectName("overview_metric_content")
-        left.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        left.setMinimumWidth(0)
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(1)
-        self.lbl_title.setFont(fnt(F_XL, True))
-        self.lbl_val.setFont(fnt(F_2XL, True))
-        self.lbl_diff.setFont(fnt(F_MD))
+        self.setFixedHeight(54)
+        layout = QGridLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(0)
+        self.lbl_title.setFont(fnt(F_MD, True))
+        self.lbl_diff.setFont(fnt(F_XS))
         self.lbl_diff.setWordWrap(False)
         self.lbl_diff.setStyleSheet(text_styles.label(C_TEXT2))
-        left_layout.addWidget(self.lbl_title)
-        left_layout.addWidget(self.lbl_diff)
-        layout.addWidget(left, 1)
-        layout.addWidget(self.lbl_val)
+        layout.addWidget(self.lbl_title, 0, 0)
+        layout.addWidget(self.lbl_val, 0, 1)
+        layout.addWidget(self.lbl_diff, 1, 0, 1, 2)
+        layout.setColumnStretch(0, 1)
 
 
     def set_metric(self, value: object, detail: str = "", *, available: bool = True) -> None:
         self.lbl_val.setText(fn(value) if available else "—")
-        self._set_detail(detail if available else "ไม่มี Counter แยกประเภท")
+        self._set_detail(detail if available else tr("ไม่มี Counter แยกประเภท", "No counter breakdown"))
 
 
 class _OverviewTonerBar(TonerBar):
     """Overview geometry and compatibility name for the shared toner track."""
 
-    def __init__(self, key: str, value: object, color: str, parent=None):
+    def __init__(self, key: str, value: object, color: str, *, height: int):
         super().__init__(
-            key, value, color, parent,
-            object_name="overview_toner_bar", height=32,
-            minimum_width=46, maximum_width=76, preferred_width=150,
+            key, value, color,
+            object_name="overview_toner_bar", height=height,
+            minimum_width=52, preferred_width=74,
             background=C_CARD,
         )
+
+
+class _OverviewPrinterRow(QFrame):
+    """Keep live status and toner readable before fitting optional detail rows."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("overview_printer_row_v2")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.grid = QGridLayout(self)
+        self.grid.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.grid.setContentsMargins(10, 5, 10, 6)
+        self.grid.setHorizontalSpacing(8)
+        self.grid.setVerticalSpacing(4)
+        self.grid.setColumnStretch(0, 1)
+        self._inline = False
+
+    def set_content(self, name, status, toner, readings, pinned):
+        self.name_label, self.status_label = name, status
+        self.toner, self.readings, self.pinned = toner, readings, pinned
+        self.grid.addWidget(name, 0, 0)
+        self.grid.addWidget(status, 0, 1)
+        self.grid.addWidget(toner, 1, 0, 1, 2)
+        self.grid.addWidget(readings, 2, 0, 1, 2)
+        if pinned:
+            self.grid.addWidget(pinned, 3, 0, 1, 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_details()
+
+    def fit_details(self):
+        if not hasattr(self, "readings"):
+            return
+        inset = 1 if self.height() < 62 else 5
+        self.grid.setContentsMargins(10, inset, 10, inset + 1)
+        area = self.contentsRect().marginsRemoved(self.grid.contentsMargins())
+        gap = self.grid.verticalSpacing()
+        top = max(self.name_label.sizeHint().height(), self.status_label.sizeHint().height())
+        available = area.height() - top - self.toner.sizeHint().height() - gap
+        inline = area.width() >= 480 and available < 0
+        if inline != self._inline:
+            self._inline = inline
+            if inline:
+                self.grid.addWidget(self.status_label, 0, 2)
+                self.grid.addWidget(self.toner, 0, 1)
+            else:
+                self.grid.addWidget(self.status_label, 0, 1)
+                self.grid.addWidget(self.toner, 1, 0, 1, 2)
+            self.grid.setColumnStretch(1, 2 if inline else 0)
+        if self.pinned:
+            needed = self.pinned.sizeHint().height() + gap
+            self.pinned.setVisible(available >= needed)
+            available -= needed
+        required = self.readings.layout().heightForWidth(area.width())
+        self.readings.setVisible(self.allow_readings and available >= required + gap)
+        self.grid.activate()
 
 
 class PageOverviewV2(QWidget):
@@ -117,12 +179,16 @@ class PageOverviewV2(QWidget):
         ("ทั้งหมด", "all"),
     )
 
-    def __init__(self, get_data, parent=None):
+    def __init__(self, get_data=None, parent=None, *, read_action_available: Callable[[], bool] | None = None):
         super().__init__(parent)
         self.get_data = get_data
+        self._read_action_available = read_action_available
         self._ov_filter = "day"
         self._trend: dict = {}
-        self._overview_compact = True
+        self._overview_columns = 0
+        self._roomy_overview = False
+        self._show_printer_readings = False
+        self._selected_counter_by_slot = {}
         from ui.background_read import LatestRead
         self.summary_reader = LatestRead(self)
         self.summary_reader.ready.connect(self._apply_summary)
@@ -148,33 +214,40 @@ class PageOverviewV2(QWidget):
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
+        # Let the page reach its compact breakpoint even while both panels are visible.
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         layout.setContentsMargins(
             PAGE_OVERVIEW_MARGIN_L, PAGE_OVERVIEW_MARGIN_T,
             PAGE_OVERVIEW_MARGIN_R, PAGE_OVERVIEW_MARGIN_B,
         )
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
-        header = QHBoxLayout()
+        self._overview_header = QGridLayout()
+        self._overview_header.setHorizontalSpacing(8)
+        self._overview_header.setVerticalSpacing(4)
         self._overview_title = sec_title("ภาพรวม")
         self._overview_title.setFont(fnt(F_2XL, True))
-        header.addWidget(self._overview_title)
-        header.addStretch()
-        self._ov_filter_btns: dict[str, QPushButton] = {}
-        self._chart_filter_btns: dict[str, QPushButton] = {}
+        self._overview_header.addWidget(self._overview_title, 0, 0)
+        self._overview_header.setColumnStretch(0, 1)
         self.period_combo = self._period_combo()
-        header.addWidget(self.period_combo)
-        layout.addLayout(header)
+        self._overview_header.addWidget(self.period_combo, 0, 1)
+        layout.addLayout(self._overview_header)
 
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
         self.overview_status = QLabel("")
         self.overview_status.setObjectName("overview_status_line")
         self.overview_status.setWordWrap(True)
-        layout.addWidget(self.overview_status)
+        status_row.addWidget(self.overview_status, 1)
         self.overview_retry = btn(tr("ลองโหลดอีกครั้ง", "Retry loading"), "outline")
         self.overview_retry.clicked.connect(self.refresh)
         self.overview_retry.hide()
-        layout.addWidget(self.overview_retry, 0, Qt.AlignmentFlag.AlignLeft)
+        status_row.addWidget(self.overview_retry)
 
-        recovery_actions = QHBoxLayout()
+        self._overview_actions = QWidget()
+        recovery_actions = QHBoxLayout(self._overview_actions)
+        recovery_actions.setContentsMargins(0, 0, 0, 0)
         recovery_actions.setSpacing(8)
         self.btn_sync_now = btn("อ่านข้อมูลล่าสุด", "primary", self)
         self.btn_sync_now.setAccessibleName("อ่านข้อมูลล่าสุดจากเครื่องพิมพ์ทุกเครื่อง")
@@ -184,21 +257,22 @@ class PageOverviewV2(QWidget):
         self.btn_open_sync_log.clicked.connect(self.sync_log_requested.emit)
         recovery_actions.addWidget(self.btn_sync_now)
         recovery_actions.addWidget(self.btn_open_sync_log)
-        recovery_actions.addStretch()
-        layout.addLayout(recovery_actions)
+        self._overview_header.addWidget(self._overview_actions, 0, 2)
 
         self.read_feedback = QLabel('')
         self.read_feedback.setWordWrap(True)
-        self.read_feedback.setStyleSheet(text_styles.label('#245268', padding='4px 0'))
+        self.read_feedback.setFont(fnt(F_XS))
+        self.read_feedback.setStyleSheet(text_styles.label('#245268'))
         self.read_feedback.hide()
-        layout.addWidget(self.read_feedback)
+        status_row.addWidget(self.read_feedback, 1)
+        layout.addLayout(status_row)
 
         self.summary_strip = QFrame()
         self.summary_strip.setObjectName("overview_kpi_panel")
         kpi = QGridLayout(self.summary_strip)
-        kpi.setContentsMargins(12, 12, 12, 12)
-        kpi.setHorizontalSpacing(12)
-        kpi.setVerticalSpacing(10)
+        kpi.setContentsMargins(8, 8, 8, 8)
+        kpi.setHorizontalSpacing(8)
+        kpi.setVerticalSpacing(6)
         self.card_color_print = _OverviewMetricCard("พิมพ์สี", accent=C_ACCENT)
         self.card_bw_print = _OverviewMetricCard("พิมพ์ขาวดำ", accent=C_TEXT)
         self.card_color_copy = _OverviewMetricCard("สำเนาสี", accent=C_ORANGE)
@@ -207,45 +281,32 @@ class PageOverviewV2(QWidget):
         self.card_total_cost = _OverviewMetricCard("ค่าใช้จ่ายรวม", accent=C_GREEN)
         self._summary_grid = kpi
         self._summary_cards = (
-            (0, 0, self.card_color_print),
-            (0, 1, self.card_bw_print),
-            (0, 2, self.card_total_usage),
-            (0, 3, self.card_color_copy),
-            (0, 4, self.card_bw_copy),
-            (0, 5, self.card_total_cost),
+            self.card_color_print, self.card_bw_print, self.card_total_usage,
+            self.card_color_copy, self.card_bw_copy, self.card_total_cost,
         )
-        for row, column, widget in self._summary_cards:
-            kpi.addWidget(widget, row, column)
-        for column in range(6):
-            kpi.setColumnStretch(column, 1)
         self.stat_cards = [
             self.card_total_usage, self.card_color_print,
             self.card_bw_print, self.card_total_cost,
         ]
         layout.addWidget(self.summary_strip)
 
-        section_header = QHBoxLayout()
-        section_header.addWidget(sub_title("สถานะเครื่องพิมพ์"))
-        section_header.addStretch()
-        layout.addLayout(section_header)
-
-        printer_card = QFrame()
-        printer_card.setObjectName("overview_printer_panel")
-        printer_outer = QVBoxLayout(printer_card)
-        printer_outer.setContentsMargins(12, 12, 12, 12)
-        printer_outer.setSpacing(10)
+        self.printer_card = QFrame()
+        self.printer_card.setObjectName("overview_printer_panel")
+        printer_outer = QVBoxLayout(self.printer_card)
+        printer_outer.setContentsMargins(10, 8, 10, 8)
+        printer_outer.setSpacing(6)
+        printer_outer.addWidget(sub_title("สถานะเครื่องพิมพ์"))
         self.printer_list = QWidget()
         self.printer_list.setObjectName("overview_printer_list")
         self.printer_list_layout = QVBoxLayout(self.printer_list)
         self.printer_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.printer_list_layout.setSpacing(10)
+        self.printer_list_layout.setSpacing(6)
         printer_outer.addWidget(self.printer_list)
-        layout.addWidget(printer_card)
 
         chart_header = QHBoxLayout()
         self._trend_title = sub_title("แนวโน้มการใช้งาน")
-        chart_header.addWidget(self._trend_title)
-        chart_header.addStretch()
+        self._trend_title.setWordWrap(True)
+        chart_header.addWidget(self._trend_title, 1)
 
         self.trend_card = QFrame()
         self.trend_card.setObjectName("overview_chart_panel")
@@ -255,20 +316,26 @@ class PageOverviewV2(QWidget):
         trend_layout.addLayout(chart_header)
         self.view_bar = QChartView()
         self.view_bar.setAccessibleName("กราฟแนวโน้มการใช้งานแยกตามเครื่อง")
-        self.view_bar.setMinimumHeight(220)
+        self.view_bar.setMinimumSize(0, 130)
+        self.view_bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.view_bar.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.view_bar.setStyleSheet(devices_styles.overview_v2_view_bar())
         trend_layout.addWidget(self.view_bar)
-        self._overview_bottom_row = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self._overview_bottom_row.addWidget(self.trend_card)
-        layout.addLayout(self._overview_bottom_row)
+        self.overview_tabs = QTabBar()
+        self.overview_tabs.setObjectName("overview_detail_tabs")
+        self.overview_tabs.setAccessibleName(tr("รายละเอียดภาพรวม", "Overview details"))
+        self.overview_tabs.setExpanding(False)
+        self.overview_tabs.addTab(tr("เครื่องพิมพ์", "Printers"))
+        self.overview_tabs.addTab(tr("แนวโน้ม", "Trend"))
+        self.overview_tabs.currentChanged.connect(self._show_overview_details)
+        layout.addWidget(self.overview_tabs)
 
-        self.overview_empty = QLabel("ยังไม่มีข้อมูลสำหรับแสดงใน Overview")
-        self.overview_empty.setObjectName("overview_empty")
-        self.overview_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.overview_empty.setWordWrap(True)
-        self.overview_empty.hide()
-        layout.addWidget(self.overview_empty)
+        details_row = QHBoxLayout()
+        details_row.setContentsMargins(0, 0, 0, 0)
+        details_row.setSpacing(10)
+        details_row.addWidget(self.printer_card, 4)
+        details_row.addWidget(self.trend_card, 6)
+        layout.addLayout(details_row, 1)
 
         # Reports remains available as a programmatic shortcut used by cards
         # and automated checks. The two recovery actions above stay visible so
@@ -280,13 +347,43 @@ class PageOverviewV2(QWidget):
         self.lbl_time.hide()
         self.top_users_card = QFrame(self)
         self.top_users_card.hide()
+        self._reflow_overview(self.width(), self.height())
+        self._refresh_read_action()
+
+    def _can_request_sync(self) -> bool:
+        if self._read_action_available is not None:
+            return self._read_action_available()
+        return collector_activation.desktop_collection_permitted()
+
+    def _refresh_read_action(self) -> None:
+        self.btn_sync_now.setText(tr("อ่านจากเครื่อง", "Read from printers"))
+        available = self._can_request_sync()
+        self.btn_sync_now.setEnabled(available)
+        self.btn_sync_now.setToolTip("" if available else tr(
+            "ยังเริ่มอ่านรอบใหม่ไม่ได้ · ดูเหตุผลและสถานะการบันทึกที่สถานะการอ่าน",
+            "A new read is unavailable. Check reading status for the reason and save status.",
+        ))
 
     def _request_sync(self) -> None:
-        self.btn_sync_now.setText("กำลังอ่านข้อมูล…")
+        if not self._can_request_sync():
+            self._refresh_read_action()
+            return
+        if collector_activation.desktop_collection_permitted():
+            self.btn_sync_now.setText(tr("กำลังอ่านข้อมูล…", "Reading…"))
         self.btn_sync_now.setEnabled(False)
         self.sync_requested.emit()
 
     def _set_ov_filter(self, key: str) -> None:
+        if key != self._ov_filter:
+            # A slow or failed request must not leave the previous period's amounts
+            # under the newly selected label.
+            for card in self._summary_cards:
+                card.lbl_val.setText("—")
+                card.lbl_diff.clear()
+                card.setToolTip("")
+            self._trend = {}
+            self._trend_title.setText(tr("แนวโน้มการใช้งาน", "Usage trend"))
+            self._redraw_bar()
         self._ov_filter = key
         if hasattr(self, "period_combo") and self.period_combo.currentData() != key:
             self.period_combo.blockSignals(True)
@@ -294,26 +391,117 @@ class PageOverviewV2(QWidget):
             self.period_combo.blockSignals(False)
         self.refresh()
 
-    def _reflow_overview(self, width: int) -> None:
-        # Use the actual page width inside the scroll wrapper. The top-level
-        # window also includes the persistent sidebar and overestimates the
-        # horizontal space available to KPI cards.
-        kpi_columns = 3 if width >= 900 else 2 if width >= 560 else 1
-        compact = width < 980
-        for index, (_row, _column, card) in enumerate(self._summary_cards):
-            row, column = divmod(index, kpi_columns)
-            self._summary_grid.addWidget(card, row, column)
-            card.lbl_val.setFont(fnt(F_2XL, True))
-        for column in range(6):
-            self._summary_grid.setColumnStretch(column, 1 if column < kpi_columns else 0)
-        self._overview_bottom_row.setDirection(
-            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+    def _reflow_overview(self, width: int, height: int) -> None:
+        columns = 3 if width >= 900 else 2
+        compact = height < 560
+        self.layout().setContentsMargins(
+            PAGE_OVERVIEW_MARGIN_L, 6 if compact else PAGE_OVERVIEW_MARGIN_T,
+            PAGE_OVERVIEW_MARGIN_R, PAGE_OVERVIEW_MARGIN_B,
         )
-        self._overview_compact = compact
+        self.layout().setSpacing(4 if compact else 8)
+        inset = 3 if compact else 8
+        self.printer_card.layout().setContentsMargins(10, inset, 10, inset)
+        self.view_bar.setMinimumHeight(80 if compact and columns == 2 else 130)
+        columns_changed = columns != self._overview_columns
+        if columns_changed:
+            self._overview_columns = columns
+            for index, card in enumerate(self._summary_cards):
+                row, column = divmod(index, columns)
+                self._summary_grid.addWidget(card, row, column)
+            for column in range(3):
+                self._summary_grid.setColumnStretch(column, int(column < columns))
+        roomy = height >= 680
+        if columns_changed or roomy != self._roomy_overview:
+            self._roomy_overview = roomy
+            wide_value_size = F_2XL - (3 if roomy else 6)
+            for card in self._summary_cards:
+                card.setFixedHeight(68 if roomy else 54)
+                card.lbl_title.setFont(fnt(F_LG if roomy else F_MD, True))
+                card.lbl_detail.setFont(fnt(F_SM if roomy else F_XS))
+                card.lbl_val.setFont(fnt(wide_value_size if columns == 3 else F_XL, True))
+            for bar in self.printer_list.findChildren(_OverviewTonerBar):
+                bar.setFixedHeight(32 if roomy else 24)
+            self._summary_grid.invalidate()
+            self.summary_strip.setFixedHeight(
+                self._summary_grid.sizeHint().height() + 2 * self.summary_strip.frameWidth()
+            )
+        action_row = 0 if width >= 670 else 1
+        action_position = self._overview_header.indexOf(self._overview_actions)
+        if self._overview_header.getItemPosition(action_position)[0] != action_row:
+            self._overview_header.addWidget(self._overview_actions, action_row,
+                                            2 if action_row == 0 else 0, 1,
+                                            1 if action_row == 0 else 2,
+                                            Qt.AlignmentFlag.AlignRight)
+        self.overview_tabs.setVisible(columns == 2)
+        self._show_printer_readings = width >= 1060 and height >= 680
+        self._show_overview_details(self.overview_tabs.currentIndex())
+
+    def _show_overview_details(self, index: int) -> None:
+        wide = self._overview_columns == 3
+        self.printer_card.setVisible(wide or index == 0)
+        self.trend_card.setVisible(wide or index == 1)
+        for row in self.printer_list.findChildren(_OverviewPrinterRow):
+            row.allow_readings = self._show_printer_readings
+            row.fit_details()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._reflow_overview(event.size().width())
+        self._reflow_overview(event.size().width(), event.size().height())
+
+    @staticmethod
+    def _period_label(period: str, daily: bool, *, short: bool = False) -> str:
+        try:
+            stamp = datetime.strptime(period, "%Y-%m-%d" if daily else "%Y-%m")
+        except ValueError:
+            return period
+        return stamp.strftime(("%d/%m" if short else "%d/%m/%Y") if daily else "%m/%Y")
+
+    @staticmethod
+    def _chart_value(item, column: int) -> float | None:
+        confirmed = item.get("machines", ())
+        provisional = item.get("provisional_machines", ())
+        value = confirmed[column] if column < len(confirmed) else None
+        pending = provisional[column] if column < len(provisional) else None
+        if value is None and pending is None:
+            return None
+        return float(value or 0.0) + float(pending or 0.0)
+
+    @staticmethod
+    def _style_value_axis(axis: QValueAxis) -> None:
+        axis.setLabelFormat("%.0f")
+        axis.setLabelsFont(fnt(F_XS))
+        axis.setTitleFont(fnt(F_XS))
+        axis.setLabelsColor(QColor(C_TEXT2))
+        axis.setGridLineColor(QColor(C_TABLE_BORDER))
+        axis.setTitleText(tr("แผ่น", "Sheets"))
+
+    def _show_period_comparison(self, chart: QChart, period: str, measured: list[tuple[str, float]]) -> None:
+        self._trend_title.setText(tr("การใช้งานแยกตามเครื่อง", "Usage by printer") + f" · {period}")
+        # Qt draws the first horizontal category at the bottom.
+        values = [value for _name, value in reversed(measured)]
+        bar_set = QBarSet(tr("แผ่น", "Sheets"))
+        bar_set.setColor(QColor(C_ACCENT))
+        bar_set.setBorderColor(QColor(Qt.GlobalColor.transparent))
+        bar_set.append(values)
+        series = QHorizontalBarSeries()
+        series.append(bar_set)
+        series.setBarWidth(0.34)
+        chart.addSeries(series)
+
+        axis_y = QBarCategoryAxis()
+        axis_y.append([f"{name} · {fn(value)}" for name, value in reversed(measured)])
+        axis_y.setGridLineVisible(False)
+        axis_y.setLabelsFont(fnt(F_SM))
+        chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
+        series.attachAxis(axis_y)
+        axis_x = QValueAxis()
+        self._style_value_axis(axis_x)
+        axis_x.setRange(0.0, max(1.0, max(values) * 1.22))
+        axis_x.applyNiceNumbers()
+        chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
+        series.attachAxis(axis_x)
+        chart.legend().hide()
+        replace_chart(self.view_bar, chart)
 
     def _redraw_bar(self) -> None:
         chart = QChart()
@@ -334,7 +522,29 @@ class PageOverviewV2(QWidget):
             default=0,
         )
         slots = self._trend.get('slots') or list(range(slot_count))
-        colors = list(SLOT_COLORS)
+        labels = [names[column] if column < len(names) else tr("เครื่อง", "Printer") + f" {slots[column] + 1}"
+                  for column in range(slot_count)]
+        short_labels = [
+            name.partition(" (")[0] if " · หลายเครื่อง (" in name
+            else name.rsplit(" (", 1)[0] if name.endswith(")") else name
+            for name in labels
+        ]
+        labels = [short if short_labels.count(short) == 1 else f"{short} · {slots[column] + 1}"
+                  for column, short in enumerate(short_labels)]
+        daily = self._trend.get('granularity') == 'day'
+        values_by_period = {
+            period: [self._chart_value(buckets[period], column) for column in range(slot_count)]
+            for period in periods
+        }
+        observed_periods = [period for period in periods
+                            if any(value is not None for value in values_by_period[period])]
+        if len(observed_periods) == 1:
+            period = observed_periods[0]
+            measured = [(name, value) for name, value in zip(labels, values_by_period[period], strict=False)
+                        if value is not None]
+            self._show_period_comparison(chart, self._period_label(period, daily), measured)
+            return
+
         series_items = []
         legend_series = []
         maximum = 0.0
@@ -343,20 +553,16 @@ class PageOverviewV2(QWidget):
             line = None
             first_segment = True
             for index, period in enumerate(periods):
-                item = buckets[period]
-                confirmed = item.get("machines", [])
-                provisional = item.get("provisional_machines", [])
-                value = confirmed[column] if column < len(confirmed) else None
-                pending = provisional[column] if column < len(provisional) else None
-                if value is None and pending is None:
+                value = values_by_period[period][column]
+                if value is None:
                     # Missing readings must not become zero points or a line
                     # bridging an unknown day. Start another segment afterward.
                     line = None
                     continue
                 if line is None:
                     line = QLineSeries()
-                    line.setName(names[column] if column < len(names) else f"เครื่อง {slot + 1}")
-                    line.setColor(QColor(colors[slot % len(colors)]))
+                    line.setName(labels[column])
+                    line.setColor(QColor(SLOT_COLORS[slot % len(SLOT_COLORS)]))
                     line.setPen(QPen(line.color(), 2.5))
                     line.setPointsVisible(True)
                     chart.addSeries(line)
@@ -364,35 +570,32 @@ class PageOverviewV2(QWidget):
                     if first_segment:
                         legend_series.append(line)
                         first_segment = False
-                value = float(value or 0.0) + float(pending or 0.0)
                 maximum = max(maximum, value)
                 line.append(float(index), value)
 
-        axis_x = QBarCategoryAxis()
-        labels = []
-        daily = self._trend.get('granularity') == 'day'
-        for period in periods:
-            try:
-                stamp = datetime.strptime(period, '%Y-%m-%d' if daily else '%Y-%m')
-                labels.append(stamp.strftime('%d/%m' if daily else '%b %y'))
-            except ValueError:
-                labels.append(period)
-        axis_x.append(labels)
+        axis_x = QCategoryAxis()
+        axis_x.setStartValue(-0.5)
+        axis_x.setLabelsPosition(QCategoryAxis.AxisLabelsPosition.AxisLabelsPositionOnValue)
+        tick_indexes = (range(len(periods)) if len(periods) <= 7
+                        else (round(tick * (len(periods) - 1) / 6) for tick in range(7)))
+        for index in tick_indexes:
+            axis_x.append(self._period_label(periods[index], daily, short=True), index)
+        axis_x.setRange(-0.5, len(periods) - 0.5)
+        axis_x.setLabelsFont(fnt(F_XS))
         axis_x.setLabelsColor(QColor(C_TEXT2))
         axis_x.setGridLineColor(QColor(C_TABLE_BORDER))
         chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
         axis_y = QValueAxis()
-        axis_y.setLabelFormat("%.0f")
+        self._style_value_axis(axis_y)
         axis_y.setRange(0.0, max(1.0, maximum * 1.12))
-        axis_y.setLabelsColor(QColor(C_TEXT2))
-        axis_y.setGridLineColor(QColor(C_TABLE_BORDER))
-        axis_y.setTitleText("Sheets" if get_language() == ENGLISH else "แผ่น")
         chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
         for line in series_items:
             line.attachAxis(axis_x)
             line.attachAxis(axis_y)
         chart.legend().setVisible(bool(series_items))
         chart.legend().setAlignment(Qt.AlignmentFlag.AlignTop)
+        chart.legend().setFont(fnt(F_XS))
+        chart.legend().setShowToolTips(True)
         for line in series_items:
             for marker in chart.legend().markers(line):
                 marker.setVisible(line in legend_series)
@@ -404,6 +607,113 @@ class PageOverviewV2(QWidget):
     @staticmethod
     def _detail(a3: float, a4: float) -> str:
         return f"A3 {fn(a3)}  |  A4 {fn(a4)}"
+
+    def _printer_readings(self, row: QFrame, device: dict, last_read: str) -> QWidget:
+        readings = QWidget(row)
+        readings.setObjectName("overview_printer_readings")
+        grid = QGridLayout(readings)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(3)
+        grid.setColumnStretch(2, 1)
+
+        meter_heading = QLabel(tr("มิเตอร์ SNMP สะสม", "Cumulative SNMP meter"))
+        meter_heading.setFont(fnt(F_XS))
+        meter = device.get("snmp_total")
+        meter_value = QLabel(fn(meter) if meter is not None else "—")
+        meter_value.setObjectName("overview_printer_meter")
+        meter_value.setFont(fnt(F_MD, True))
+        meter_value.setAccessibleName(meter_heading.text())
+
+        paper_states = {
+            "available": (tr("มีถาดพร้อมใช้", "Paper available"), C_GREEN),
+            "attention": (tr("เครื่องแจ้งปัญหากระดาษโดยไม่ระบุถาด", "Paper alert without a tray name"), "#9A6700"),
+            "empty": (tr("เครื่องแจ้งกระดาษหมดโดยไม่ระบุถาด", "Out of paper, tray unspecified"), C_STATUS_OFFLINE),
+            "unknown": (tr("ยังไม่มีสถานะถาด", "Tray status unavailable"), C_TEXT3),
+        }
+        tray_issues = device.get("paper_tray_issues", ())
+        issue_labels = (
+            ("empty", tr("ถาดกระดาษว่าง", "Empty paper trays")),
+            ("low", tr("ถาดกระดาษเหลือน้อย", "Low paper")),
+            ("unavailable", tr("ถาดไม่พร้อมใช้งาน", "Trays unavailable")),
+        )
+        lines = []
+        for state, label in issue_labels:
+            trays = [name for name, issue in tray_issues if issue == state]
+            if trays:
+                lines.append(f"{label} · {', '.join(trays)}")
+        text, color = ("\n".join(lines), "#9A6700") if lines else paper_states.get(
+            device.get("paper_status"), paper_states["unknown"],
+        )
+        paper_value = QLabel(text)
+        paper_value.setObjectName("overview_printer_paper")
+        paper_value.setTextFormat(Qt.TextFormat.PlainText)
+        paper_value.setFont(fnt(F_SM, True))
+        paper_value.setStyleSheet(text_styles.label(color, background='transparent'))
+        paper_value.setWordWrap(True)
+        paper_value.setToolTip(text if lines else ", ".join(device.get("paper_trays") or ()))
+        if lines:
+            row.setToolTip(text)
+        paper_value.setAccessibleName(tr("ถาดกระดาษ", "Paper trays"))
+
+        stamp = device.get("last_snmp_read_at")
+        freshness = QLabel(
+            tr("อ่าน SNMP ล่าสุด {time}", "Last SNMP read {time}").format(time=display_time(stamp))
+            if stamp else last_read
+        )
+        freshness.setObjectName("overview_printer_sync")
+        freshness.setFont(fnt(F_XS))
+        freshness.setStyleSheet(text_styles.label(C_TEXT2, background='transparent'))
+        freshness.setWordWrap(True)
+        freshness.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(meter_heading, 0, 0)
+        grid.addWidget(meter_value, 0, 1)
+        grid.addWidget(freshness, 0, 2)
+        grid.addWidget(paper_value, 1, 0, 1, 3)
+        readings.setVisible(self._show_printer_readings)
+        return readings
+
+    def _pinned_reading(self, device):
+        values = device["pinned_readings"]
+        slot = device["slot"]
+        panel = QWidget()
+        panel.setObjectName("overview_pinned_reading")
+        line = QHBoxLayout(panel)
+        line.setContentsMargins(0, 0, 0, 0)
+        number = QLabel()
+        number.setFont(fnt(F_SM, True))
+        number.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        def show_value(key):
+            self._selected_counter_by_slot[slot] = key
+            value = values[key]
+            number.setText("—" if value is None else f"{value:,.0f}")
+            number.setToolTip(tr("รอผลอ่านตัวนับนี้", "Awaiting this counter") if value is None else key)
+            number.setAccessibleName(f"{key} · {number.text()}")
+
+        if len(values) == 1:
+            key = next(iter(values))
+            title = QLabel(pinned_counter_label(key))
+            title.setMinimumWidth(0)
+            title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            title.setToolTip(key)
+            line.addWidget(title, 1)
+            show_value(key)
+        else:
+            chooser = QComboBox()
+            chooser.setObjectName("overview_pinned_counter")
+            chooser.setAccessibleName(tr("ตัวนับที่เลือกบนหน้าภาพรวม", "Counters selected for Overview"))
+            chooser.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            chooser.setMinimumWidth(0)
+            for key in values:
+                chooser.addItem(pinned_counter_label(key), key)
+                chooser.setItemData(chooser.count() - 1, key, Qt.ItemDataRole.ToolTipRole)
+            chooser.setCurrentIndex(max(0, chooser.findData(self._selected_counter_by_slot.get(slot))))
+            chooser.currentIndexChanged.connect(lambda _: show_value(chooser.currentData()))
+            line.addWidget(chooser, 1)
+            show_value(chooser.currentData())
+        line.addWidget(number)
+        return panel
 
     def refresh(self) -> None:
         self.overview_status.setText(tr("กำลังโหลดภาพรวม…", "Loading overview…"))
@@ -422,6 +732,8 @@ class PageOverviewV2(QWidget):
 
     def _apply_summary(self, summary) -> None:
         self.overview_status.setToolTip("")
+        self.overview_tabs.setTabText(0, tr("เครื่องพิมพ์", "Printers"))
+        self.overview_tabs.setTabText(1, tr("แนวโน้ม", "Trend"))
         self._trend = summary.get('trend') or {}
         metrics = summary.get("metrics") or {}
         metrics_available = summary.get('metrics_available', True)
@@ -438,16 +750,12 @@ class PageOverviewV2(QWidget):
         display_cost = float(metrics.get("display_cost", metrics.get("cost", 0)) or 0)
         provisional_total = float(metrics.get("provisional_total", 0) or 0)
         online = int((quality.get("status_counts") or {}).get("online") or 0)
-        last_sync = str(quality.get("last_sync_at") or "")
-        if last_sync:
-            try:
-                last_sync = datetime.fromisoformat(last_sync.replace("Z", "+00:00")).astimezone().strftime(
-                    "%d/%m/%Y %H:%M")
-            except ValueError:
-                pass
-        else:
-            last_sync = "ยังไม่เคย Sync สำเร็จ"
-        self.overview_status.setText(f"Online {online}/{len(devices)} เครื่อง  •  Sync ล่าสุด {last_sync}")
+        last_sync = quality.get("last_sync_at")
+        last_sync_text = display_time(last_sync) if last_sync else tr("ยังไม่เคย Sync สำเร็จ", "No successful sync yet")
+        self.overview_status.setText(tr(
+            "Online {online}/{total} เครื่อง · Sync ล่าสุด {time}",
+            "Online {online}/{total} printers · Last sync {time}",
+        ).format(online=online, total=len(devices), time=last_sync_text))
 
         print_available = bool(metrics.get("print_available"))
         copy_available = bool(metrics.get("copy_available"))
@@ -471,96 +779,74 @@ class PageOverviewV2(QWidget):
             self._detail(metrics.get("display_copy_a3_bw", 0), metrics.get("display_copy_a4_bw", 0)),
             available=copy_available,
         )
+        unavailable = tr('ยังไม่มีข้อมูลการใช้งานในช่วงที่เลือก', 'No usage data for the selected period')
         self.card_total_usage.lbl_val.setText(fn(display_total) if metrics_available else '—')
-        self.card_total_usage.lbl_diff.setText(
-            f"ยืนยัน {fn(metrics.get('total', 0))} · วันนี้ +{fn(provisional_total)}"
-            if metrics_available else tr('ไม่มีข้อมูลรายวัน', 'Daily data unavailable')
+        usage_detail = (
+            tr("ยืนยัน {confirmed} · วันนี้ +{pending}", "Confirmed {confirmed} · Today +{pending}")
+            if self._ov_filter == "day"
+            else tr("ยืนยัน {confirmed} · ยังไม่ลงบัญชี +{pending}", "Confirmed {confirmed} · Unposted +{pending}")
         )
+        if not metrics_available:
+            self.card_total_usage.lbl_diff.setText(unavailable)
+        elif provisional_total:
+            self.card_total_usage.lbl_diff.setText(
+                usage_detail.format(confirmed=fn(metrics.get("total", 0)), pending=fn(provisional_total)))
+        else:
+            self.card_total_usage.lbl_diff.setText(tr("บันทึกแล้ว", "Recorded"))
         if metrics_available and quality.get("provisional_cost_available", True):
             self.card_total_cost.lbl_val.setText(fmt_baht(display_cost))
         else:
             self.card_total_cost.lbl_val.setText("—")
-        self.card_total_cost.lbl_diff.setText(
-            tr('ประมาณการ · ยังไม่ลงบัญชี', 'Estimate · Not posted') if provisional_total
-            else tr('ยืนยันแล้ว · THB', 'Posted · THB'))
-        self.card_total_cost.setToolTip(
-            tr('ยืนยันแล้ว {posted} · ประมาณการ {pending}', 'Posted {posted} · Estimated {pending}').format(
-                posted=fmt_baht(metrics.get('cost', 0)), pending=fmt_baht(metrics.get('provisional_cost', 0))))
+        recorded_cost = fmt_baht(metrics.get("cost", 0))
+        estimated_cost = fmt_baht(metrics.get("provisional_cost", 0))
+        cost_breakdown = tr(
+            "บันทึกแล้ว {recorded} · ประมาณการ {estimated}",
+            "Recorded {recorded} · Estimated {estimated}",
+        ).format(recorded=recorded_cost, estimated=estimated_cost)
+        self.card_total_cost.lbl_diff.setText(cost_breakdown if provisional_total else tr("บันทึกแล้ว · THB", "Recorded · THB"))
+        self.card_total_cost.setToolTip(cost_breakdown)
         if not metrics_available:
-            self.card_total_cost.lbl_diff.setText(tr('ไม่มีข้อมูลรายวัน', 'Daily data unavailable'))
+            self.card_total_cost.lbl_diff.setText(unavailable)
             self.card_total_cost.setToolTip('')
+        elif not quality.get("provisional_cost_available", True):
+            incomplete = tr("ข้อมูลค่าใช้จ่ายยังไม่ครบ", "Cost data is incomplete")
+            self.card_total_cost.lbl_diff.setText(incomplete)
+            self.card_total_cost.setToolTip(incomplete)
 
         while self.printer_list_layout.count():
             item = self.printer_list_layout.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
         toner_colors = {"C": C_TONER_C, "Y": C_TONER_Y, "M": C_TONER_M, "K": C_TONER_K}
+        # Indicator colours work well as large dots, but need more contrast as text.
+        pending_text = QColor(C_STATUS_PENDING).darker(195).name()
         state_labels = {
-            "online": ("Online", C_STATUS_ONLINE, "เชื่อมต่อและอ่านข้อมูลได้"),
-            "offline": ("ไม่เชื่อมต่อ", C_STATUS_OFFLINE, "ตรวจสอบเครือข่ายหรือดูสถานะการอ่านใน Settings"),
-            "stale": ("ข้อมูลล่าช้า", C_STATUS_PENDING, "รอการอ่านข้อมูลรอบถัดไป"),
-            "syncing": ("กำลัง Sync", C_ACCENT, "กำลังอ่านข้อมูลจากเครื่องพิมพ์"),
-            "pending": ("รอตรวจสอบ", C_STATUS_PENDING, "ยังไม่มีการอ่านข้อมูลที่สำเร็จ"),
+            "online": ("Online", QColor(C_STATUS_ONLINE).darker(145).name(),
+                       tr("เชื่อมต่อและอ่านข้อมูลได้", "Connected and reading successfully")),
+            "offline": (tr("ไม่เชื่อมต่อ", "Offline"), C_STATUS_OFFLINE,
+                        tr("ตรวจสอบเครือข่ายหรือดูสถานะการอ่านใน Settings", "Check the network or reading status in Settings")),
+            "stale": (tr("ข้อมูลล่าช้า", "Overdue"), pending_text,
+                      tr("รอการอ่านข้อมูลรอบถัดไป", "Waiting for the next scheduled read")),
+            "syncing": (tr("กำลัง Sync", "Syncing"), C_ACCENT,
+                        tr("กำลังอ่านข้อมูลจากเครื่องพิมพ์", "Reading from the printer")),
+            "pending": (tr("รอตรวจสอบ", "Pending"), pending_text,
+                        tr("ยังไม่มีการอ่านข้อมูลที่สำเร็จ", "No successful reading yet")),
         }
         for device in devices:
-            row = QFrame()
-            row.setObjectName("overview_printer_row_v2")
-            grid = QGridLayout(row)
-            grid.setContentsMargins(14, 10, 14, 10)
-            grid.setHorizontalSpacing(12)
-            grid.setVerticalSpacing(4)
+            row = _OverviewPrinterRow()
+            row.allow_readings = self._show_printer_readings
             raw_state = str(device.get("status") or "pending").casefold()
             state_text, state_color, fallback_detail = state_labels.get(
                 raw_state, state_labels["pending"]
             )
-            dot = QLabel("●")
-            dot.setStyleSheet(text_styles.label(state_color, font_size='16px'))
-            dot.setToolTip(state_text)
             name = QLabel(str(device.get("name") or f"เครื่อง {int(device.get('slot', 0)) + 1}"))
-            name.setFont(fnt(F_XL, True))
+            name.setFont(fnt(F_MD, True))
             name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            name.setWordWrap(True)
-            name.setToolTip(name.text())
-            serial = QLabel(f"Serial No: {device.get('serial') or '—'}")
-            serial.setFont(fnt(F_XS))
-            serial.setStyleSheet(text_styles.label(C_TEXT2))
+            name.setTextFormat(Qt.TextFormat.PlainText)
+            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            name.setMinimumWidth(0)
             host_value = str(device.get("host") or "")
-            host = QLabel()
-            host.setObjectName("overview_ip_link")
-            host.setFont(fnt(F_XS))
-            host.setCursor(Qt.CursorShape.PointingHandCursor)
-            if host_value:
-                target_url = QUrl(f"https://{host_value}")
-                host.setText(
-                    f'<a href="{target_url.toString()}" '
-                    f'style="color:{C_ACCENT};text-decoration:none;">'
-                    f'IP: {host_value}</a>'
-                )
-                host.setTextFormat(Qt.TextFormat.RichText)
-                host.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-                host.setOpenExternalLinks(False)
-                host.setToolTip(f"เปิดหน้าตั้งค่าเครื่อง: {target_url.toString()}")
-                host.linkActivated.connect(
-                    lambda _link, url=target_url: QDesktopServices.openUrl(url)
-                )
-            else:
-                host.setText("IP: —")
-                host.setCursor(Qt.CursorShape.ArrowCursor)
-            identity = QWidget()
-            identity.setObjectName("overview_printer_identity")
-            identity.setMinimumWidth(0)
-            identity.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            identity_layout = QVBoxLayout(identity)
-            identity_layout.setContentsMargins(0, 0, 0, 0)
-            identity_layout.setSpacing(1)
-            identity_layout.addWidget(name)
-            metadata = QHBoxLayout()
-            metadata.setContentsMargins(0, 0, 0, 0)
-            metadata.setSpacing(8)
-            metadata.addWidget(serial)
-            metadata.addWidget(host)
-            metadata.addStretch()
-            identity_layout.addLayout(metadata)
+            name.setToolTip(f"{name.text()}\nSerial: {device.get('serial') or '—'} · IP: {host_value or '—'}")
 
             status = QLabel(f"● {state_text}")
             status.setFont(fnt(F_SM, True))
@@ -568,54 +854,44 @@ class PageOverviewV2(QWidget):
                 text_styles.label(state_color, background='transparent', border='none')
             )
             status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            status_detail = QLabel(fallback_detail)
-            status_detail.setFont(fnt(F_XS))
-            status_detail.setStyleSheet(text_styles.label(C_TEXT2, background='transparent', border='none'))
-            status_detail.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            status_detail.setWordWrap(True)
+            sync_at = device.get("last_success_at")
+            snmp_at = device.get("last_snmp_read_at")
+            if sync_at:
+                detail = tr("ซิงค์ล่าสุด {time}", "Last sync {time}").format(time=display_time(sync_at))
+            elif snmp_at:
+                detail = tr("อ่านสถานะล่าสุด {time}", "Last status read {time}").format(time=display_time(snmp_at))
+            else:
+                detail = fallback_detail
+            status.setToolTip(detail)
 
             toner = device.get("toner") if isinstance(device.get("toner"), dict) else {}
             toner_panel = QWidget()
             toner_panel.setObjectName("overview_toner_group")
             toner_panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            toner_layout = QVBoxLayout(toner_panel)
-            toner_layout.setContentsMargins(0, 0, 0, 0)
-            toner_layout.setSpacing(2)
-            toner_title = QLabel("หมึก")
-            toner_title.setFont(fnt(F_XS, True))
-            toner_title.setStyleSheet(text_styles.label(C_TEXT2, background='transparent', border='none'))
-            toner_layout.addWidget(toner_title)
-            toner_bars = QHBoxLayout()
+            toner_panel.setAccessibleName(tr("ระดับหมึก", "Toner levels"))
+            toner_bars = QHBoxLayout(toner_panel)
             toner_bars.setContentsMargins(0, 0, 0, 0)
             toner_bars.setSpacing(4)
             for key in ("C", "Y", "M", "K"):
-                toner_bars.addWidget(_OverviewTonerBar(key, toner.get(key), toner_colors[key]), 1)
-            toner_layout.addLayout(toner_bars)
+                toner_bars.addWidget(_OverviewTonerBar(
+                    key, toner.get(key), toner_colors[key], height=32 if self._roomy_overview else 24,
+                ), 1)
 
-            grid.addWidget(dot, 0, 0, 2, 1)
-            grid.addWidget(identity, 0, 1, 2, 1)
-            grid.addWidget(status, 0, 2)
-            grid.addWidget(status_detail, 1, 2)
-            grid.addWidget(toner_panel, 0, 3, 2, 1)
-            grid.setColumnStretch(1, 1)
-            grid.setColumnMinimumWidth(3, 218)
+            pinned = self._pinned_reading(device) if device.get("pinned_readings") else None
+            row.set_content(name, status, toner_panel, self._printer_readings(row, device, detail), pinned)
             row.setAccessibleDescription(
-                f"{name.text()}; {state_text}; {fallback_detail}; "
+                f"{name.text()}; {state_text}; {detail}; "
                 f"Serial {device.get('serial') or '—'}; IP {host_value or '—'}"
             )
-            self.printer_list_layout.addWidget(row)
+            self.printer_list_layout.addWidget(row, 1)
         if not devices:
             no_device = QLabel("ยังไม่ได้ตั้งค่าเครื่องพิมพ์")
             no_device.setAlignment(Qt.AlignmentFlag.AlignCenter)
             no_device.setStyleSheet(text_styles.label(C_TEXT3, padding='18px'))
             self.printer_list_layout.addWidget(no_device)
 
-        has_data = bool(self._trend.get('available'))
-        self.trend_card.setVisible(has_data or bool(devices))
-        self.overview_empty.setVisible(not has_data and not devices)
         self._redraw_bar()
-        self.btn_sync_now.setText("อ่านข้อมูลทันที")
-        self.btn_sync_now.setEnabled(True)
+        self._refresh_read_action()
         self.lbl_time.setText(datetime.now().strftime("%H:%M:%S"))
         apply_language(self)
 

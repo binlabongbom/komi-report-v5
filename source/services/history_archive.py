@@ -1,6 +1,6 @@
 """One bounded maintenance interface for Web and daily detail archives."""
-from services.web_observation_archive import WebObservationArchive
 from services.report_detail_archive import ReportDetailArchive
+from services.web_observation_archive import WebObservationArchive
 
 
 class HistoryArchive:

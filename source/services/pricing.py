@@ -238,7 +238,7 @@ WASTE_QUANTITY_TOOLTIP = (
 
 def quantity_first_amounts(deltas, categories, price_cents, waste_basis_points):
     """Round net pages once per category/device/day, then multiply integer cents."""
-    from decimal import Decimal, ROUND_HALF_UP
+    from decimal import ROUND_HALF_UP, Decimal
     if type(waste_basis_points) is not int or not 0 <= waste_basis_points <= 10000:
         raise ValueError('Invalid waste percentage')
     quantities = {category.value: Decimal(0) for category in CostCategory if category != CostCategory.NO_CHARGE}
@@ -269,7 +269,7 @@ def quantity_first_amounts(deltas, categories, price_cents, waste_basis_points):
 
 def provisional_quantity_cost(deltas, categories, prices, waste_pct):
     """Use the same cent and percentage precision as a posted ledger entry."""
-    from decimal import Decimal, ROUND_HALF_UP
+    from decimal import ROUND_HALF_UP, Decimal
     rates = {category.value: int((Decimal(str(prices.price(category))) * 100)
              .quantize(Decimal('1'), rounding=ROUND_HALF_UP)) for category in CostCategory}
     percent = Decimal(str(waste_pct))

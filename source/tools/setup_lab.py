@@ -20,11 +20,11 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import database
 from config import DEFAULT_FONT_NAME, DEFAULT_FONT_SIZE
-from tools.virtual_printer import VirtualPrinterService
-from ui_consistency import install_button_system
-from ui.numeric_inputs import configure_numeric_locale
 from services.application_identity import load_application_icon
+from tools.virtual_printer import VirtualPrinterService
+from ui.numeric_inputs import configure_numeric_locale
 from ui.setup.wizard import SetupWizardV5
+from ui_consistency import install_button_system
 
 
 @dataclass(frozen=True)
@@ -35,9 +35,7 @@ class LabNetwork:
     web_port: int
 
 
-def lab_network(platform: str = sys.platform) -> LabNetwork:
-    if platform == "win32":
-        return LabNetwork("0.0.0.0", None, 161, 443)
+def lab_network() -> LabNetwork:
     return LabNetwork("127.0.0.1", ["127.0.0.1"], 1161, 8443)
 
 

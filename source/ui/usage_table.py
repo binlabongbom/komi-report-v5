@@ -1,19 +1,18 @@
 """Compact usage tables with a frozen period and content-aware numeric widths."""
-from ui.styles import tables as tables_styles
-from ui.styles import reports as reports_styles
-from ui.styles import text as text_styles
-from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
-from PyQt6.QtGui import QFontMetrics
-from PyQt6.QtWidgets import QAbstractItemView, QWidget, QHBoxLayout, QLabel, QToolButton
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFontMetrics
+from PyQt6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QToolButton, QWidget
 
 from i18n import tr
-
+from ui.styles import reports as reports_styles
+from ui.styles import tables as tables_styles
+from ui.styles import text as text_styles
 from widgets import FrozenLeftTable
 
 
 class UsageTable(FrozenLeftTable):
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, parent=None, *, shared_model=False):
+        super().__init__(parent, shared_model=shared_model)
         self._row_h = 30
         self._cloud_text_columns = frozenset((0,))
         self.setMinimumWidth(0)
@@ -55,7 +54,10 @@ class UsageTable(FrozenLeftTable):
         if self.columnCount() < 2:
             return
         fm = QFontMetrics(self._right.font())
-        left = max(108, fm.horizontalAdvance('Meter เริ่มต้น') + 12, fm.horizontalAdvance('30/09/2026') + 12)
+        left_fm = QFontMetrics(self._left.font())
+        opening_label = tr('มิเตอร์เริ่มต้น', 'Opening meter')
+        left = max(108, left_fm.horizontalAdvance(opening_label) + 20,
+                   left_fm.horizontalAdvance('30/09/2026') + 20)
         self.setColumnWidth(0, left)
         minimums = []
         for col in range(1, self.columnCount()):
@@ -89,14 +91,21 @@ class PrinterUsageTable(UsageTable):
 
     printer_toggled = pyqtSignal(str)
 
-    def __init__(self, parent=None, *, fit_content_height=True):
-        super().__init__(parent)
+    def __init__(self, parent=None, *, fit_content_height=True, shared_model=False, dark_header=False):
+        super().__init__(parent, shared_model=shared_model)
         self._fit_content_height = fit_content_height
+        self._dark_header = dark_header
+        self._header_background = (f'background:{tables_styles.DARK_MATRIX_GROUP};' if dark_header
+                                   else reports_styles.PRINTER_USAGE_TABLE_HOST)
         self.toggle_buttons = {}
         self.printer_columns = {}
         self._printer_groups = ()
         for table in (self._left, self._right, self._group_left, self._group_right):
             table.setStyleSheet(table.styleSheet() + tables_styles.MATRIX_CELL)
+        if dark_header:
+            for table in (self._group_left, self._group_right):
+                table.setStyleSheet(tables_styles.DARK_MATRIX_HEADER)
+            self._group_vsb_spacer.setStyleSheet(self._header_background)
         for table in (self._right, self._group_right):
             table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._right.viewport().installEventFilter(self)
@@ -108,7 +117,7 @@ class PrinterUsageTable(UsageTable):
             self._fit_timer.start(0)
         return super().eventFilter(watched, event)
 
-    def set_printers(self, period_label, groups, detail_labels, *, final_label=None, include_total=False):
+    def set_printers(self, period_label, groups, detail_labels, *, final_label=None, include_total=False, leading_labels=()):
         # groups: (stable identity, configured Slot label, expanded).
         detail_labels = tuple(label.replace(' ', '\n', 1) if label.startswith(('A3 ', 'A4 '))
                               else label for label in detail_labels)
@@ -117,13 +126,19 @@ class PrinterUsageTable(UsageTable):
         self.toggle_buttons = {}
         self.printer_columns = {}
         outer, middle, labels, separators = [], [], [], []
-        column = 1
+        self.leading_labels = tuple(leading_labels)
+        for label in self.leading_labels:
+            outer.append((label, 1))
+            middle.append(("", 1))
+            labels.append(label)
+        column = 1 + len(labels)
         has_detail = any(expanded for _, _, expanded in groups)
         cost_label = final_label or tr('ค่าใช้จ่าย', 'Cost')
+        group_color = tables_styles.DARK_MATRIX_GROUP if self._dark_header else None
         for identity, name, expanded in groups:
             count = (12 if expanded else 4) + int(include_total)
             self.printer_columns[identity] = (column, count)
-            outer.append((name, count))
+            outer.append((name, count, group_color))
             if expanded:
                 middle.extend((('Print', 5), ('Copy', 5), ('Scan', 1)))
                 if include_total:
@@ -137,12 +152,18 @@ class PrinterUsageTable(UsageTable):
             column += count
             separators.append(column - 1)
         self.setColumnCount(column)
+        # A column can switch from a printer/ID label to a usage field.
+        # Reusing its old Qt item would also reuse the old translation source.
+        for index in range(1, column):
+            self.takeHorizontalHeaderItem(index)
         self.setHorizontalHeaderLabels((period_label, *labels))
         for index in range(column):
             header = self.horizontalHeaderItem(index)
             if header is not None:
                 alignment = Qt.AlignmentFlag.AlignLeft if index == 0 else Qt.AlignmentFlag.AlignRight
                 header.setTextAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
+        if self._dark_header:
+            middle = [(name, span, tables_styles.DARK_MATRIX_OPERATION) for name, span in middle]
         if has_detail:
             self.setThreeLevelGroupedHeader(period_label, outer, middle, labels)
             for identity, _, expanded in groups:
@@ -152,12 +173,21 @@ class PrinterUsageTable(UsageTable):
                         self._group_right.setSpan(1, col, 2, 1)
         else:
             self.setGroupedHeader(period_label, outer, labels)
+        if self._dark_header:
+            bottom_color = QColor(tables_styles.DARK_MATRIX_DETAIL if has_detail
+                                  else tables_styles.DARK_MATRIX_OPERATION)
+            bottom_row = self._group_right.rowCount() - 1
+            for col in range(len(self.leading_labels), self._group_right.columnCount()):
+                self._group_right.item(bottom_row, col).setBackground(bottom_color)
+        for offset in range(len(self.leading_labels)):
+            self._group_right.setSpan(0, offset, self._group_right.rowCount(), 1)
         self._column_labels = labels
-        self.setGroupSeparators(separators[:-1], color='#AABBCF', width=2)
+        self.setGroupSeparators(separators[:-1], color='#AABBCF', width=2,
+                                header_color='#637890' if self._dark_header else None)
         for identity, name, expanded in groups:
             start, _ = self.printer_columns[identity]
             host = QWidget()
-            host.setStyleSheet(reports_styles.PRINTER_USAGE_TABLE_HOST)
+            host.setStyleSheet(self._header_background)
             layout = QHBoxLayout(host)
             layout.setContentsMargins(6, 3, 6, 3)
             layout.setSpacing(5)
@@ -165,7 +195,8 @@ class PrinterUsageTable(UsageTable):
             label.setMinimumWidth(0)
             label.setWordWrap(True)
             label.setToolTip(name)
-            label.setStyleSheet(text_styles.label('#123262', font_weight='600', border='none'))
+            label.setStyleSheet(text_styles.label('#FFFFFF' if self._dark_header else '#123262',
+                                                  font_weight='600', border='none'))
             button = QToolButton()
             button.setText('−' if expanded else '+')
             button.setCheckable(True)
@@ -175,8 +206,12 @@ class PrinterUsageTable(UsageTable):
             action = tr('ยุบรายละเอียด', 'Collapse details') if expanded else tr('ขยายรายละเอียด', 'Expand details')
             button.setAccessibleName(f'{action} {name}')
             button.setToolTip(f'{action} {name}')
-            button.setStyleSheet(reports_styles.PRINTER_USAGE_TABLE_BUTTON)
+            button.setStyleSheet(reports_styles.DARK_PRINTER_USAGE_TABLE_BUTTON if self._dark_header
+                                 else reports_styles.PRINTER_USAGE_TABLE_BUTTON)
             button.clicked.connect(lambda _checked, key=identity: self.printer_toggled.emit(key))
+            if identity == "all":
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                layout.addSpacing(button.width() + layout.spacing())
             layout.addWidget(label, 1)
             layout.addWidget(button)
             self._group_right.setCellWidget(0, start - 1, host)
@@ -190,8 +225,8 @@ class PrinterUsageTable(UsageTable):
             return
         fm = QFontMetrics(self._right.font())
         header_fm = QFontMetrics(self._group_right.font())
-        period_texts = [self.item(row, 0).text() for row in range(self.rowCount())
-                        if self.item(row, 0) is not None]
+        period_texts = [line for row in range(self.rowCount()) if self.item(row, 0) is not None
+                        for line in self.item(row, 0).text().splitlines()]
         left = max(getattr(self, '_frozen_min_width', 80),
                    *(fm.horizontalAdvance(text) + 12 for text in period_texts))
         self.setColumnWidth(0, min(left, getattr(self, '_frozen_max_width', left)))
@@ -209,11 +244,11 @@ class PrinterUsageTable(UsageTable):
         for col, width in enumerate(minimums, 1):
             self.setColumnWidth(col, width + extra // len(minimums))
         header_height = 42
-        for identity, name, _ in self._printer_groups:
+        for identity, _name, _ in self._printer_groups:
             start, count = self.printer_columns[identity]
             # Include the cell delegate's insets as well as the button and
             # layout margins; the embedded widget is smaller than the span.
-            width = sum(self._right.columnWidth(col - 1) for col in range(start, start + count)) - 64
+            width = sum(self.columnWidth(col) for col in range(start, start + count)) - 64
             host = self._group_right.cellWidget(0, start - 1)
             label = host.findChild(QLabel)
             label.ensurePolished()

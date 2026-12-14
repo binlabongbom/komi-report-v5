@@ -1,14 +1,14 @@
 """TLS material and clients for enrolled LAN contacts, without global trust."""
 import hashlib
 import json
-from pathlib import Path
 import ssl
+from pathlib import Path
 from threading import RLock
 
+from services.installation_identity import load_or_create_installation_identity
 from services.lan_tls import ensure_generated_certificate
 from services.peer_https import PeerHTTPSClient
 from services.peer_membership import PeerMembership
-from services.installation_identity import load_or_create_installation_identity
 from services.registration_vault import platform_registration_secret_store
 
 
@@ -21,9 +21,10 @@ class PeerRecoveryRequired(PermissionError):
 
 
 def local_membership(*, path=None, vault=None):
-    from database import get_db_path
-    from contextlib import closing
     import sqlite3
+    from contextlib import closing
+
+    from database import get_db_path
     from komi_snmp_profiler.credential_store import CredentialStoreError
     path = Path(path or get_db_path()).resolve()
     with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True)) as conn:

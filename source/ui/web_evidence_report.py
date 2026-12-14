@@ -1,24 +1,47 @@
 """On-demand Web inspection, with a separate explicit billing amendment review."""
-from ui.resource_cleanup import close_executor_with
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-import logging
+from functools import partial
 from threading import Event
 
-from PyQt6.QtCore import QDate, QDateTime, QTimer, Qt
+from PyQt6.QtCharts import (
+    QBarCategoryAxis,
+    QBarSeries,
+    QBarSet,
+    QChart,
+    QChartView,
+    QLineSeries,
+    QScatterSeries,
+    QValueAxis,
+)
+from PyQt6.QtCore import QDate, QDateTime, Qt, QTimer
 from PyQt6.QtGui import QColor, QPen
-from PyQt6.QtCharts import QChart, QChartView, QBarSeries, QBarSet, QBarCategoryAxis, QValueAxis, QLineSeries, QScatterSeries
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QDateEdit,
-    QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QAbstractItemView, QFileDialog, QHeaderView, QPlainTextEdit)
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+)
 
 from database import get_db_path
-from services.web_evidence_report import load_evidence, inspect_counter, review_labels
+from i18n import get_language, tr
+from services.web_evidence_export import export_web_evidence
+from services.web_evidence_export import projection_pdf as projection_pdf
+from services.web_evidence_report import inspect_counter, load_evidence, review_labels
 from ui.counter_review import plain
-from ui.review_components import labeled_control, field_label
-from i18n import tr
-from functools import partial
-from services.web_evidence_export import projection_pdf as projection_pdf, export_web_evidence
+from ui.numeric_inputs import NumericDateEdit
 from ui.report_export import ReportExportController
+from ui.resource_cleanup import close_executor_with
+from ui.review_components import field_label, labeled_control
 
 
 def display_number(value):
@@ -53,10 +76,9 @@ class WebEvidenceDialog(QDialog):
                 self.devices.addItem(f"Slot {device.slot + 1} · {device.name} · {device.serial}", (device.slot, device.serial, device.name))
         controls.addWidget(labeled_control(self.devices, "เครื่องพิมพ์", "Printer"), 2)
         current = today or datetime.now().date()
-        self.start_date = QDateEdit(QDate(current - timedelta(days=30)))
-        self.end_date = QDateEdit(QDate(current))
+        self.start_date = NumericDateEdit(QDate(current - timedelta(days=30)))
+        self.end_date = NumericDateEdit(QDate(current))
         for picker, thai, english in ((self.start_date, "วันที่เริ่มต้น", "Start date"), (self.end_date, "วันที่สิ้นสุด", "End date")):
-            picker.setDisplayFormat("dd/MM/yyyy")
             picker.setCalendarPopup(True)
             controls.addWidget(labeled_control(picker, thai, english))
         self.load_button = QPushButton("เรียกดูข้อมูล")
@@ -257,10 +279,10 @@ class WebEvidenceDialog(QDialog):
         self.status.setText(tr("{count:,} จุดอ่านจริง · ผลต่างรวม {total} · รอตรวจ {held:,} ช่วง · สีส้ม = ประมาณการ",
             "{count:,} actual readings · Total difference {total} · {held:,} intervals need review · Orange = estimated").format(count=len(result.points), total=display_number(result.total_usage), held=held))
         if result.issues:
-            self.status.setText(self.status.text() + "\n" + review_labels(result.issues))
+            self.status.setText(self.status.text() + "\n" + review_labels(result.issues, get_language()))
         chart = QChart()
         chart.setTitle(tr('ยอดรายวันจากช่วงอ่าน Web · สีส้มเป็นค่าประมาณ แม้แสดงเป็นจำนวนเต็ม', 'Daily usage from Web intervals. Orange values are estimates, including whole numbers.'))
-        bars = result.daily_graph()
+        bars = result.daily_graph(get_language())
         # A baseline is evidence, but not an interval with zero usage. Do not
         # attach empty QBarSets/axes or imply that usage was measured as zero.
         if not bars:
@@ -282,7 +304,7 @@ class WebEvidenceDialog(QDialog):
             series.setLabelsPrecision(12)
             chart.addSeries(series)
             axis = QBarCategoryAxis()
-            axis.append([row.day.strftime("%d/%m") for row in bars])
+            axis.append([row.day.strftime("%d/%m/%Y") for row in bars])
             chart.addAxis(axis, Qt.AlignmentFlag.AlignBottom)
             series.attachAxis(axis)
             values = QValueAxis()
@@ -315,7 +337,7 @@ class WebEvidenceDialog(QDialog):
             segment.append(interval.end.at.timestamp() * 1000, float(interval.end.value))
         from PyQt6.QtCharts import QDateTimeAxis
         dates = QDateTimeAxis()
-        dates.setFormat("dd/MM HH:mm")
+        dates.setFormat("dd/MM/yyyy HH:mm")
         cumulative.addAxis(dates, Qt.AlignmentFlag.AlignBottom)
         absolute = QValueAxis()
         cumulative.addAxis(absolute, Qt.AlignmentFlag.AlignLeft)
@@ -336,8 +358,9 @@ class WebEvidenceDialog(QDialog):
         self._replace_chart(self.cumulative, cumulative)
         self.table.setRowCount(len(result.intervals))
         for row, item in enumerate(result.intervals):
-            for col, value in enumerate((f"{item.start.at:%d/%m %H:%M} → {item.end.at:%d/%m %H:%M}", display_number(item.amount),
-                item.allocation_day.isoformat(), ", ".join(day.isoformat() for day in item.empty_days), review_labels(item.holds), item.remark)):
+            for col, value in enumerate((f"{item.start.at:%d/%m/%Y %H:%M} → {item.end.at:%d/%m/%Y %H:%M}", display_number(item.amount),
+                f"{item.allocation_day:%d/%m/%Y}", ", ".join(f"{day:%d/%m/%Y}" for day in item.empty_days),
+                review_labels(item.holds, get_language()), item.display_remark(get_language()))):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
                 cell.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -404,5 +427,5 @@ class WebEvidenceDialog(QDialog):
         if not path:
             return
         job = partial(export_web_evidence, path, self.projection, kind=kind, printer=self.printer_name,
-                      serial=self.request["serial"], counter_label=self.counter_label)
+                      serial=self.request["serial"], counter_label=self.counter_label, language=get_language())
         self._ensure_export_controller().start(job, title=tr("ส่งออกหลักฐาน Web", "Export Web evidence") + " · " + kind.upper())

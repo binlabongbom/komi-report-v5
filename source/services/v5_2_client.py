@@ -7,18 +7,18 @@ shared bootstrap or master credential exists in this client.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
-from services.build_edition import is_offline_edition
-from services.registration_errors import RegistrationNetworkError, classify_network_error
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from functools import cached_property
 from typing import Literal, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
+from services.build_edition import is_offline_edition
 from services.host_tls import create_host_tls_context
-
+from services.registration_errors import RegistrationNetworkError, classify_network_error
 from services.v5_2_contract import SCHEMA_VERSION, TelemetryPolicy
 from services.v5_2_outbox import V52OutboxOperation, request_fingerprint
 
@@ -76,8 +76,11 @@ class UrllibV52Transport:
         def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ARG002
             return None
 
-    def __init__(self) -> None:
-        self._opener = build_opener(self._NoRedirect(), HTTPSHandler(context=create_host_tls_context()))
+    @cached_property
+    def _opener(self):
+        # Loading the Windows certificate store belongs to the registration
+        # worker, not the UI thread that constructs the client.
+        return build_opener(self._NoRedirect(), HTTPSHandler(context=create_host_tls_context()))
 
     def request(
         self,

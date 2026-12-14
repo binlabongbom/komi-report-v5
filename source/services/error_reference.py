@@ -2,8 +2,8 @@
 from dataclasses import dataclass
 
 from services.error_codes import ERROR_CODES
+from services.error_reference_en import REFERENCE_EN
 from services.support_diagnostics import CATALOG
-
 
 CHECKS = {
     'attribution_rejected': 'หลักฐานมี request_mode=Admin, endpoint, AuthType/TrackType และ ResultInfo ที่ไม่ใช่ Ack; แยกจาก HTTP/TLS/รหัสผ่านและยอดผู้ใช้เป็นศูนย์ เพราะคำขอข้อมูลรายผู้ใช้ยังไม่สำเร็จ',
@@ -69,7 +69,13 @@ class ErrorReference:
     action: str
 
 
-def error_references():
+def error_references(language="th"):
+    codes = sorted(ERROR_CODES.items(), key=lambda pair: pair[1])
+    if language == "en":
+        entries = []
+        for key, public in codes:
+            title, description, check, action = REFERENCE_EN[key]
+            entries.append(ErrorReference(public, f"{title}\n{description}", check, action))
+        return tuple(entries)
     return tuple(ErrorReference(public, CATALOG[key][0] + '\n' + CATALOG[key][1],
-                                CHECKS[key], CATALOG[key][2])
-                 for key, public in sorted(ERROR_CODES.items(), key=lambda pair: pair[1]))
+                                CHECKS[key], CATALOG[key][2]) for key, public in codes)

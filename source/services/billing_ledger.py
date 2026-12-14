@@ -9,15 +9,17 @@ import hashlib
 import json
 import math
 import sqlite3
-from dataclasses import dataclass
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from database import _open as _database_open, get_billing_day, get_waste_paper_pct
+from database import _open as _database_open
+from database import get_billing_day, get_waste_paper_pct
 from services.billing_periods import billing_month_range
-from services.pricing import CostCategory, PricingRepository, quantity_first_amounts
+from services.peer_change_events import notify_local_change
+from services.pricing import CostCategory, PriceList, PricingRepository, quantity_first_amounts
 
 LEGACY_FORMULA_VERSION = "komi.billing.v1"
 FORMULA_VERSION = "komi.billing.quantity-first.v2"
@@ -149,10 +151,95 @@ def hold_reason(*, source: dict, incomplete: bool, categories: dict[str, str]) -
     return None
 
 
+def _can_record_meter_charge(state: dict) -> bool:
+    deltas = state.get("delta")
+    identity = state.get("device_identity")
+    source = state.get("source")
+    reconciliation = source.get("reconciliation") if isinstance(source, dict) else None
+    return bool(
+        state.get("first_success") and state.get("last_success")
+        and isinstance(identity, dict) and (identity.get("serial") or identity.get("host"))
+        and isinstance(reconciliation, dict) and reconciliation.get("billing_safe") is True
+        and isinstance(deltas, dict) and deltas
+        and all(type(value) is int and value >= 0 for value in deltas.values())
+        and not any(state.get(flag) for flag in (
+            "identity_conflict", "identity_baseline_mismatch", "resets",
+            "counter_review", "counter_resolutions", "out_of_order",
+            "unsafe_reconciliation_seen", "cache_corruption", "opening_before_gap",
+            "finalization_conflict",
+        ))
+    )
+
+
+def capture_meter_charge(slot: int, day: date, state: dict) -> dict | None:
+    """Price the accepted cumulative difference once for this reading."""
+    if not state.get("last_success"):
+        return None
+    from services.group_meter_scope import group_epoch_covers_day
+
+    with _open(commit=False) as conn:
+        conn.execute("BEGIN")
+        if group_epoch_covers_day(conn, slot, day):
+            from services.shared_billing import capture_shared_meter_charge
+            return capture_shared_meter_charge(conn, slot, day, state)
+        if not _can_record_meter_charge(state):
+            return None
+        return _price_meter_charge(
+            conn, slot, day, state["delta"], dict.fromkeys(state["delta"], ("", "")), state["last_success"],
+        )
+
+
+def _price_meter_charge(conn, slot, day, deltas, counter_metadata, observed_at) -> dict | None:
+    mode = conn.execute("SELECT value FROM settings WHERE key='pricing_mode'").fetchone()
+    if mode == ("deferred",):
+        return None
+    prices = conn.execute(
+        """SELECT a3_color,a3_bw,a4_color,a4_bw FROM price_history
+           WHERE device_slot=? AND effective_date<=?
+           ORDER BY effective_date DESC LIMIT 1""",
+        (slot, day.isoformat()),
+    ).fetchone()
+    if prices is None:
+        return None
+
+    pricing = PricingRepository()
+    try:
+        categories = {key: category.value for key, category in pricing.get_categories(
+            slot, day, counter_metadata,
+        ).items()}
+        rates = PriceList(*prices)
+        price_cents = {category.value: _cents(rates.price(category)) for category in CostCategory}
+        waste_bp = _basis_points(get_waste_paper_pct())
+        gross, net, audit = quantity_first_amounts(deltas, categories, price_cents, waste_bp)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return {
+        "observed_at": observed_at,
+        "delta_hash": _source_hash(deltas),
+        "billing_day": get_billing_day(),
+        "category": categories,
+        "price_cents": price_cents,
+        "waste_basis_points": waste_bp,
+        "gross_cents": gross,
+        "net_cents": net,
+        "quantity_pricing": audit,
+    }
+
+
+def recorded_meter_charge(state: dict) -> dict | None:
+    charge = state.get("recorded_meter_charge")
+    if (isinstance(charge, dict) and not charge.get("shared_epoch") and _can_record_meter_charge(state)
+            and charge.get("observed_at") == state["last_success"]
+            and charge.get("delta_hash") == _source_hash(state["delta"])):
+        return charge
+    return None
+
+
 def post_daily_record(record_id: int, *, connection=None) -> int | None:
     if connection is None:
         return _post_daily_record(record_id)
     from pathlib import Path
+
     from database import get_db_path
     if (not connection.in_transaction or Path(connection.execute('PRAGMA database_list').fetchone()[2]).resolve()
             != Path(get_db_path()).resolve()):
@@ -244,9 +331,12 @@ def _post_daily_record(record_id: int) -> int | None:
             "SELECT 1 FROM price_history WHERE device_slot=? AND effective_date<=? LIMIT 1",
             (slot, record_date),
         ).fetchone()
-    if price_row is None:
+    captured_charge = source.get("recorded_meter_charge")
+    if price_row is None and captured_charge is None:
         reason = reason or "missing_price_snapshot"
-    billing_day = get_billing_day()
+    billing_day = (captured_charge["billing_day"] if isinstance(captured_charge, dict)
+                   and type(captured_charge.get("billing_day")) is int
+                   and 1 <= captured_charge["billing_day"] <= 31 else get_billing_day())
     if parsed_date is None:
         period_start = period_end = date.today()
     else:
@@ -267,11 +357,20 @@ def _post_daily_record(record_id: int) -> int | None:
             result = conn.execute("SELECT id FROM billing_ledger WHERE idempotency_key=?", (key,)).fetchone()
         return int(result[0]) if result else None
     try:
-        prices = pricing.get_prices(slot, parsed_date)
-        price_cents = {category.value: _cents(prices.price(category)) for category in CostCategory}
-        waste_bp = _basis_points(get_waste_paper_pct())
+        if captured_charge is None:
+            prices = pricing.get_prices(slot, parsed_date)
+            price_cents = {category.value: _cents(prices.price(category)) for category in CostCategory}
+            waste_bp = _basis_points(get_waste_paper_pct())
+        else:
+            if (captured_charge["observed_at"] != last_success or captured_charge["delta_hash"] != _source_hash(deltas)
+                    or captured_charge["category"] != categories):
+                raise ValueError("Recorded charge belongs to another observation")
+            price_cents = captured_charge["price_cents"]
+            waste_bp = captured_charge["waste_basis_points"]
         gross, net, quantity_audit = quantity_first_amounts(deltas, categories, price_cents, waste_bp)
-    except (TypeError, ValueError, ArithmeticError):
+        if captured_charge is not None and (gross, net) != (captured_charge["gross_cents"], captured_charge["net_cents"]):
+            raise ValueError("Recorded charge amounts do not match their pricing")
+    except (TypeError, ValueError, KeyError, AttributeError, ArithmeticError):
         return _append_hold(record_id, slot, identity, device_name, serial, record_date, period_start, period_end, source_hash, billing_day,
                             deltas, categories, source, "invalid_price_or_waste")
     attestation = {"billing_safe": True, "reconciliation": source["reconciliation"],
@@ -647,9 +746,6 @@ def _ensure_reversal(
         ),
     )
     return int(cursor.lastrowid)
-
-
-from services.peer_change_events import notify_local_change
 
 
 @notify_local_change

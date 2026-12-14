@@ -1,5 +1,6 @@
 """Shared explicit quit choice for the desktop and background agent."""
 from PyQt6.QtWidgets import QMessageBox
+
 from i18n import tr
 
 

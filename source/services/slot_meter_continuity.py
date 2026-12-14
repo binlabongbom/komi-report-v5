@@ -4,12 +4,12 @@ This reducer never guesses epoch membership from a timestamp or a smaller
 counter. The caller must supply verified epoch assignments. Creating a reviewed
 definition does not change devices, settings, invoices or the active epoch.
 """
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
-import hashlib
-import json
 
 from services.web_observations import validate_event
 

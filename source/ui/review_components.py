@@ -1,7 +1,9 @@
 """Small review form components, keeping evidence behind the decision summary."""
 from datetime import date
+
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QToolButton, QPlainTextEdit, QPushButton, QApplication
+from PyQt6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+
 from i18n import tr
 
 

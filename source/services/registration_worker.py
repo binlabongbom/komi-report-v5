@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from komi_snmp_profiler.credential_store import CredentialStoreError
-from komi_version import APP_VERSION
+from komi_version import APP_VERSION, RELEASE_LINE
 from services.registration_client import RegistrationClient, RegistrationClientResult
 from services.registration_policy import RegistrationRuntimePolicy, load_registration_policy
 from services.registration_repository import (
@@ -319,7 +319,8 @@ class RegistrationCoordinator(QObject):
         self.timer.timeout.connect(self.tick)
         self._future: Future | None = None
         self._work_finished.connect(self._after_work)
-        self.legacy_transport_enabled = not APP_VERSION.startswith("5.2.")
+        # The current release still uses the V5.2 public-client contract.
+        self.legacy_transport_enabled = not APP_VERSION.startswith(("5.2.", RELEASE_LINE + "."))
 
     def start(self) -> None:
         if not self.legacy_transport_enabled:

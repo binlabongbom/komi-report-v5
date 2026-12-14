@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import re
 import json
-import unicodedata
 import os
+import re
 import tempfile
+import unicodedata
 from collections import defaultdict
 from concurrent.futures import CancelledError
 from contextvars import ContextVar
@@ -16,6 +16,7 @@ from pathlib import Path
 from time import monotonic, sleep
 
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -24,14 +25,33 @@ from services.device_config import DeviceConfig
 from services.monthly_history import MonthlyUsage
 from services.pricing import PricingRepository, provisional_quantity_cost
 from services.raw_counter_history import RawCounterDailyRecord
+from services.report_account_print import PrintColumn
+from services.report_display import format_report_timestamp
+from services.report_export_options import ALL_REPORT_SECTIONS, REPORT_SECTIONS, validate_sections
 from services.report_operation_breakdown import (
     breakdown_from_raw_records,
     raw_operation_label,
 )
-from services.subject_history import SubjectPeriodUsage
-from services.report_export_options import ALL_REPORT_SECTIONS, validate_sections
 from services.report_period_policy import EXPORT_YEARS, validate_report_period
-from services.report_subject_names import build_subject_name_index, subject_device_identity
+from services.report_public_users import build_public_user_rows
+from services.report_raw_identity import raw_device_identity as _raw_device_identity
+from services.report_raw_identity import raw_device_key as _raw_device_key
+from services.report_subject_names import (
+    SubjectNameIndex,
+    build_subject_name_index,
+    reported_subject_ids,
+    subject_device_identity,
+)
+from services.report_user_costs import (
+    device_daily_evidence as _device_daily_evidence,
+)
+from services.report_user_costs import (
+    subject_costs as _allocate_subject_costs,
+)
+from services.report_user_costs import (
+    subject_total_cost as _subject_total_cost,
+)
+from services.subject_history import SubjectPeriodUsage
 
 NAVY = "123262"
 BLUE = "1677C8"
@@ -46,6 +66,44 @@ _EXCEL_FORMULA_PREFIXES = frozenset("=+-@")
 _ILLEGAL_XML_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f]")
 _export_control = ContextVar('excel_export_control', default=(None, None))
 _last_ui_yield = ContextVar('excel_export_last_ui_yield', default=0.0)
+_export_language = ContextVar('excel_export_language', default='th')
+
+EXCEL_FONT = "Prompt"
+BODY_FONT = Font(name=EXCEL_FONT, size=10)
+# Fix the calendar, separators and digits even when Excel uses Thai regional settings.
+EXCEL_DATE = '[$-409]dd"/"mm"/"yyyy'
+EXCEL_COUNT = '[$-409]#,##0'
+EXCEL_AMOUNT = '[$-409]#,##0.00'
+
+
+def _export_text(thai: str, english: str) -> str:
+    return english if _export_language.get() == 'en' else thai
+
+
+def _counter_heading(text: str) -> str:
+    # Used only for the authored OPERATION_FIELDS and OPERATION_DEVICE_SUBHEADERS.
+    if _export_language.get() == 'en':
+        for thai, english in (
+            ("ค่าใช้จ่ายรวม", "Total cost"), ("รวมหน้า", "Total pages"), ("รวม", "total"),
+            ("ขาวดำ", "B&W"), ("สี", "color"), ("(หน้า)", "(pages)"), ("(บาท)", "(THB)"),
+        ):
+            text = text.replace(thai, english)
+    return text
+
+
+def _operation_heading(field: str, label: str) -> str:
+    operation = raw_operation_label(field, label)
+    if operation == "ไม่พบข้อมูลแยกประเภท":
+        return _export_text(operation, "Operation unavailable")
+    return operation
+
+
+def _note_row(sheet, row, values):
+    for column, value in enumerate(values, 1):
+        cell = _set_cell_value(sheet, row, column, value)
+        cell.font = BODY_FONT
+        if isinstance(value, date):
+            cell.number_format = EXCEL_DATE
 
 
 def _checkpoint(percent=None, message=''):
@@ -133,6 +191,10 @@ class CloudReportsExportData:
     category_costs: tuple[DailyCategoryCost, ...] = ()
     raw_counter_records: tuple[RawCounterDailyRecord, ...] = ()
     sections: tuple[str, ...] = ALL_REPORT_SECTIONS
+    include_public_users: bool = False
+    print_by_printer: bool = False
+    account_print_columns: tuple[PrintColumn, ...] = ()
+    subject_name_index: SubjectNameIndex | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +305,9 @@ def build_daily_category_costs(
         target = round(float(getattr(record, cost_field)), 2)
         allocated = {field: captured.get(field, 0.0) for field, _label in CATEGORY_FIELDS}
         unallocated = captured.get('unallocated', 0.0)
+        for category, gross, net in record.recorded_category_cents:
+            if category in allocated:
+                allocated[category] += (net if include_waste_adjustment else gross) / 100
         # If the supplied report lacks matching immutable provenance, do not
         # fabricate a rate from current prices or another printer's identity.
         if round(sum(allocated.values()) + unallocated, 2) != target:
@@ -269,7 +334,7 @@ def build_daily_category_costs(
 def export_cloud_reports_xlsx(
     target: str | Path,
     report: CloudReportsExportData,
-    *, cancelled=None, progress=None,
+    *, cancelled=None, progress=None, language="th",
 ) -> Path:
     """Publish only a complete workbook; cancellation/errors preserve old files."""
     validate_sections(report.sections)
@@ -285,20 +350,22 @@ def export_cloud_reports_xlsx(
         if progress is not None:
             progress(last_percent, message)
     token = _export_control.set((cancelled, monotonic_progress))
+    language_token = _export_language.set(language)
     temporary = None
     try:
-        _checkpoint(0, 'กำลังเตรียมรายงาน…')
+        _checkpoint(0, _export_text('กำลังเตรียมรายงาน…', 'Preparing report…'))
         destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, name = tempfile.mkstemp(prefix='.komi-export-', suffix='.xlsx', dir=destination.parent)
         os.close(descriptor)
         temporary = Path(name)
         _write_report_workbook(temporary, report)
-        _checkpoint(99, 'กำลังบันทึกไฟล์…')
+        _checkpoint(99, _export_text('กำลังบันทึกไฟล์…', 'Saving workbook…'))
         os.replace(temporary, destination)
         return destination
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+        _export_language.reset(language_token)
         _export_control.reset(token)
 
 
@@ -312,9 +379,9 @@ def _write_report_workbook(target, report):
     records = tuple(report.selected_daily_records or report.selected_records)
     cost_field = "net_cost" if report.include_waste_adjustment else "gross_cost"
     cost_note = (
-        "ค่าใช้จ่ายหลังคิด % กระดาษเสียตาม Billing Ledger"
+        _export_text("ค่าใช้จ่ายหลังคิด % กระดาษเสียตาม Billing Ledger", "Net cost after the paper-waste adjustment")
         if report.include_waste_adjustment
-        else "ค่าใช้จ่ายก่อนหักกระดาษเสีย"
+        else _export_text("ค่าใช้จ่ายก่อนหักกระดาษเสีย", "Gross cost before the paper-waste adjustment")
     )
     costs = report.category_costs or (build_daily_category_costs(
         records,
@@ -327,13 +394,20 @@ def _write_report_workbook(target, report):
     workbook.remove(workbook.active)
     detail_notes = [record for record in report.raw_counter_records if record.remarks]
     if detail_notes:
-        notes = workbook.create_sheet('หมายเหตุรายละเอียด')
-        notes.append(['Slot', 'Serial', 'วันลงยอด', 'ตัวนับ', 'รหัสผู้ใช้/บัญชี', 'อ่านสำเร็จจริงล่าสุด', 'หมายเหตุ'])
-        for record in detail_notes:
+        notes = workbook.create_sheet(_export_text('หมายเหตุรายละเอียด', 'Counter notes'))
+        _note_row(notes, 1, ['Slot', 'Serial', _export_text('วันลงยอด', 'Posting date'), _export_text('ตัวนับ', 'Counter'),
+                          _export_text('รหัสผู้ใช้/บัญชี', 'User/account ID'), _export_text('อ่านสำเร็จจริงล่าสุด', 'Last successful read'),
+                          _export_text('หมายเหตุ', 'Notes')])
+        for row, record in enumerate(detail_notes, 2):
             _checkpoint()
-            values = [record.device_slot + 1, record.device_serial_snapshot, record.record_date.isoformat(),
-                      record.canonical_field, record.subject_id, record.last_success or 'ไม่มีจุดอ่านในวันนี้', '\n'.join(record.remarks)]
-            notes.append([_neutralize_untrusted_cell_string(v)[0] if isinstance(v, str) else v for v in values])
+            last_read = (
+                format_report_timestamp(record.last_success, keep_seconds=True)
+                if record.last_success else _export_text("ไม่มีจุดอ่านในวันนี้", "No reading on this day")
+            )
+            _note_row(notes, row, [
+                record.device_slot + 1, record.device_serial_snapshot, record.record_date,
+                record.canonical_field, record.subject_id, last_read, "\n".join(record.remarks),
+            ])
         notes.freeze_panes = 'A2'
         for column in ('B', 'C', 'E', 'F'):
             notes.column_dimensions[column].width = 26
@@ -342,40 +416,42 @@ def _write_report_workbook(target, report):
     noted_records = [record for record in records if record.remarks]
     if noted_records:
         all_amended = all(any(note.startswith('ฉบับแก้ไข') for note in r.remarks) for r in noted_records)
-        notes = workbook.create_sheet('หมายเหตุฉบับแก้ไข' if all_amended else 'หมายเหตุรายงาน')
-        notes.append(["Slot", "Serial", "เริ่มช่วง", "สิ้นสุดช่วง", "หมายเหตุ"])
-        for record in noted_records:
+        notes = workbook.create_sheet(_export_text('หมายเหตุฉบับแก้ไข', 'Amendment notes') if all_amended else _export_text('หมายเหตุรายงาน', 'Report notes'))
+        _note_row(notes, 1, ["Slot", "Serial", _export_text("เริ่มช่วง", "Period start"), _export_text("สิ้นสุดช่วง", "Period end"), _export_text("หมายเหตุ", "Notes")])
+        for row, record in enumerate(noted_records, 2):
             _checkpoint()
-            notes.append([record.device_slot + 1,
-                _neutralize_untrusted_cell_string(record.device_serial_snapshot)[0],
-                record.period_start.isoformat(), record.period_end.isoformat(),
-                _neutralize_untrusted_cell_string("\n".join(record.remarks))[0]])
+            _note_row(notes, row, [record.device_slot + 1, record.device_serial_snapshot,
+                              record.period_start, record.period_end, "\n".join(record.remarks)])
         notes.freeze_panes = "A2"
         notes.column_dimensions["B"].width = 24
         notes.column_dimensions["C"].width = notes.column_dimensions["D"].width = 16
         notes.column_dimensions["E"].width = 100
     writers = {
-        'printers': ('การใช้งานรายเครื่อง', lambda sheet: _write_machine_sheet(
-            sheet, records, costs, devices, period_text, cost_field=cost_field, cost_note=cost_note)),
-        'users': ('มุมมองผู้ใช้', lambda sheet: _write_user_sheet(
-            sheet, report.subjects, devices, period_text, report.raw_counter_records, costs, cost_note=cost_note)),
-        'daily': ('มุมมองรายวัน', lambda sheet: _write_daily_sheet(
-            sheet, records, costs, devices, period_text, cost_field=cost_field, cost_note=cost_note)),
-        'legacy_printers': ('Legacy-รายเครื่อง', lambda sheet: _write_legacy_machine_sheet(
-            sheet, report.raw_counter_records, report.devices, period_text)),
-        'legacy_users': ('Legacy-ผู้ใช้', lambda sheet: _write_legacy_user_sheet(
-            sheet, report.raw_counter_records, report.devices, period_text)),
-        'legacy_daily': ('Legacy-รายวัน', lambda sheet: _write_legacy_daily_sheet(
-            sheet, report.raw_counter_records, report.devices, period_text)),
+        'printers': lambda sheet: _write_machine_sheet(
+            sheet, records, costs, devices, period_text, cost_field=cost_field, cost_note=cost_note),
+        'users': lambda sheet: _write_user_sheet(
+            sheet, report.subjects, devices, period_text, report.raw_counter_records, costs, cost_note=cost_note,
+            public_records=records if report.include_public_users else (),
+            print_columns=report.account_print_columns, print_by_printer=report.print_by_printer,
+            name_index=report.subject_name_index),
+        'daily': lambda sheet: _write_daily_sheet(
+            sheet, records, costs, devices, period_text, cost_field=cost_field, cost_note=cost_note),
+        'legacy_printers': lambda sheet: _write_legacy_machine_sheet(
+            sheet, report.raw_counter_records, report.devices, period_text),
+        'legacy_users': lambda sheet: _write_legacy_user_sheet(
+            sheet, report.raw_counter_records, report.devices, period_text),
+        'legacy_daily': lambda sheet: _write_legacy_daily_sheet(
+            sheet, report.raw_counter_records, report.devices, period_text),
     }
+    titles = {key: _export_text(thai, english) for key, thai, english in REPORT_SECTIONS}
     for index, key in enumerate(sections):
-        title, write = writers[key]
-        _checkpoint(10 + index * 75 // len(sections), f'กำลังสร้าง {title}…')
-        write(workbook.create_sheet(title, index))
+        title = titles[key]
+        _checkpoint(10 + index * 75 // len(sections), _export_text(f'กำลังสร้าง {title}…', f'Preparing {title}…'))
+        writers[key](workbook.create_sheet(title, index))
 
     workbook.calculation.fullCalcOnLoad = True
     workbook.calculation.forceFullCalc = True
-    _checkpoint(90, 'กำลังเขียนไฟล์ Excel…')
+    _checkpoint(90, _export_text('กำลังเขียนไฟล์ Excel…', 'Writing Excel workbook…'))
     try:
         workbook.save(destination)
     finally:
@@ -401,28 +477,6 @@ def _raw_display_label(
     return f"{base} [{source_path}]" if duplicate and source_path else base
 
 
-def _raw_device_identity(
-    slot: int,
-    serial: str,
-    name: str,
-) -> str:
-    normalized_serial = str(serial or "").strip().casefold()
-    if normalized_serial:
-        return f"serial:{normalized_serial}"
-    return f"unknown:{slot}:{str(name or '').strip().casefold()}"
-
-
-def _raw_device_key(record: RawCounterDailyRecord) -> tuple[int, str]:
-    return (
-        int(record.device_slot),
-        _raw_device_identity(
-            int(record.device_slot),
-            record.device_serial_snapshot,
-            record.device_name_snapshot,
-        ),
-    )
-
-
 def _masked_serial(serial: str) -> str:
     value = str(serial or "").strip()
     return f"••••{value[-4:]}" if value else ""
@@ -435,6 +489,8 @@ def _raw_device_columns(
     columns: dict[tuple[int, str], _DeviceColumn] = {}
     for record in records:
         key = _raw_device_key(record)
+        if key in columns:
+            continue  # Keep the first raw witness without recreating its label.
         name = record.device_name_snapshot or f"MFP {record.device_slot + 1}"
         serial_suffix = _masked_serial(record.device_serial_snapshot)
         columns.setdefault(
@@ -445,7 +501,7 @@ def _raw_device_columns(
                 label=(
                     f"Slot {key[0] + 1} · {name} · {serial_suffix}"
                     if serial_suffix
-                    else f"Slot {key[0] + 1} · {name} · ไม่พบ Serial"
+                    else f"Slot {key[0] + 1} · {name} · {_export_text('ไม่พบ Serial', 'No serial')}"
                 ),
             ),
         )
@@ -463,7 +519,7 @@ def _raw_device_columns(
                 label=(
                     f"Slot {key[0] + 1} · {device.name} · {serial_suffix}"
                     if serial_suffix
-                    else f"Slot {key[0] + 1} · {device.name} · ไม่พบ Serial"
+                    else f"Slot {key[0] + 1} · {device.name} · {_export_text('ไม่พบ Serial', 'No serial')}"
                 ),
             ),
         )
@@ -476,7 +532,7 @@ def _raw_total(records) -> float | str:
         return "—"
     total = sum(float(item.delta_value) for item in values)
     if any(item.needs_review for item in values):
-        return f"{total:g} · รอตรวจสอบยอดมิเตอร์"
+        return f"{total:g} · {_export_text('รอตรวจสอบยอดมิเตอร์', 'Meter review required')}"
     return total
 
 
@@ -497,17 +553,18 @@ def _write_legacy_machine_sheet(
     columns = max(2, 2 + len(device_columns))
     _sheet_title(
         worksheet,
-        "Legacy — รายเครื่อง",
-        f"ช่วงวันที่ {period_text} · ชื่อ Counter และค่าตรงจากเครื่อง ไม่มีการ Map",
+        _export_text("Legacy — รายเครื่อง", "Legacy — printers"),
+        _export_text(f"ช่วงวันที่ {period_text} · ชื่อ Counter และค่าตรงจากเครื่อง ไม่มีการ Map",
+               f"Period {period_text} · Original device counter names and readings"),
         columns,
     )
-    _header_cell(worksheet.cell(4, 1, "กลุ่มงาน"), NAVY)
-    _header_cell(worksheet.cell(4, 2, "ประเภท Counter (ชื่อจากเครื่อง)"), NAVY)
+    _header_cell(worksheet.cell(4, 1, _export_text("กลุ่มงาน", "Operation")), NAVY)
+    _header_cell(worksheet.cell(4, 2, _export_text("ประเภท Counter (ชื่อจากเครื่อง)", "Counter (device label)")), NAVY)
     for column, device in enumerate(device_columns, start=3):
         _header_cell(_set_cell_value(worksheet, 4, column, device.label), BLUE)
     for row_no, raw_type in enumerate(types, start=5):
         row: list[object] = [
-            raw_operation_label(raw_type[0], raw_type[1]),
+            _operation_heading(raw_type[0], raw_type[1]),
             _raw_display_label(raw_type, types),
         ]
         for device in device_columns:
@@ -518,7 +575,7 @@ def _write_legacy_machine_sheet(
             )
         _write_row(worksheet, row_no, row, currency_columns=set())
     if not types:
-        _empty_row(worksheet, 5, columns, "ไม่มี Raw Counter ในช่วงวันที่เลือก")
+        _empty_row(worksheet, 5, columns, _export_text("ไม่มี Raw Counter ในช่วงวันที่เลือก", "No raw counters in the selected period"))
     _finish_sheet(worksheet, columns, max(5, 4 + len(types)), freeze="C5", first_width=24)
     worksheet.column_dimensions["B"].width = 34
 
@@ -550,28 +607,25 @@ def _write_legacy_user_sheet(
     period_text: str,
 ) -> None:
     subject_records = tuple(record for record in records if record.is_subject)
+    name_index = build_subject_name_index((), subject_records, checkpoint=lambda _index: _checkpoint())
     indexed = defaultdict(list)
+    subjects = {}
+    presentations = {}
     for record in subject_records:
-        indexed[(record.subject_type, record.subject_id, _raw_device_key(record), _raw_type(record))].append(record)
+        group, name = name_index.presentation(record, cache=presentations)
+        subjects[group] = (name, record.subject_type)
+        indexed[(group, _raw_device_key(record), _raw_type(record))].append(record)
     names = {item.key: item.label for item in _raw_device_columns(records, devices)}
     dynamic = _raw_dynamic_columns(subject_records)
-    subjects = tuple(
-        sorted(
-            {
-                (record.subject_type, record.subject_id, record.subject_name or record.subject_id)
-                for record in subject_records
-            },
-            key=lambda item: (item[2].casefold(), item[0], item[1]),
-        )
-    )
     columns = max(1, 1 + len(dynamic))
     _sheet_title(
         worksheet,
-        "Legacy — ผู้ใช้",
-        f"ช่วงวันที่ {period_text} · ทุกประเภท Counter ต่อผู้ใช้และต่อเครื่องตามข้อมูลต้นทาง",
+        _export_text("Legacy — ผู้ใช้", "Legacy — users"),
+        _export_text(f"ช่วงวันที่ {period_text} · ทุกประเภท Counter ต่อผู้ใช้และต่อเครื่องตามข้อมูลต้นทาง",
+               f"Period {period_text} · Source counters by user and printer"),
         columns,
     )
-    _header_cell(worksheet.cell(4, 1, "ผู้ใช้ / Account"), NAVY)
+    _header_cell(worksheet.cell(4, 1, _export_text("ผู้ใช้ / Account", "User / Account")), NAVY)
     raw_types = tuple((item[2], item[3], item[4]) for item in dynamic)
     for column, (slot, identity, field, label, source_path) in enumerate(dynamic, start=2):
         _header_cell(
@@ -580,22 +634,23 @@ def _write_legacy_user_sheet(
                 4,
                 column,
                 f"{names.get((slot, identity), f'Slot {slot + 1}')}\n"
-                f"{raw_operation_label(field, label)} · "
+                f"{_operation_heading(field, label)} · "
                 f"{_raw_display_label((field, label, source_path), raw_types)}",
             ),
             (BLUE, TEAL, PURPLE)[slot % 3],
         )
-    for row_no, (subject_type, subject_id, subject_name) in enumerate(subjects, start=5):
+    for row_no, group in enumerate(sorted(subjects, key=lambda key: subjects[key][0].casefold()), start=5):
+        subject_name, subject_type = subjects[group]
         row: list[object] = [f"{subject_name} ({subject_type})"]
         for slot, identity, field, label, source_path in dynamic:
             row.append(
                 _raw_total(
-                    indexed.get((subject_type, subject_id, (slot, identity), (field, label, source_path)), ())
+                    indexed.get((group, (slot, identity), (field, label, source_path)), ())
                 )
             )
         _write_row(worksheet, row_no, row, currency_columns=set())
     if not subjects:
-        _empty_row(worksheet, 5, columns, "ไม่มี Raw Counter แยกผู้ใช้ / Account")
+        _empty_row(worksheet, 5, columns, _export_text("ไม่มี Raw Counter แยกผู้ใช้ / Account", "No raw counters by user or account"))
     _finish_sheet(worksheet, columns, max(5, 4 + len(subjects)), freeze="B5", first_width=28)
 
 
@@ -615,11 +670,12 @@ def _write_legacy_daily_sheet(
     columns = max(1, 1 + len(dynamic))
     _sheet_title(
         worksheet,
-        "Legacy — รายวัน",
-        f"ช่วงวันที่ {period_text} · หนึ่งวันต่อหนึ่งแถว · ไม่มีการ Map หรือเดาค่าที่ขาด",
+        _export_text("Legacy — รายวัน", "Legacy — daily"),
+        _export_text(f"ช่วงวันที่ {period_text} · หนึ่งวันต่อหนึ่งแถว · ไม่มีการ Map หรือเดาค่าที่ขาด",
+               f"Period {period_text} · One row per day · Missing values are left blank"),
         columns,
     )
-    _header_cell(worksheet.cell(4, 1, "วันที่"), NAVY)
+    _header_cell(worksheet.cell(4, 1, _export_text("วันที่", "Date")), NAVY)
     raw_types = tuple((item[2], item[3], item[4]) for item in dynamic)
     for column, (slot, identity, field, label, source_path) in enumerate(dynamic, start=2):
         _header_cell(
@@ -628,7 +684,7 @@ def _write_legacy_daily_sheet(
                 4,
                 column,
                 f"{names.get((slot, identity), f'Slot {slot + 1}')}\n"
-                f"{raw_operation_label(field, label)} · "
+                f"{_operation_heading(field, label)} · "
                 f"{_raw_display_label((field, label, source_path), raw_types)}",
             ),
             (BLUE, TEAL, PURPLE)[slot % 3],
@@ -642,9 +698,9 @@ def _write_legacy_daily_sheet(
                 )
             )
         _write_row(worksheet, row_no, row, currency_columns=set())
-        worksheet.cell(row_no, 1).number_format = "dd/mm/yyyy"
+        worksheet.cell(row_no, 1).number_format = EXCEL_DATE
     if not days:
-        _empty_row(worksheet, 5, columns, "ไม่มี Raw Counter รายวัน")
+        _empty_row(worksheet, 5, columns, _export_text("ไม่มี Raw Counter รายวัน", "No daily raw counters"))
     _finish_sheet(worksheet, columns, max(5, 4 + len(days)), freeze="B5", first_width=14)
 
 
@@ -676,24 +732,22 @@ def _operation_cost(
     if not category_field or not all(_cost_available(record) for record in records):
         return None
     costs_by_day: defaultdict[date, float] = defaultdict(float)
+    unavailable_days = set()
     for cost in costs:
+        if not cost.available or abs(cost.unallocated) > 0.001:
+            unavailable_days.add(cost.record_date)
         costs_by_day[cost.record_date] += float(getattr(cost, category_field, 0.0) or 0.0)
     amount = 0.0
     for record in records:
         category_usage = _combined(record, category_field)
         operation_usage = _combined(record, operation_field)
         if category_usage > 0 and operation_usage > 0:
-            if record.period_start not in costs_by_day:
+            # A known manual total is not proof of its B&W/color split. Keep
+            # missing allocation distinct from zero and from a partial sum.
+            if record.period_start not in costs_by_day or record.period_start in unavailable_days:
                 return None
             amount += costs_by_day[record.period_start] * operation_usage / category_usage
     return round(amount, 2)
-
-
-from services.report_user_costs import (
-    device_daily_evidence as _device_daily_evidence,
-    subject_total_cost as _subject_total_cost,
-    subject_costs as _allocate_subject_costs,
-)
 
 
 def _subject_costs(subject_records, device_key, evidence):
@@ -718,27 +772,28 @@ def _write_machine_sheet(
     total_columns = 1 + len(OPERATION_FIELDS) * 2 + 6
     _sheet_title(
         worksheet,
-        "การใช้งานรายเครื่อง",
-        f"ช่วงวันที่ {period_text} · หนึ่งเครื่องต่อหนึ่งแถว · {cost_note}",
+        _export_text("การใช้งานรายเครื่อง", "Printer usage"),
+        _export_text(f"ช่วงวันที่ {period_text} · หนึ่งเครื่องต่อหนึ่งแถว · {cost_note}",
+               f"Period {period_text} · One row per printer · {cost_note}"),
         total_columns,
     )
-    _header_cell(worksheet.cell(3, 1, "เครื่องพิมพ์"), NAVY)
-    _header_cell(worksheet.cell(4, 1, "ชื่อเครื่อง"), NAVY)
+    _header_cell(worksheet.cell(3, 1, _export_text("เครื่องพิมพ์", "Printer")), NAVY)
+    _header_cell(worksheet.cell(4, 1, _export_text("ชื่อเครื่อง", "Printer name")), NAVY)
     column = 2
     for _field, label, _cost_field, operation in OPERATION_FIELDS:
         color = BLUE if operation == "print" else TEAL
         worksheet.merge_cells(start_row=3, start_column=column, end_row=3, end_column=column + 1)
-        _header_cell(worksheet.cell(3, column, label), color)
-        _header_cell(worksheet.cell(4, column, "จำนวนหน้า"), color)
-        _header_cell(worksheet.cell(4, column + 1, "ค่าใช้จ่าย (บาท)"), color)
+        _header_cell(worksheet.cell(3, column, _counter_heading(label)), color)
+        _header_cell(worksheet.cell(4, column, _export_text("จำนวนหน้า", "Pages")), color)
+        _header_cell(worksheet.cell(4, column + 1, _export_text("ค่าใช้จ่าย (บาท)", "Cost (THB)")), color)
         column += 2
     for group_label, detail_label in (
-        ("Scan", "จำนวน"),
-        ("Print", "รวมหน้า"),
-        ("Copy", "รวมหน้า"),
-        ("รวม", "จำนวนหน้า"),
-        ("รวม", "ค่าใช้จ่าย (บาท)"),
-        ("สถานะ", "ผลตรวจ"),
+        ("Scan", _export_text("จำนวน", "Count")),
+        ("Print", _export_text("รวมหน้า", "Total pages")),
+        ("Copy", _export_text("รวมหน้า", "Total pages")),
+        (_export_text("รวม", "Total"), _export_text("จำนวนหน้า", "Pages")),
+        (_export_text("รวม", "Total"), _export_text("ค่าใช้จ่าย (บาท)", "Cost (THB)")),
+        (_export_text("สถานะ", "Status"), _export_text("ผลตรวจ", "Review result")),
     ):
         _header_cell(worksheet.cell(3, column, group_label), NAVY)
         _header_cell(worksheet.cell(4, column, detail_label), NAVY)
@@ -785,8 +840,45 @@ def _write_machine_sheet(
         } | {total_columns - 1}
         _write_row(worksheet, row_index, row, currency_columns=currency_columns)
     if not devices:
-        _empty_row(worksheet, 5, total_columns, "ไม่มีข้อมูลเครื่องพิมพ์ในช่วงวันที่เลือก")
+        _empty_row(worksheet, 5, total_columns, _export_text("ไม่มีข้อมูลเครื่องพิมพ์ในช่วงวันที่เลือก", "No printer data in the selected period"))
     _finish_sheet(worksheet, total_columns, max(5, 4 + len(devices)), freeze="B5", first_width=30)
+
+
+def _public_user_row(records, subjects, devices, names, fixed_columns):
+    """Keep unassigned pages on the original printer. Never allocate costs to a virtual user."""
+    by_printer = defaultdict(list)
+    for record in records:
+        slot, identity = _record_device_key(record)
+        if identity == f"slot:{slot}":
+            identity = names.slot_identities.get(slot, identity)
+        by_printer[slot, identity].append(record)
+    by_slot = defaultdict(list)
+    for subject in subjects:
+        by_slot[subject.device_slot].append(subject)
+    row = ["Public User", "public"] + [None] * (fixed_columns - 2)
+    total = 0
+    review = False
+    found = False
+    for device in devices:
+        _checkpoint()
+        group = build_public_user_rows(by_printer[device.key], (), subjects=by_slot[device.slot])
+        if not group:
+            row.extend([None] * len(OPERATION_DEVICE_SUBHEADERS))
+            continue
+        found = True
+        values = group[0]["by_slot"][device.slot]
+        for field, *_ in OPERATION_FIELDS:
+            row.extend((values[field] if field in values["available_fields"] else None, None))
+        row.extend((values["scan"],
+                    group[0]["print"] if values["print_available"] else None,
+                    group[0]["copy"] if values["copy_available"] else None,
+                    values["total"], None))
+        total += values["total"]
+        review |= group[0]["review"]
+    if not found:
+        return None
+    status = _export_text("ตรวจสอบ", "Review") if review else _export_text("ไม่มีบัญชี", "Unattributed")
+    return [*row, total, status]
 
 
 def _write_user_sheet(
@@ -798,8 +890,12 @@ def _write_user_sheet(
     costs: tuple[DailyCategoryCost, ...],
     *,
     cost_note: str,
+    public_records=(),
+    print_columns: tuple[PrintColumn, ...] = (),
+    print_by_printer: bool = False,
+    name_index: SubjectNameIndex | None = None,
 ) -> None:
-    names = build_subject_name_index(subjects, raw_records, checkpoint=lambda _index: _checkpoint())
+    names = name_index or build_subject_name_index(subjects, raw_records, checkpoint=lambda _index: _checkpoint())
     # The Users identity index can recognize an unambiguous slot-only legacy
     # record as the same printer as a serial record. Apply that identity to
     # columns as well as records, so the same Raw evidence appears only once.
@@ -811,24 +907,50 @@ def _write_user_sheet(
         if key not in user_devices or device.identity == identity:
             user_devices[key] = _DeviceColumn(device.slot, identity, device.label)
     devices = tuple(user_devices.values())
-    fixed_columns = 3
+    subject_groups: dict[str, dict[str, object]] = {}
+    for subject in subjects:
+        key = names.group_key(subject)
+        group = subject_groups.setdefault(key, {"name": names.name(subject), "records": []})
+        group["records"].append(subject)
+    for group in subject_groups.values():
+        group["ids"] = reported_subject_ids(record.subject_id for record in group["records"])
+    ordered_groups = sorted(
+        subject_groups.items(),
+        key=lambda item: str(item[1]["name"]).casefold(),
+    )
+    id_columns = max(1, max((len(group["ids"]) for group in subject_groups.values()), default=0))
+    print_width = len(print_columns) if print_by_printer else int(bool(print_columns))
+    fixed_columns = 2 + id_columns + print_width
     total_columns = fixed_columns + len(devices) * len(OPERATION_DEVICE_SUBHEADERS) + 2
     _sheet_title(
         worksheet,
-        "มุมมองผู้ใช้",
-        (
+        _export_text("มุมมองผู้ใช้", "Users"),
+        _export_text(
             f"ช่วงวันที่ {period_text} · หนึ่งผู้ใช้ต่อหนึ่งแถว · "
             "แยก Print/Copy เฉพาะ Counter ที่ต้นทางระบุชัดเจน และไม่ประมาณค่าที่ขาด · "
-            f"{cost_note}"
+            f"{cost_note}",
+            f"Period {period_text} · One row per user · Print/copy shown for explicit source counters only · {cost_note}",
         ),
         total_columns,
     )
     for column, (group_label, detail_label) in enumerate(
-        (("ผู้ใช้ / Account", "ชื่อ"), ("ประเภท", "User / Account"), ("รหัส", "ID")),
+        ((_export_text("ผู้ใช้ / Account", "User / Account"), _export_text("ชื่อ", "Name")), (_export_text("ประเภท", "Type"), "User / Account"),
+         *(("User ID / Account ID", "ID" if index == 1 else f"ID {index}") for index in range(1, id_columns + 1))),
         start=1,
     ):
         _header_cell(worksheet.cell(3, column, group_label), NAVY)
         _header_cell(worksheet.cell(4, column, detail_label), NAVY)
+    if print_columns:
+        labels = ([source.printer for source in print_columns] if print_by_printer
+                  else [_export_text("ทุกเครื่อง", "All printers")])
+        for offset, label in enumerate(labels):
+            column = 3 + id_columns + offset
+            _header_cell(_set_cell_value(worksheet, 3, column, label), NAVY)
+            _header_cell(worksheet.cell(4, column, _export_text("Print สะสม", "Cumulative Print")), NAVY)
+            sources = (print_columns[offset],) if print_by_printer else print_columns
+            worksheet.cell(4, column).comment = Comment("\n".join(
+                f"{source.printer} · {format_report_timestamp(source.observed_at)}" for source in sources
+            ), "KOMI Report")
     column = fixed_columns + 1
     for index, device in enumerate(devices):
         end_column = column + len(OPERATION_DEVICE_SUBHEADERS) - 1
@@ -836,22 +958,13 @@ def _write_user_sheet(
         worksheet.merge_cells(start_row=3, start_column=column, end_row=3, end_column=end_column)
         _header_cell(_set_cell_value(worksheet, 3, column, device.label), color)
         for offset, label in enumerate(OPERATION_DEVICE_SUBHEADERS):
-            _header_cell(worksheet.cell(4, column + offset, label), color)
+            _header_cell(worksheet.cell(4, column + offset, _counter_heading(label)), color)
         column = end_column + 1
-    _header_cell(worksheet.cell(3, column, "รวมทุกเครื่อง"), NAVY)
-    _header_cell(worksheet.cell(4, column, "จำนวนหน้า"), NAVY)
-    _header_cell(worksheet.cell(3, column + 1, "สถานะ"), NAVY)
-    _header_cell(worksheet.cell(4, column + 1, "ผลตรวจ"), NAVY)
+    _header_cell(worksheet.cell(3, column, _export_text("รวมทุกเครื่อง", "All printers")), NAVY)
+    _header_cell(worksheet.cell(4, column, _export_text("จำนวนหน้า", "Pages")), NAVY)
+    _header_cell(worksheet.cell(3, column + 1, _export_text("สถานะ", "Status")), NAVY)
+    _header_cell(worksheet.cell(4, column + 1, _export_text("ผลตรวจ", "Review result")), NAVY)
 
-    subject_groups: dict[str, dict[str, object]] = {}
-    for subject in subjects:
-        key = names.group_key(subject)
-        group = subject_groups.setdefault(key, {"name": names.name(subject), "records": []})
-        group["records"].append(subject)
-    ordered_groups = sorted(
-        subject_groups.items(),
-        key=lambda item: str(item[1]["name"]).casefold(),
-    )
     raw_groups: defaultdict[tuple[str, str, tuple[int, str]], list[RawCounterDailyRecord]] = defaultdict(list)
     for record in raw_records:
         if not record.is_subject:
@@ -861,7 +974,20 @@ def _write_user_sheet(
             (record.subject_type, record.subject_id, (record.device_slot, identity))
         ].append(record)
     evidence = names.compatible_device_evidence(_device_daily_evidence(raw_records, costs))
-    for row_index, (_group_key, group) in enumerate(ordered_groups, start=5):
+    first_user = 5
+    if public_records:
+        public_row = _public_user_row(public_records, subjects, devices, names, fixed_columns)
+        if public_row:
+            _write_row(worksheet, first_user, public_row, currency_columns=set())
+            first_user += 1
+    amount_offsets = [2 * (index + 1) for index in range(len(OPERATION_FIELDS))]
+    amount_offsets.append(len(OPERATION_DEVICE_SUBHEADERS))
+    currency_columns = {
+        fixed_columns + device_index * len(OPERATION_DEVICE_SUBHEADERS) + offset
+        for device_index in range(len(devices))
+        for offset in amount_offsets
+    }
+    for row_index, (group_key, group) in enumerate(ordered_groups, start=first_user):
         subject_records = tuple(group["records"])
         subject_keys_by_device = defaultdict(set)
         subject_usage = defaultdict(float)
@@ -869,17 +995,21 @@ def _write_user_sheet(
             slot, identity, kind, subject_id = names.key(record)
             subject_keys_by_device[(slot, identity)].add((kind, subject_id))
             subject_usage[(slot, identity, kind, subject_id)] += record.period_usage
-        subject_ids = sorted({str(record.subject_id) for record in subject_records})
-        # Printer-local IDs can differ for the same display name. Retain their
-        # provenance while using the same presentation grouping as the screen.
-        id_label = subject_ids[0] if len(subject_ids) == 1 else " | ".join(
-            f"Slot {slot + 1}: {subject_id}"
-            for slot, subject_id in sorted({
-                (int(record.device_slot), str(record.subject_id)) for record in subject_records
-            })
-        )
-        row: list[object] = [group["name"], subject_records[0].subject_type, id_label]
+        ids = group["ids"]
+        row: list[object] = [group["name"], subject_records[0].subject_type, *ids]
+        row.extend([None] * (id_columns - len(ids)))
+        counts = [source.by_key.get(group_key) for source in print_columns]
+        if print_by_printer:
+            row.extend(counts)
+        elif counts:
+            matched = [count for count in counts if count is not None]
+            row.append(sum(matched) if matched else None)
+        group_review = any(record.needs_review for record in subject_records)
+        needs_review = group_review
         for device in devices:
+            if device.key not in subject_keys_by_device:
+                row.extend([None] * len(OPERATION_DEVICE_SUBHEADERS))
+                continue
             usage = sum(
                 subject_usage[(*device.key, kind, subject_id)]
                 for kind, subject_id in subject_keys_by_device[device.key]
@@ -892,14 +1022,21 @@ def _write_user_sheet(
                 # presentation rows, matching the screen and avoiding one
                 # account's counter format overriding another account's data.
                 breakdown = breakdown_from_raw_records(subject_raw)
-                amounts = _subject_costs(subject_raw, device.key, evidence)
+                local_usage = subject_usage[(*device.key, subject_type, subject_id)]
+                complete = (not group_review and not any(record.needs_review for record in subject_raw)
+                            and not breakdown.print_other and not breakdown.copy_other
+                            and abs(breakdown.print_total + breakdown.copy_total - local_usage) < 0.001)
+                needs_review |= not complete
+                amounts = (_subject_costs(subject_raw, device.key, evidence) if complete else
+                           {field: None for field, _label, _category, _operation in OPERATION_FIELDS})
                 details.append((breakdown, amounts))
-                if (subject_usage[(*device.key, subject_type, subject_id)]
-                        or breakdown.print_total or breakdown.copy_total):
+                if local_usage or breakdown.print_total or breakdown.copy_total:
                     # A local account with usage but no price/counter evidence
                     # must keep the combined cost unavailable, not partial.
                     total_amounts.append(_subject_total_cost(breakdown, amounts))
-            for field, _label, category_field, operation in OPERATION_FIELDS:
+                elif complete and subject_raw:
+                    total_amounts.append(0.0)  # Verified zero, not absent evidence.
+            for field, _label, _category_field, operation in OPERATION_FIELDS:
                 available = any(getattr(breakdown, f"{operation}_available")
                                 for breakdown, _amounts in details)
                 row.extend(
@@ -925,33 +1062,35 @@ def _write_user_sheet(
         row.extend(
             (
                 sum(record.period_usage for record in subject_records),
-                "ตรวจสอบ" if any(record.needs_review for record in subject_records) else "พร้อมใช้",
+                _export_text("ตรวจสอบ", "Review") if needs_review else _export_text("พร้อมใช้", "Ready"),
             )
         )
-        currency_columns = {
-            fixed_columns
-            + 2
-            + device_index * len(OPERATION_DEVICE_SUBHEADERS)
-            + field_index * 2
-            for device_index in range(len(devices))
-            for field_index in range(len(OPERATION_FIELDS))
-        } | {
-            fixed_columns
-            + device_index * len(OPERATION_DEVICE_SUBHEADERS)
-            + len(OPERATION_DEVICE_SUBHEADERS)
-            for device_index in range(len(devices))
-        }
         _write_row(worksheet, row_index, row, currency_columns=currency_columns)
-        completed = row_index - 4
+        if len(ids) > 1:
+            for column, local_id in enumerate(ids, start=3):
+                slots = sorted({item.device_slot + 1 for item in subject_records if str(item.subject_id) == local_id})
+                worksheet.cell(row_index, column).comment = Comment(
+                    "Slot " + ", ".join(map(str, slots)), "KOMI Report")
+        completed = row_index - first_user + 1
         _checkpoint(25 + 25 * completed // len(ordered_groups),
-                    f'กำลังสร้างรายงานผู้ใช้ {completed}/{len(ordered_groups)} คน…')
-    if not subject_groups:
-        _empty_row(worksheet, 5, total_columns, "ไม่มีข้อมูลผู้ใช้ / Account Track ในช่วงวันที่เลือก")
+                    _export_text(f'กำลังสร้างรายงานผู้ใช้ {completed}/{len(ordered_groups)} คน…',
+                                 f'Writing users {completed}/{len(ordered_groups)}…'))
+    next_row = first_user + len(ordered_groups)
+    if print_by_printer:
+        for index, source in enumerate(print_columns):
+            for name, account_id, count in source.unmatched:
+                row = [name, "account", account_id] + [None] * (total_columns - 3)
+                row[2 + id_columns + index] = count
+                row[-1] = _export_text("ยังจับคู่ไม่ได้", "Unmatched")
+                _write_row(worksheet, next_row, row, currency_columns=set())
+                next_row += 1
+    if next_row == 5:
+        _empty_row(worksheet, 5, total_columns, _export_text("ไม่มีข้อมูลผู้ใช้ / Account Track ในช่วงวันที่เลือก", "No user or account data in the selected period"))
     _finish_sheet(
         worksheet,
         total_columns,
-        max(5, 4 + len(subject_groups)),
-        freeze="D5",
+        max(5, next_row - 1),
+        freeze=f"{get_column_letter(fixed_columns + 1)}5",
         first_width=26,
     )
 
@@ -969,12 +1108,13 @@ def _write_daily_sheet(
     total_columns = 1 + len(devices) * len(OPERATION_DEVICE_SUBHEADERS) + 2
     _sheet_title(
         worksheet,
-        "มุมมองรายวัน",
-        f"ช่วงวันที่ {period_text} · หนึ่งวันต่อหนึ่งแถว ไม่มีวันที่ซ้ำ · {cost_note}",
+        _export_text("มุมมองรายวัน", "Daily usage"),
+        _export_text(f"ช่วงวันที่ {period_text} · หนึ่งวันต่อหนึ่งแถว ไม่มีวันที่ซ้ำ · {cost_note}",
+               f"Period {period_text} · One row per day · {cost_note}"),
         total_columns,
     )
-    _header_cell(worksheet.cell(3, 1, "วันที่"), NAVY)
-    _header_cell(worksheet.cell(4, 1, "วันที่"), NAVY)
+    _header_cell(worksheet.cell(3, 1, _export_text("วันที่", "Date")), NAVY)
+    _header_cell(worksheet.cell(4, 1, _export_text("วันที่", "Date")), NAVY)
     column = 2
     for index, device in enumerate(devices):
         end_column = column + len(OPERATION_DEVICE_SUBHEADERS) - 1
@@ -982,11 +1122,11 @@ def _write_daily_sheet(
         worksheet.merge_cells(start_row=3, start_column=column, end_row=3, end_column=end_column)
         _header_cell(_set_cell_value(worksheet, 3, column, device.label), color)
         for offset, label in enumerate(OPERATION_DEVICE_SUBHEADERS):
-            _header_cell(worksheet.cell(4, column + offset, label), color)
+            _header_cell(worksheet.cell(4, column + offset, _counter_heading(label)), color)
         column = end_column + 1
     for group_label, detail_label in (
-        ("รวมทุกเครื่อง", "จำนวนหน้า"),
-        ("รวมทุกเครื่อง", "ค่าใช้จ่าย (บาท)"),
+        (_export_text("รวมทุกเครื่อง", "All printers"), _export_text("จำนวนหน้า", "Pages")),
+        (_export_text("รวมทุกเครื่อง", "All printers"), _export_text("ค่าใช้จ่าย (บาท)", "Cost (THB)")),
     ):
         _header_cell(worksheet.cell(3, column, group_label), NAVY)
         _header_cell(worksheet.cell(4, column, detail_label), NAVY)
@@ -1059,9 +1199,9 @@ def _write_daily_sheet(
             daily_cost_available &= available_cost
         row.extend((daily_usage, daily_cost if daily_cost_available else None))
         _write_row(worksheet, row_index, row, currency_columns=currency_columns)
-        worksheet.cell(row_index, 1).number_format = "dd/mm/yyyy"
+        worksheet.cell(row_index, 1).number_format = EXCEL_DATE
     if not days:
-        _empty_row(worksheet, 5, total_columns, "ไม่มีข้อมูลรายวันในช่วงวันที่เลือก")
+        _empty_row(worksheet, 5, total_columns, _export_text("ไม่มีข้อมูลรายวันในช่วงวันที่เลือก", "No daily data in the selected period"))
     _finish_sheet(worksheet, total_columns, max(5, 4 + len(days)), freeze="B5", first_width=14)
 
 
@@ -1133,13 +1273,13 @@ def _cost_available(record):
 
 def _review_status(records: tuple[MonthlyUsage, ...]) -> str:
     if any(record.held_days or record.incomplete_days or not _cost_available(record) for record in records):
-        return 'ตรวจสอบ'
-    return 'ยอดชั่วคราว' if any(record.provisional_days for record in records) else 'พร้อมใช้'
+        return _export_text("ตรวจสอบ", "Review")
+    return _export_text("ยอดชั่วคราว", "Provisional") if any(record.provisional_days for record in records) else _export_text("พร้อมใช้", "Ready")
 
 
 def _period_text(period: tuple[str, str] | None) -> str:
     if period is None:
-        return "ข้อมูลทั้งหมด"
+        return _export_text("ข้อมูลทั้งหมด", "All data")
     start, end = (date.fromisoformat(value) for value in period)
     return f"{start:%d/%m/%Y} – {end:%d/%m/%Y}"
 
@@ -1197,13 +1337,13 @@ def _set_cell_value(
 def _sheet_title(worksheet, title: str, subtitle: str, columns: int) -> None:
     worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=columns)
     title_cell = _set_cell_value(worksheet, 1, 1, title)
-    title_cell.font = Font(name="Aptos Display", size=16, bold=True, color=WHITE)
+    title_cell.font = Font(name=EXCEL_FONT, size=16, bold=True, color=WHITE)
     title_cell.fill = PatternFill("solid", fgColor=NAVY)
     title_cell.alignment = Alignment(horizontal="left", vertical="center")
     worksheet.row_dimensions[1].height = 28
     worksheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=columns)
     subtitle_cell = _set_cell_value(worksheet, 2, 1, subtitle)
-    subtitle_cell.font = Font(name="Aptos", size=10, color=MUTED)
+    subtitle_cell.font = Font(name=EXCEL_FONT, size=10, color=MUTED)
     subtitle_cell.fill = PatternFill("solid", fgColor=PALE)
     subtitle_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
     worksheet.row_dimensions[2].height = 30
@@ -1216,7 +1356,7 @@ def _header_cell(cell, color: str) -> None:
         if neutralized:
             cell.quotePrefix = True
     cell.fill = PatternFill("solid", fgColor=color)
-    cell.font = Font(name="Aptos", size=10, bold=True, color=WHITE)
+    cell.font = Font(name=EXCEL_FONT, size=10, bold=True, color=WHITE)
     cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
 
@@ -1224,12 +1364,13 @@ def _write_row(worksheet, row_index: int, row: list[object], *, currency_columns
     _checkpoint()
     for column, value in enumerate(row, start=1):
         cell = _set_cell_value(worksheet, row_index, column, value)
+        cell.font = BODY_FONT
         is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
         cell.alignment = Alignment(horizontal="right" if is_number else "left", vertical="center")
         if column in currency_columns and is_number:
-            cell.number_format = "#,##0.00"
+            cell.number_format = EXCEL_AMOUNT
         elif is_number:
-            cell.number_format = "#,##0"
+            cell.number_format = EXCEL_COUNT
         if row_index % 2 == 0:
             cell.fill = PatternFill("solid", fgColor="F7FAFC")
 
@@ -1237,7 +1378,7 @@ def _write_row(worksheet, row_index: int, row: list[object], *, currency_columns
 def _empty_row(worksheet, row: int, columns: int, message: str) -> None:
     worksheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=columns)
     cell = _set_cell_value(worksheet, row, 1, message)
-    cell.font = Font(italic=True, color=MUTED)
+    cell.font = Font(name=EXCEL_FONT, italic=True, color=MUTED)
     cell.alignment = Alignment(horizontal="center", vertical="center")
     cell.fill = PatternFill("solid", fgColor="F7FAFC")
     worksheet.row_dimensions[row].height = 28

@@ -21,8 +21,10 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -51,11 +53,12 @@ from tools.db_recovery import backup_database, inspect_database
 from ui.numeric_inputs import NumericDoubleSpinBox as QDoubleSpinBox
 from ui.numeric_inputs import NumericSpinBox as QSpinBox
 from ui.parser_editor import _parser_editor_windows
+from ui.review_components import TechnicalDetails
 from ui.styles import buttons as buttons_styles
 from ui.styles import settings as settings_styles
 from ui.styles import surfaces as surfaces_styles
 from ui.styles import text as text_styles
-from ui.styles.tokens import C_ACCENT, C_ORANGE, C_PURPLE, C_TEXT, C_TEXT2, C_TEXT3, F_LG, F_MD, F_SM, F_XS, SLOT_COLORS
+from ui.styles.tokens import C_ACCENT, C_ORANGE, C_PURPLE, C_TEXT, C_TEXT2, C_TEXT3, F_LG, F_MD, F_XS, SLOT_COLORS
 from widgets import btn, fnt, hline, make_table, mk_card, sec_title, sub_title, tbl_item
 
 log = logging.getLogger(__name__)
@@ -114,22 +117,35 @@ class PageSettings(QWidget):
         lay.addWidget(sec_title("⚙️  ตั้งค่า"))
 
         # ── 1. ชื่อเครื่องพิมพ์
-        c1 = mk_card(); c1.setMaximumWidth(900)
-        l1 = QVBoxLayout(c1); l1.setContentsMargins(20,16,20,16); l1.setSpacing(12)
+        c1 = mk_card()
+        c1.setMaximumWidth(900)
+        l1 = QVBoxLayout(c1)
+        l1.setContentsMargins(20,16,20,16)
+        l1.setSpacing(12)
         l1.addWidget(sub_title("🖨  ชื่อเครื่องพิมพ์"))
         self.name_inp = []
         self.parser_dropdowns = {}
         parser_profiles = load_profiles()
         for i in range(3):
-            hr = QHBoxLayout(); hr.setSpacing(8)
-            dot = QLabel("●"); dot.setFont(fnt(F_LG, True))
+            hr = QHBoxLayout()
+            hr.setSpacing(8)
+            dot = QLabel("●")
+            dot.setFont(fnt(F_LG, True))
             dot.setStyleSheet(text_styles.label(SLOT_COLORS[i]))
-            lb = QLabel(f"เครื่อง {i+1} :"); lb.setFont(fnt(F_LG)); lb.setFixedWidth(88)
+            lb = QLabel(f"เครื่อง {i+1} :")
+            lb.setFont(fnt(F_LG))
+            lb.setFixedWidth(88)
             inp = QLineEdit(get_cfg(f"machine_name_{i}", SLOT_NAMES[i]))
-            inp.setFont(fnt(F_LG)); inp.setFixedWidth(160)
-            sep = QLabel("|"); sep.setFont(fnt(F_LG)); sep.setStyleSheet(text_styles.label(C_TEXT3, padding='0 4px'))
-            parser_lbl = QLabel("Parser :"); parser_lbl.setFont(fnt(F_MD))
-            parser_combo = QComboBox(); parser_combo.setFont(fnt(F_MD)); parser_combo.setFixedWidth(300)
+            inp.setFont(fnt(F_LG))
+            inp.setFixedWidth(160)
+            sep = QLabel("|")
+            sep.setFont(fnt(F_LG))
+            sep.setStyleSheet(text_styles.label(C_TEXT3, padding='0 4px'))
+            parser_lbl = QLabel("Parser :")
+            parser_lbl.setFont(fnt(F_MD))
+            parser_combo = QComboBox()
+            parser_combo.setFont(fnt(F_MD))
+            parser_combo.setFixedWidth(300)
             self._fill_parser_combo(parser_combo, parser_profiles)
             current_parser = get_cfg(f"parser_{i}", "")
             if current_parser:
@@ -141,16 +157,24 @@ class PageSettings(QWidget):
                 except (ValueError, TypeError):
                     pass
             parser_combo.currentIndexChanged.connect(self._update_price_label_modes)
-            hr.addWidget(dot); hr.addWidget(lb); hr.addWidget(inp)
-            hr.addWidget(sep); hr.addWidget(parser_lbl); hr.addWidget(parser_combo)
+            hr.addWidget(dot)
+            hr.addWidget(lb)
+            hr.addWidget(inp)
+            hr.addWidget(sep)
+            hr.addWidget(parser_lbl)
+            hr.addWidget(parser_combo)
             l1.addLayout(hr)
             self.name_inp.append(inp)
             self.parser_dropdowns[i] = parser_combo
-        btn_row = QHBoxLayout(); btn_row.setSpacing(10); btn_row.setContentsMargins(0,4,0,0)
-        b_save = btn("💾  บันทึกชื่อเครื่อง", "primary"); b_save.setFixedWidth(200)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        btn_row.setContentsMargins(0,4,0,0)
+        b_save = btn("💾  บันทึกชื่อเครื่อง", "primary")
+        b_save.setFixedWidth(200)
         b_save.setStyleSheet(buttons_styles.dialog_action())
         b_save.clicked.connect(self._save_names)
-        b_import_parser = btn("📥  นำเข้า Parser", "outline"); b_import_parser.setFixedWidth(180)
+        b_import_parser = btn("📥  นำเข้า Parser", "outline")
+        b_import_parser.setFixedWidth(180)
         b_import_parser.setStyleSheet(settings_styles.SETTINGS_B_IMPORT_PARSER)
         b_import_parser.clicked.connect(self._import_parser_profile)
         btn_row.addWidget(b_save)
@@ -161,8 +185,11 @@ class PageSettings(QWidget):
         self._btn_save_names = b_save
 
         # ── 2. Price List (แยกแต่ละเครื่อง)
-        c2 = mk_card(); c2.setMaximumWidth(700)
-        l2 = QVBoxLayout(c2); l2.setContentsMargins(20,16,20,16); l2.setSpacing(16)
+        c2 = mk_card()
+        c2.setMaximumWidth(700)
+        l2 = QVBoxLayout(c2)
+        l2.setContentsMargins(20,16,20,16)
+        l2.setSpacing(16)
         l2.addWidget(sub_title("💰  ราคาต่อแผ่น (บาท) — แยกแต่ละเครื่อง"))
 
         price_specs = [
@@ -179,29 +206,43 @@ class PageSettings(QWidget):
         # 3 subsections สำหรับแต่ละเครื่อง
         for slot in range(3):
             mname = get_cfg(f"machine_name_{slot}", SLOT_NAMES[slot])
-            dot = QLabel("●"); dot.setFont(fnt(F_LG, True))
+            dot = QLabel("●")
+            dot.setFont(fnt(F_LG, True))
             dot.setStyleSheet(text_styles.label(SLOT_COLORS[slot]))
-            mk_lbl = QLabel(f"เครื่อง {slot+1}: {mname}"); mk_lbl.setFont(fnt(F_MD, True))
+            mk_lbl = QLabel(f"เครื่อง {slot+1}: {mname}")
+            mk_lbl.setFont(fnt(F_MD, True))
             mk_lbl.setStyleSheet(text_styles.label(SLOT_COLORS[slot]))
-            mk_row = QHBoxLayout(); mk_row.setSpacing(6)
-            mk_row.addWidget(dot); mk_row.addWidget(mk_lbl); mk_row.addStretch()
+            mk_row = QHBoxLayout()
+            mk_row.setSpacing(6)
+            mk_row.addWidget(dot)
+            mk_row.addWidget(mk_lbl)
+            mk_row.addStretch()
             l2.addLayout(mk_row)
 
-            pg = QGridLayout(); pg.setSpacing(10)
+            pg = QGridLayout()
+            pg.setSpacing(10)
             for r, (key, label, color) in enumerate(price_specs):
-                lbl = QLabel(f"  {label} :"); lbl.setFont(fnt(F_LG))
-                lbl.setStyleSheet(text_styles.label(color)); lbl.setFixedWidth(100)
+                lbl = QLabel(f"  {label} :")
+                lbl.setFont(fnt(F_LG))
+                lbl.setStyleSheet(text_styles.label(color))
+                lbl.setFixedWidth(100)
                 spin = QDoubleSpinBox()
-                spin.setRange(0, 9999); spin.setDecimals(2); spin.setSuffix(" บาท/แผ่น")
-                spin.setValue(get_price(key, slot)); spin.setFont(fnt(F_LG)); spin.setFixedWidth(180)
-                pg.addWidget(lbl, r//2, (r%2)*2); pg.addWidget(spin, r//2, (r%2)*2+1)
+                spin.setRange(0, 9999)
+                spin.setDecimals(2)
+                spin.setSuffix(" บาท/แผ่น")
+                spin.setValue(get_price(key, slot))
+                spin.setFont(fnt(F_LG))
+                spin.setFixedWidth(180)
+                pg.addWidget(lbl, r//2, (r%2)*2)
+                pg.addWidget(spin, r//2, (r%2)*2+1)
                 self.price_spins[slot][key] = spin
                 self.price_labels[slot][key] = lbl
             l2.addLayout(pg)
             if slot < 2:
                 l2.addWidget(hline())
 
-        b_price = btn("💾  บันทึก Price List", "primary"); b_price.setFixedWidth(200)
+        b_price = btn("💾  บันทึก Price List", "primary")
+        b_price.setFixedWidth(200)
         b_price.setStyleSheet(buttons_styles.dialog_action())
         b_price.clicked.connect(self._save_prices)
         l2.addWidget(b_price)
@@ -211,23 +252,35 @@ class PageSettings(QWidget):
         self._update_price_label_modes()  # ปรับ label ตาม parser mode ปัจจุบัน
 
         # ── 2b. % กระดาษเสีย
-        c_waste = mk_card(); c_waste.setMaximumWidth(700)
-        l_waste = QVBoxLayout(c_waste); l_waste.setContentsMargins(20,16,20,16); l_waste.setSpacing(12)
+        c_waste = mk_card()
+        c_waste.setMaximumWidth(700)
+        l_waste = QVBoxLayout(c_waste)
+        l_waste.setContentsMargins(20,16,20,16)
+        l_waste.setSpacing(12)
         l_waste.addWidget(sub_title("📄  % กระดาษเสีย (Waste Paper)"))
         wr = QHBoxLayout()
-        lb_waste = QLabel("% กระดาษเสีย :"); lb_waste.setFont(fnt(F_LG)); lb_waste.setFixedWidth(140)
+        lb_waste = QLabel("% กระดาษเสีย :")
+        lb_waste.setFont(fnt(F_LG))
+        lb_waste.setFixedWidth(140)
         self.spin_waste = QDoubleSpinBox()
         from services.pricing import WASTE_QUANTITY_TOOLTIP
         self.spin_waste.setToolTip(WASTE_QUANTITY_TOOLTIP)
-        self.spin_waste.setRange(0, 100); self.spin_waste.setDecimals(1)
-        self.spin_waste.setSuffix(" %"); self.spin_waste.setValue(get_waste_paper_pct())
-        self.spin_waste.setFont(fnt(F_LG)); self.spin_waste.setFixedWidth(160)
-        wr.addWidget(lb_waste); wr.addWidget(self.spin_waste); wr.addStretch()
+        self.spin_waste.setRange(0, 100)
+        self.spin_waste.setDecimals(1)
+        self.spin_waste.setSuffix(" %")
+        self.spin_waste.setValue(get_waste_paper_pct())
+        self.spin_waste.setFont(fnt(F_LG))
+        self.spin_waste.setFixedWidth(160)
+        wr.addWidget(lb_waste)
+        wr.addWidget(self.spin_waste)
+        wr.addStretch()
         l_waste.addLayout(wr)
         waste_hint = QLabel("ใช้สำหรับหักค่าใช้จ่ายกระดาษเสียในรายงานรายเดือน")
-        waste_hint.setFont(fnt(F_XS)); waste_hint.setStyleSheet(text_styles.label(C_TEXT3))
+        waste_hint.setFont(fnt(F_XS))
+        waste_hint.setStyleSheet(text_styles.label(C_TEXT3))
         l_waste.addWidget(waste_hint)
-        b_waste = btn("💾  บันทึก % กระดาษเสีย", "primary"); b_waste.setFixedWidth(220)
+        b_waste = btn("💾  บันทึก % กระดาษเสีย", "primary")
+        b_waste.setFixedWidth(220)
         b_waste.setToolTip(WASTE_QUANTITY_TOOLTIP)
         lb_waste.setToolTip(WASTE_QUANTITY_TOOLTIP)
         b_waste.clicked.connect(self._save_waste_pct)
@@ -236,23 +289,35 @@ class PageSettings(QWidget):
         self._btn_save_waste = b_waste
 
         # ── 3. วันตัดรอบ
-        c_day = mk_card(); c_day.setMaximumWidth(700)
-        l_day = QVBoxLayout(c_day); l_day.setContentsMargins(20,16,20,16); l_day.setSpacing(12)
+        c_day = mk_card()
+        c_day.setMaximumWidth(700)
+        l_day = QVBoxLayout(c_day)
+        l_day.setContentsMargins(20,16,20,16)
+        l_day.setSpacing(12)
         l_day.addWidget(sub_title("📅  วันตัดรอบบิล"))
 
         dr = QHBoxLayout()
-        lb_day = QLabel("วันตัดรอบบิล :"); lb_day.setFont(fnt(F_LG)); lb_day.setFixedWidth(130)
+        lb_day = QLabel("วันตัดรอบบิล :")
+        lb_day.setFont(fnt(F_LG))
+        lb_day.setFixedWidth(130)
         self.spin_day = QSpinBox()
-        self.spin_day.setRange(1, 31); self.spin_day.setValue(get_billing_day())
-        self.spin_day.setSuffix(" ของเดือน"); self.spin_day.setFont(fnt(F_LG)); self.spin_day.setFixedWidth(180)
-        dr.addWidget(lb_day); dr.addWidget(self.spin_day); dr.addStretch()
+        self.spin_day.setRange(1, 31)
+        self.spin_day.setValue(get_billing_day())
+        self.spin_day.setSuffix(" ของเดือน")
+        self.spin_day.setFont(fnt(F_LG))
+        self.spin_day.setFixedWidth(180)
+        dr.addWidget(lb_day)
+        dr.addWidget(self.spin_day)
+        dr.addStretch()
         l_day.addLayout(dr)
 
         day_hint = QLabel("เช่น ถ้าตั้งวัน 25 → ไฟล์ที่อ่านวันที่ 1-25 นับเป็นเดือนนั้น, หลังวันที่ 25 นับเป็นเดือนถัดไป")
-        day_hint.setFont(fnt(F_XS)); day_hint.setStyleSheet(text_styles.label(C_TEXT3))
+        day_hint.setFont(fnt(F_XS))
+        day_hint.setStyleSheet(text_styles.label(C_TEXT3))
         l_day.addWidget(day_hint)
 
-        b_day = btn("💾  บันทึกวันตัดรอบ", "primary"); b_day.setFixedWidth(200)
+        b_day = btn("💾  บันทึกวันตัดรอบ", "primary")
+        b_day.setFixedWidth(200)
         b_day.setStyleSheet(buttons_styles.dialog_action())
         b_day.clicked.connect(self._save_billing_day)
         l_day.addWidget(b_day)
@@ -260,8 +325,12 @@ class PageSettings(QWidget):
         self._btn_save_billing_day = b_day
 
         # ── 4. Log การเปลี่ยนแปลง Pricelist
-        c_log = mk_card(); c_log.setMaximumWidth(700)
-        l_log = QVBoxLayout(c_log); l_log.setContentsMargins(20,16,20,16); l_log.setSpacing(12)
+        c_log = mk_card()
+        c_log.setMaximumWidth(700)
+        self.config_log_card = c_log
+        l_log = QVBoxLayout(c_log)
+        l_log.setContentsMargins(20,16,20,16)
+        l_log.setSpacing(12)
         l_log.addWidget(sub_title("📋  ประวัติการเปลี่ยนแปลงการตั้งค่า"))
 
         self.log_table = make_table(
@@ -270,51 +339,84 @@ class PageSettings(QWidget):
             fixed_cols={0:80, 2:100, 3:100, 4:160},
             height=220
         )
+        self.log_summary = QLabel()
+        self.log_summary.setProperty("i18n_data", True)
+        self.log_summary.setWordWrap(True)
+        self.log_summary.hide()
+        l_log.addWidget(self.log_summary)
         l_log.addWidget(self.log_table)
         lay.addWidget(c_log)
 
         # ── 5. Database path
-        c3 = mk_card(); c3.setMaximumWidth(700)
-        l3 = QVBoxLayout(c3); l3.setContentsMargins(20,16,20,16); l3.setSpacing(10)
-        l3.addWidget(sub_title("🗄  Database"))
+        c3 = mk_card()
+        c3.setMaximumWidth(700)
+        l3 = QVBoxLayout(c3)
+        l3.setContentsMargins(20,16,20,16)
+        l3.setSpacing(7)
+        self.database_card = c3
+        c3.setObjectName('settings_database_review')
+        c3.setStyleSheet(settings_styles.review_panel_qss('settings_database_review'))
+        self.db_title = sub_title('')
+        self.db_title.setProperty('i18n_data', True)
+        l3.addWidget(self.db_title)
+        self.db_summary = QLabel()
+        self.db_summary.setProperty('i18n_data', True)
+        self.db_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.db_summary.setWordWrap(True)
+        self.db_summary.setStyleSheet(settings_styles.ADVANCED_STATUS)
+        self.db_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.db_summary.hide()
+        l3.addWidget(self.db_summary)
         self.db_lbl = QLabel()
         self.db_lbl.setFont(fnt(F_XS))
         self.db_lbl.setWordWrap(True)
         self.db_lbl.setMinimumWidth(0)
         self.db_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.db_lbl.setStyleSheet(surfaces_styles.muted_note(C_TEXT2))
-        b_ch = btn("เปลี่ยน Path", "outline"); b_ch.setFixedWidth(130)
-        b_ch.setStyleSheet(buttons_styles.dialog_action(compact=True))
+        b_ch = btn("เปลี่ยน Path", "outline")
         b_ch.clicked.connect(self._change_db)
         self._btn_change_db_path = b_ch
         l3.addWidget(self.db_lbl)
-        l3.addWidget(b_ch, 0, Qt.AlignmentFlag.AlignLeft)
+
         self._v5_db_migration_note = QLabel(
             "การเปลี่ยน Path หรือนำ Backup กลับมาใช้ จะสร้างสำเนาที่ตรวจสอบแล้ว "
             "และมีผลเมื่อเปิดโปรแกรมครั้งถัดไป ฐานข้อมูลที่กำลังใช้จะไม่ถูกทับ"
         )
         self._v5_db_migration_note.setWordWrap(True)
-        self._v5_db_migration_note.setStyleSheet(
-            settings_styles.SETTINGS_V5_DB_MIGRATION_NOTE
-        )
         self._v5_db_migration_note.hide()
-        l3.addWidget(self._v5_db_migration_note)
-        db_actions = QHBoxLayout(); db_actions.setSpacing(8)
         self._btn_check_db = btn("ตรวจสอบ Database", "outline")
         self._btn_check_db.clicked.connect(self._inspect_database)
-        self._btn_backup_db = btn("สำรอง Database", "outline")
+        self._btn_backup_db = btn("สำรอง Database", "primary")
         self._btn_backup_db.clicked.connect(self._backup_database)
         self._btn_restore_db = btn("นำ Backup กลับมาใช้", "outline")
         self._btn_restore_db.clicked.connect(self._stage_database_restore)
-        db_actions.addWidget(self._btn_check_db)
-        db_actions.addWidget(self._btn_backup_db)
-        db_actions.addWidget(self._btn_restore_db)
-        db_actions.addStretch()
-        l3.addLayout(db_actions)
+        def action_pair(first, second):
+            actions = QHBoxLayout()
+            actions.setSpacing(8)
+            actions.addWidget(first)
+            actions.addWidget(second)
+            actions.addStretch()
+            l3.addLayout(actions)
+
+        def section_heading(label):
+            line = QFrame()
+            line.setFixedHeight(1)
+            line.setStyleSheet("background:#DFE7EF; border:0;")
+            l3.addWidget(line)
+            label.setStyleSheet(settings_styles.ADVANCED_HEADING)
+            label.setProperty("i18n_data", True)
+            l3.addWidget(label)
+
+        action_pair(self._btn_backup_db, self._btn_check_db)
+        self.database_choice = QLabel()
+        section_heading(self.database_choice)
+        l3.addWidget(self._v5_db_migration_note)
+        action_pair(b_ch, self._btn_restore_db)
         self._refresh_db_path_label()
 
         # ── Imported folder path
-        l3.addWidget(QLabel("โฟลเดอร์เก็บไฟล์สำรอง (Imported):", font=fnt(F_SM)))
+        self.imported_heading = QLabel()
+        section_heading(self.imported_heading)
         default_imported = str(Path(get_cfg("db_path", str(DB_PATH))).parent / "imported")
         self.imported_lbl = QLabel(get_cfg("imported_path", default_imported))
         self.imported_lbl.setFont(fnt(F_XS))
@@ -322,39 +424,42 @@ class PageSettings(QWidget):
         self.imported_lbl.setMinimumWidth(0)
         self.imported_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.imported_lbl.setStyleSheet(surfaces_styles.muted_note(C_TEXT2))
-        b_ch2 = btn("เปลี่ยนโฟลเดอร์สำรอง", "outline"); b_ch2.setFixedWidth(180)
-        b_ch2.setStyleSheet(buttons_styles.dialog_action(compact=True))
+        b_ch2 = btn("เปลี่ยนโฟลเดอร์สำรอง", "outline")
         b_ch2.clicked.connect(self._change_imported_path)
-        b_open_imported = btn("📂  เปิดโฟลเดอร์", "outline"); b_open_imported.setMinimumWidth(150)
-        b_open_imported.setStyleSheet(settings_styles.SETTINGS_B_OPEN_IMPORTED)
+        b_open_imported = btn("เปิดโฟลเดอร์", "outline")
         b_open_imported.clicked.connect(self._open_imported_folder)
         l3.addWidget(self.imported_lbl)
-        imported_actions = QHBoxLayout(); imported_actions.setSpacing(8)
-        imported_actions.addWidget(b_ch2)
-        imported_actions.addWidget(b_open_imported)
-        imported_actions.addStretch()
-        l3.addLayout(imported_actions)
+        action_pair(b_open_imported, b_ch2)
 
+        self.imported_change_button = b_ch2
+        self.imported_open_button = b_open_imported
+        self.db_details = TechnicalDetails('', self)
+        self.db_details.hide()
+        l3.addWidget(self.db_details)
+        self._refresh_db_path_label()
+        self._apply_i18n_visibility(None)
         lay.addWidget(c3)
 
         # ── 6. Parser tuning
-        c_parser = mk_card(); c_parser.setMaximumWidth(700)
-        l_parser = QVBoxLayout(c_parser); l_parser.setContentsMargins(20,16,20,16); l_parser.setSpacing(10)
+        c_parser = mk_card()
+        c_parser.setMaximumWidth(700)
+        l_parser = QVBoxLayout(c_parser)
+        l_parser.setContentsMargins(20,16,20,16)
+        l_parser.setSpacing(10)
         l_parser.addWidget(sub_title("🧩  ตรวจสอบ Parser Mapping"))
-        p_hint = QLabel(
-            "ดูข้อมูล Raw จากเครื่องแต่ละ Slot เทียบกับช่องที่จะบันทึกใน Database "
-            "และแก้ Mapping เฉพาะ Serial Number ได้"
-        )
-        p_hint.setFont(fnt(F_MD)); p_hint.setStyleSheet(text_styles.label(C_TEXT2))
+        p_hint = QLabel("เทียบค่าที่เครื่องพิมพ์ส่งมากับช่องในฐานข้อมูล ปรับการจับคู่แยกตามหมายเลขเครื่องได้")
+        p_hint.setFont(fnt(F_MD))
+        p_hint.setStyleSheet(text_styles.label(C_TEXT2))
         p_hint.setWordWrap(True)
         l_parser.addWidget(p_hint)
-        b_parser = btn("🔎  ตรวจสอบ Parser Mapping", "outline"); b_parser.setFixedWidth(260)
+        b_parser = btn("เปิดหน้าจับคู่ค่ามิเตอร์", "primary")
         b_parser.clicked.connect(self._open_parser_settings)
-        l_parser.addWidget(b_parser)
+        l_parser.addWidget(b_parser, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(c_parser)
 
         # ── 7. Program behaviour, logs and maintenance
-        c_runtime = mk_card(); c_runtime.setMaximumWidth(900)
+        c_runtime = mk_card()
+        c_runtime.setMaximumWidth(900)
         l_runtime = QVBoxLayout(c_runtime)
         l_runtime.setContentsMargins(20, 16, 20, 16)
         l_runtime.setSpacing(12)
@@ -362,6 +467,8 @@ class PageSettings(QWidget):
 
         self.runtime_info = QLabel()
         self.runtime_info.setWordWrap(True)
+        # A long Windows folder name must not push controls off the right edge.
+        self.runtime_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.runtime_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.runtime_info.setStyleSheet(
             settings_styles.settings_runtime_info()
@@ -378,7 +485,8 @@ class PageSettings(QWidget):
         )
         l_runtime.addWidget(self.close_to_tray)
 
-        preference_row = QHBoxLayout(); preference_row.setSpacing(8)
+        preference_row = QHBoxLayout()
+        preference_row.setSpacing(8)
         retention_label = QLabel("เก็บ Log ย้อนหลัง")
         retention_label.setFont(fnt(F_MD, True))
         self.log_retention_days = QSpinBox()
@@ -389,7 +497,7 @@ class PageSettings(QWidget):
         except ValueError:
             retention_days = 30
         self.log_retention_days.setValue(max(1, min(365, retention_days)))
-        save_program = btn("บันทึกการทำงานของโปรแกรม", "primary")
+        save_program = btn("บันทึกระยะเวลา", "primary")
         save_program.clicked.connect(self._save_program_preferences)
         preference_row.addWidget(retention_label)
         preference_row.addWidget(self.log_retention_days)
@@ -400,7 +508,8 @@ class PageSettings(QWidget):
 
         # Two rows keep the English labels readable at the supported
         # 1024 px desktop width without forcing horizontal scrolling.
-        log_actions = QGridLayout(); log_actions.setSpacing(8)
+        log_actions = QGridLayout()
+        log_actions.setSpacing(8)
         open_logs = btn("เปิดโฟลเดอร์ Log", "outline")
         open_logs.clicked.connect(self._open_log_folder)
         export_logs = btn("ส่งออก Log สำหรับ Support", "outline")
@@ -420,10 +529,12 @@ class PageSettings(QWidget):
         # ── 8. Data and reset actions.  Keep all destructive choices in one
         # clearly-scannable system instead of two similar warning cards.
         c4 = mk_card()
-        l4 = QVBoxLayout(c4); l4.setContentsMargins(20,16,20,16); l4.setSpacing(8)
+        l4 = QVBoxLayout(c4)
+        l4.setContentsMargins(20,16,20,16)
+        l4.setSpacing(8)
         l4.addWidget(sub_title("⚠️  จัดการข้อมูลและคืนค่าโปรแกรม"))
-        warn = QLabel("ระบบสำรอง Database ก่อนเปลี่ยนหรือลบข้อมูลทุกครั้ง กรุณาเลือกตามผลกระทบที่ต้องการ")
-        warn.setFont(fnt(F_MD)); warn.setStyleSheet(text_styles.label(C_ORANGE))
+        warn = QLabel("ตรวจสอบรายการที่จะลบก่อนยืนยัน โปรแกรมจะสำรองข้อมูลที่เกี่ยวข้องก่อนดำเนินการ")
+        warn.setStyleSheet(settings_styles.SETTINGS_V5_DB_MIGRATION_NOTE)
         warn.setWordWrap(True)
         l4.addWidget(warn)
 
@@ -433,38 +544,45 @@ class PageSettings(QWidget):
             row.setStyleSheet(
                 settings_styles.SETTINGS_MAINTENANCE_ROW
             )
-            body = QHBoxLayout(row); body.setContentsMargins(12,9,12,9); body.setSpacing(12)
-            copy = QVBoxLayout(); copy.setSpacing(2)
-            heading = QLabel(title); heading.setFont(fnt(F_MD, True))
-            explanation = QLabel(detail); explanation.setWordWrap(True)
+            body = QHBoxLayout(row)
+            body.setContentsMargins(12,9,12,9)
+            body.setSpacing(12)
+            copy = QVBoxLayout()
+            copy.setSpacing(2)
+            heading = QLabel(title)
+            heading.setFont(fnt(F_MD, True))
+            heading.setWordWrap(True)
+            explanation = QLabel(detail)
+            explanation.setWordWrap(True)
             explanation.setStyleSheet(text_styles.label(C_TEXT2))
-            copy.addWidget(heading); copy.addWidget(explanation)
+            copy.addWidget(heading)
+            copy.addWidget(explanation)
             body.addLayout(copy, 1)
             button = btn(action, "danger" if danger else "outline")
-            button.setMinimumWidth(180)
+            button.setMinimumWidth(146)
             button.clicked.connect(callback)
             body.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
             l4.addWidget(row)
             return button
 
-        b_rst = maintenance_row(
-            "ล้างเฉพาะประวัติการใช้งาน",
-            "ลบ Reading, Billing และ Log ใน Database · เก็บเครื่องพิมพ์ ราคา Parser และ Registration",
-            "ล้างประวัติ",
-            self._reset,
-            danger=True,
-        )
         b_rst_cfg = maintenance_row(
             "คืนค่าการตั้งค่าทั่วไป",
-            "คืนชื่อเครื่อง ราคา และวันตัดรอบเป็นค่าเริ่มต้น · ไม่ลบประวัติการใช้งาน",
-            "คืนค่า Settings",
+            "คืนชื่อเครื่อง ราคา และวันตัดรอบเป็นค่าเริ่มต้น เก็บประวัติการใช้งานไว้",
+            "คืนค่าทั่วไป",
             self._reset_settings,
         )
         maintenance_row(
-            "คืนค่า Parser Mapping",
-            "สำรองและลบ Parser Profile ที่ปรับแต่งไว้ · ไม่ลบ Database",
+            "คืนค่าการจับคู่มิเตอร์",
+            "สำรองและลบโปรไฟล์ Parser ที่ปรับแต่งไว้ เก็บฐานข้อมูลเดิมไว้",
             "คืนค่า Parser",
             self._reset_parser,
+        )
+        b_rst = maintenance_row(
+            "ล้างเฉพาะประวัติการใช้งาน",
+            "ลบค่าที่อ่าน รายงานรอบบิล และประวัติการตั้งค่า เก็บเครื่องพิมพ์ ราคา และการลงทะเบียนไว้",
+            "ล้างประวัติ",
+            self._reset,
+            danger=True,
         )
         maintenance_row(
             "เริ่มติดตั้งและตั้งค่าใหม่ทั้งหมด",
@@ -476,6 +594,9 @@ class PageSettings(QWidget):
         lay.addWidget(c4)
         self._btn_reset_db = b_rst
         self._btn_reset_settings = b_rst_cfg
+        self._parser_card = c_parser
+        self._runtime_card = c_runtime
+        self._maintenance_card = c4
         lay.addStretch()
 
         # [V4.5] เปิดใช้ระบบรหัสผ่าน — เนื้อหาถูกซ่อนจนกว่าจะ unlock ผ่าน ensure_unlocked()
@@ -500,7 +621,7 @@ class PageSettings(QWidget):
         for w in getattr(self, '_protected_widgets', []):
             w.setVisible(visible)
 
-    def set_v5_embed_mode(self) -> None:
+    def set_v5_embed_mode(self) -> dict[str, QWidget]:
         """Prepare legacy support tools for the simplified V5 Settings page."""
         self._v5_embed_mode = True
         duplicates = set(getattr(self, "_v5_duplicate_cards", []))
@@ -518,12 +639,28 @@ class PageSettings(QWidget):
         # operations retain their explicit warning and confirmation dialogs.
         self._authenticated = True
         self._set_protected_visible(True)
-        for widget in self._protected_widgets:
-            widget.setMaximumWidth(16777215)
-        title_item = self.layout().itemAt(0) if self.layout() is not None else None
-        if title_item is not None and title_item.widget() is not None:
-            title_item.widget().hide()
+        layout = self.layout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.itemAt(0).widget().hide()
+        layout.takeAt(layout.count() - 1)  # Remove the original trailing stretch.
+        for card in self._protected_widgets:
+            card.setMaximumWidth(16777215)
+            card.layout().itemAt(0).widget().hide()
+        self.log_table.setMinimumHeight(150)
+        self.log_table.setMaximumHeight(16777215)
+        self.log_table.setColumnWidth(0, 60)
+        self.log_table.setColumnWidth(2, 85)
+        self.log_table.setColumnWidth(3, 85)
+        self.log_summary.show()
+        # This setting is fixed in V5 and is explained in the runtime summary.
+        self.close_to_tray.hide()
+        self._refresh_runtime_info()
         self._refresh_db_path_label()
+        return {
+            "database": self.database_card, "history": self.config_log_card,
+            "parser": self._parser_card, "logs": self._runtime_card, "reset": self._maintenance_card,
+        }
 
     def ensure_unlocked(self) -> bool:
         """เรียกก่อนเข้าแท็บ Settings: ตรวจสอบรหัสผ่านก่อนเข้าหน้า"""
@@ -736,14 +873,17 @@ class PageSettings(QWidget):
                         new_name, new_suffix = lbl_renames[key]
                         lbl_w.setText(f"  {new_name} :")
                         spin.setSuffix(f" {new_suffix}")
-                        lbl_w.show(); spin.show()
+                        lbl_w.show()
+                        spin.show()
                     else:  # a3_color, a3_bw — ซ่อน
-                        lbl_w.hide(); spin.hide()
+                        lbl_w.hide()
+                        spin.hide()
                 else:
                     n, s = std_names[key]
                     lbl_w.setText(f"  {n} :")
                     spin.setSuffix(f" {s}")
-                    lbl_w.show(); spin.show()
+                    lbl_w.show()
+                    spin.show()
 
     def _save_prices(self):
         for slot in range(3):
@@ -767,6 +907,12 @@ class PageSettings(QWidget):
         QMessageBox.information(self, "บันทึกแล้ว",
             f"บันทึกวันตัดรอบบิล (วันที่ {self.spin_day.value()}) เรียบร้อย")
 
+    def _refresh_log_summary(self):
+        self.log_summary.setText(
+            tr("แสดงสูงสุด 50 รายการ เรียงจากใหม่ไปเก่า", "Up to 50 changes, newest first")
+            if self.log_table.rowCount() else tr("ยังไม่มีประวัติการเปลี่ยนแปลง", "No settings changes recorded yet.")
+        )
+
     def _refresh_log(self):
         """โหลดและแสดง Pricelist change log"""
         self.log_table.setRowCount(0)
@@ -782,23 +928,23 @@ class PageSettings(QWidget):
             if config_key.startswith("price_"):
                 # แปลง price_0_a4_color → เครื่อง 1 - A4 สี
                 parts = config_key.split("_")
-                if len(parts) >= 3:
+                if len(parts) >= 3 and parts[1].isdigit() and int(parts[1]) < len(SLOT_NAMES):
                     slot = int(parts[1])
                     price_type = "_".join(parts[2:])
                     mname = get_cfg(f"machine_name_{slot}", SLOT_NAMES[slot])
                     # แปลง a4_color → A4 สี
                     price_labels = {
-                        "a4_color": "A4 สี",
-                        "a4_bw": "A4 ขาวดำ",
-                        "a3_color": "A3 สี",
-                        "a3_bw": "A3 ขาวดำ",
+                        "a4_color": tr("A4 สี", "A4 color"),
+                        "a4_bw": tr("A4 ขาวดำ", "A4 mono"),
+                        "a3_color": tr("A3 สี", "A3 color"),
+                        "a3_bw": tr("A3 ขาวดำ", "A3 mono"),
                     }
                     price_label = price_labels.get(price_type, price_type)
-                    display_key = f"เครื่อง {slot+1}: {mname} → {price_label}"
+                    display_key = f"{mname} · {price_label}"
                 else:
                     display_key = config_key
             elif config_key == "billing_day":
-                display_key = "วันตัดรอบบิล"
+                display_key = tr("วันตัดรอบบิล", "Billing day")
             else:
                 display_key = config_key
 
@@ -815,10 +961,14 @@ class PageSettings(QWidget):
             # วัน/เวลา
             time_str = log["changed_at"] or "-"
             self.log_table.setItem(idx, 4, tbl_item(str(time_str)))
+            for column in range(1, 5):
+                item = self.log_table.item(idx, column)
+                item.setToolTip(item.text())
+        self._refresh_log_summary()
 
     @staticmethod
     def _runtime_config_path() -> Path:
-        return Path(os.environ.get("KOMI_RUNTIME_CONFIG", RUNTIME_SETTINGS.config_path))
+        return Path(os.environ.get("KOMI_V53_RUNTIME_CONFIG", RUNTIME_SETTINGS.config_path))
 
     def _next_start_database_path(self) -> Path:
         config_path = self._runtime_config_path()
@@ -831,7 +981,11 @@ class PageSettings(QWidget):
         destination = Path(path).expanduser()
         if destination.suffix.casefold() != ".db":
             destination = destination.with_suffix(".db")
-        return destination.resolve(strict=False)
+        from services.side_by_side import plain_path
+        destination = plain_path(destination)
+        if destination.exists():
+            raise FileExistsError(tr("กรุณาเลือกชื่อ Database ใหม่", "Choose a new database filename"))
+        return destination
 
     def _persist_next_database(self, destination: Path) -> None:
         save_runtime_database_path(destination, config_path=self._runtime_config_path())
@@ -847,8 +1001,8 @@ class PageSettings(QWidget):
         )
         if not p:
             return
-        destination = self._database_filename(p)
         try:
+            destination = self._database_filename(p)
             copy_database_for_first_run(destination)
             self._persist_next_database(destination)
         except (OSError, ValueError) as error:
@@ -893,9 +1047,10 @@ class PageSettings(QWidget):
         )
         if not p:
             return
-        destination = self._database_filename(p)
         try:
-            result = backup_database(active, destination)
+            destination = self._database_filename(p)
+            copy_database_for_first_run(destination)
+            result = inspect_database(destination)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, "สำรองไม่สำเร็จ", with_diagnostic(str(error), error, "สำรองไม่สำเร็จ"))
             return
@@ -917,6 +1072,14 @@ class PageSettings(QWidget):
         )
         if not source:
             return
+        from services.restore_coverage import review_restore, review_still_matches
+        review = review_restore(active, Path(source))
+        choice = self._confirm_database_restore(review)
+        if choice == "import":
+            self._open_restore_copy_review()
+            return
+        if choice != "use" or not review.selectable:
+            return
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         default = active.with_name(f"{active.stem}-restored-{stamp}.db")
         target, _ = QFileDialog.getSaveFileName(
@@ -927,10 +1090,18 @@ class PageSettings(QWidget):
         )
         if not target:
             return
-        destination = self._database_filename(target)
         try:
+            destination = self._database_filename(target)
             inspect_database(Path(source))
-            backup_database(Path(source), destination)
+            copy_database_for_first_run(destination, snapshot_source=Path(source))
+            if not review_still_matches(review, active, destination):
+                QMessageBox.warning(self, tr("ยังไม่เปลี่ยนฐานข้อมูล", "Database selection unchanged"), tr(
+                    "หลักฐานเปลี่ยนหลังตรวจ หรือสำเนาใหม่ตรวจซ้ำไม่ได้ ยังไม่เปลี่ยนฐานที่จะใช้ครั้งถัดไป "
+                    "โปรดตรวจใหม่ผ่านนำเข้าจากสำเนา สำเนาใหม่ที่สร้างไว้ยังไม่เปิดใช้",
+                    "Evidence changed after review or the new copy could not be rechecked. The next-start database is unchanged. "
+                    "Review again through Import a copy; the newly created copy remains inactive.",
+                ))
+                return
             self._persist_next_database(destination)
         except (OSError, ValueError) as error:
             QMessageBox.warning(
@@ -946,6 +1117,22 @@ class PageSettings(QWidget):
             "จะเริ่มใช้เมื่อปิดและเปิดโปรแกรมครั้งถัดไป",
         )
 
+    def _confirm_database_restore(self, review):
+        from ui.restore_coverage import confirm_restore
+        return confirm_restore(self, review)
+
+    def _open_restore_copy_review(self):
+        # Same existing dialog/admission as Reports; no alternate migration or
+        # installed-provenance shortcut, and no guessed source/provenance path.
+        view = getattr(self, "_restore_copy_review", None)
+        if view is None:
+            from ui.copy_import import CopyImportDialog
+            view = self._restore_copy_review = CopyImportDialog(self)
+            view.finished.connect(lambda _result: setattr(self, "_restore_copy_review", None))
+        view.show()
+        view.raise_()
+        view.activateWindow()
+
     def _refresh_db_path_label(self):
         """Show the database used now and a different next-start path explicitly."""
         active = Path(get_db_path()).expanduser().resolve(strict=False)
@@ -954,12 +1141,53 @@ class PageSettings(QWidget):
             if getattr(self, "_v5_embed_mode", False)
             else Path(get_cfg("db_path", str(active)) or active)
         )
-        if configured == active:
-            text = f"กำลังใช้งาน: {active}"
-        else:
-            text = f"กำลังใช้งาน: {active}\nหลังเปิดโปรแกรมครั้งถัดไป: {configured}"
+        text = tr("กำลังใช้งาน", "Active database") + "    " + str(active)
+        if configured != active:
+            text += "\n" + tr("เมื่อเปิดครั้งถัดไป", "Next launch") + "    " + str(configured)
         self.db_lbl.setText(text)
         self.db_lbl.setToolTip(text)
+        if hasattr(self, 'db_details'):
+            embedded = getattr(self, '_v5_embed_mode', False)
+            self.db_lbl.setVisible(not embedded)
+            self.imported_lbl.setVisible(not embedded)
+            self.db_summary.setVisible(embedded)
+            self.db_details.setVisible(embedded)
+            summary = tr('ใช้งานอยู่: {name}', 'Active database: {name}').format(name=active.name)
+            if configured != active:
+                summary += '\n' + tr('เลือกไว้เปิดครั้งถัดไป: {name} · ยังไม่เปิดใช้',
+                    'Selected for next launch: {name} · not active').format(name=configured.name)
+                if configured.name == active.name:
+                    summary += '\n' + tr('ชื่อไฟล์เหมือนกัน · เปิดรายละเอียดเพื่อตรวจโฟลเดอร์',
+                        'The filenames match. Open details to review their folders.')
+            self.db_summary.setText(summary)
+            self.db_details.text = text + '\n' + tr('ไฟล์ต้นฉบับ', 'Imported files') + '    ' + self.imported_lbl.text()
+            self.db_details.findChild(QPlainTextEdit).setPlainText(self.db_details.text)
+
+    def _apply_i18n_visibility(self, _language):
+        if not hasattr(self, 'db_details'):
+            return
+        self.db_title.setText(tr('ฐานข้อมูลและสำเนาสำรอง', 'Database and backups'))
+        self.database_choice.setText(tr('เปลี่ยนฐานข้อมูล', 'Switch databases'))
+        self.imported_heading.setText(tr('ไฟล์ต้นฉบับที่นำเข้า', 'Imported files'))
+        labels = ((self._btn_change_db_path, 'เลือกฐานข้อมูล…', 'Choose database…'),
+            (self._btn_check_db, 'ตรวจฐานข้อมูล', 'Check database'),
+            (self._btn_backup_db, 'สร้างสำเนาสำรอง', 'Create backup'),
+            (self._btn_restore_db, 'เปิดสำเนาสำรอง…', 'Use a backup copy…'),
+            (self.imported_change_button, 'เลือกโฟลเดอร์ต้นฉบับ…', 'Choose originals folder…'),
+            (self.imported_open_button, 'ดูไฟล์ต้นฉบับ', 'View original files'))
+        for widget, th, en in labels:
+            widget.setProperty('i18n_data', True)
+            widget.setText(tr(th, en))
+        self.db_details.toggle.setText(tr('รายละเอียดตำแหน่งไฟล์', 'File location details'))
+        self.db_details.findChild(QPushButton).setText(tr('คัดลอกตำแหน่งไฟล์', 'Copy file locations'))
+        self._v5_db_migration_note.setProperty('i18n_data', True)
+        self._v5_db_migration_note.setText(tr('โปรแกรมจะใช้สำเนาเมื่อเปิดครั้งถัดไป และเก็บฐานข้อมูลเดิมไว้',
+            'A copy opens next time. The current database stays intact.'))
+        if hasattr(self, 'runtime_info'):
+            self._refresh_runtime_info()
+            self.log_retention_days.setSuffix(tr(" วัน", " days"))
+            self._refresh_log_summary()
+        self._refresh_db_path_label()
 
     def _change_imported_path(self):
         current = get_cfg("imported_path", "")
@@ -967,6 +1195,7 @@ class PageSettings(QWidget):
         p = QFileDialog.getExistingDirectory(self, "เลือกโฟลเดอร์เก็บไฟล์สำรอง", start)
         if p:
             self.imported_lbl.setText(p)
+            self._refresh_db_path_label()
             set_cfg("imported_path", p)
             QMessageBox.information(self, "บันทึกแล้ว",
                 f"โฟลเดอร์ Imported:\n{p}\n\nมีผลทันทีกับการ import ครั้งถัดไป")
@@ -986,6 +1215,7 @@ class PageSettings(QWidget):
         window = ParserMappingInspector(
             self,
             read_requested=self.parser_read_requested.emit,
+            read_action_available=getattr(self, "_read_action_available", None),
         )
         _parser_editor_windows.append(window)
         window.destroyed.connect(
@@ -1010,6 +1240,7 @@ class PageSettings(QWidget):
                 "Closing the window exits the application",
             )
         )
+        self.runtime_info.setProperty("i18n_data", True)
         self.runtime_info.setText(
             f"Version {APP_VER} · {platform.system()} / {platform.machine()}\n"
             f"{close_behavior}\nLog: {log_dir}"

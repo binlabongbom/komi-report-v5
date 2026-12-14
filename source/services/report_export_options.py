@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from datetime import date
 
-
 REPORT_SECTIONS = (
     ('printers', 'การใช้งานรายเครื่อง', 'Printer usage'),
     ('users', 'มุมมองผู้ใช้', 'Users'),

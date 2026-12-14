@@ -4,98 +4,253 @@ New presentation code imports ui.styles; visual tokens are defined there only.
 """
 
 from komi_version import APP_VERSION
-
 from runtime_config import RUNTIME_SETTINGS
-
+from ui.styles.application import build_qss as build_qss
+from ui.styles.navigation import page_tabs_qss as page_tabs_qss
+from ui.styles.overview import build_overview_qss as build_overview_qss
 from ui.styles.tokens import (
-    IS_MACOS as IS_MACOS,
-    IS_WINDOWS as IS_WINDOWS,
-    SLOT_COLORS as SLOT_COLORS,
-    SLOT_LIGHT as SLOT_LIGHT,
-    C_BG as C_BG,
-    C_SIDEBAR as C_SIDEBAR,
-    C_SB_H as C_SB_H,
-    C_CARD as C_CARD,
-    C_BORDER as C_BORDER,
-    C_TABLE_BORDER as C_TABLE_BORDER,
-    C_TABLE_HEADER as C_TABLE_HEADER,
-    C_TABLE_HEADER_TEXT as C_TABLE_HEADER_TEXT,
-    C_TABLE_ALT as C_TABLE_ALT,
-    C_TABLE_SELECTED as C_TABLE_SELECTED,
-    C_TONER_TRACK as C_TONER_TRACK,
-    C_TONER_BORDER as C_TONER_BORDER,
-    C_TONER_C as C_TONER_C,
-    C_TONER_Y as C_TONER_Y,
-    C_TONER_M as C_TONER_M,
-    C_TONER_K as C_TONER_K,
-    C_STATUS_ONLINE as C_STATUS_ONLINE,
-    C_STATUS_PENDING as C_STATUS_PENDING,
-    C_STATUS_OFFLINE as C_STATUS_OFFLINE,
-    C_EMPTY_BG as C_EMPTY_BG,
-    C_TEXT as C_TEXT,
-    C_TEXT2 as C_TEXT2,
-    C_TEXT3 as C_TEXT3,
-    C_ACCENT as C_ACCENT,
-    C_SECTION_TEXT as C_SECTION_TEXT,
-    C_MUTED_TEXT as C_MUTED_TEXT,
-    C_GREEN as C_GREEN,
-    C_RED as C_RED,
-    C_ORANGE as C_ORANGE,
-    C_PURPLE as C_PURPLE,
-    C_YELLOW as C_YELLOW,
-    F_XS as F_XS,
-    F_SM as F_SM,
-    F_MD as F_MD,
-    F_LG as F_LG,
-    F_XL as F_XL,
-    F_2XL as F_2XL,
-    F_NUM as F_NUM,
-    UI_FONT_FAMILY as UI_FONT_FAMILY,
-    MONO_FONT_FAMILY as MONO_FONT_FAMILY,
-    QSS_FONT_FAMILY as QSS_FONT_FAMILY,
-    DEFAULT_FONT_NAME as DEFAULT_FONT_NAME,
-    DEFAULT_FONT_SIZE as DEFAULT_FONT_SIZE,
-    WINDOW_MIN_WIDTH as WINDOW_MIN_WIDTH,
-    WINDOW_DEFAULT_WIDTH as WINDOW_DEFAULT_WIDTH,
-    WINDOW_DEFAULT_HEIGHT as WINDOW_DEFAULT_HEIGHT,
-    SIDEBAR_WIDTH as SIDEBAR_WIDTH,
-    NAV_BUTTON_HEIGHT as NAV_BUTTON_HEIGHT,
     BUTTON_HEIGHT as BUTTON_HEIGHT,
-    BUTTON_LARGE_HEIGHT as BUTTON_LARGE_HEIGHT,
-    BUTTON_LINK_HEIGHT as BUTTON_LINK_HEIGHT,
+)
+from ui.styles.tokens import (
     BUTTON_ICON_SIZE as BUTTON_ICON_SIZE,
-    BUTTON_RADIUS as BUTTON_RADIUS,
+)
+from ui.styles.tokens import (
+    BUTTON_LARGE_HEIGHT as BUTTON_LARGE_HEIGHT,
+)
+from ui.styles.tokens import (
+    BUTTON_LINK_HEIGHT as BUTTON_LINK_HEIGHT,
+)
+from ui.styles.tokens import (
     BUTTON_MOTION_MS as BUTTON_MOTION_MS,
-    LOGO_SCALED_WIDTH as LOGO_SCALED_WIDTH,
-    LOGO_MARGIN_BOTTOM as LOGO_MARGIN_BOTTOM,
-    SIDEBAR_MARGIN_LEFT as SIDEBAR_MARGIN_LEFT,
-    SIDEBAR_MARGIN_TOP as SIDEBAR_MARGIN_TOP,
-    SIDEBAR_MARGIN_RIGHT as SIDEBAR_MARGIN_RIGHT,
-    SIDEBAR_MARGIN_BOTTOM as SIDEBAR_MARGIN_BOTTOM,
-    SIDEBAR_SPACING as SIDEBAR_SPACING,
-    PAGE_OVERVIEW_MARGIN_L as PAGE_OVERVIEW_MARGIN_L,
-    PAGE_OVERVIEW_MARGIN_T as PAGE_OVERVIEW_MARGIN_T,
-    PAGE_OVERVIEW_MARGIN_R as PAGE_OVERVIEW_MARGIN_R,
-    PAGE_OVERVIEW_MARGIN_B as PAGE_OVERVIEW_MARGIN_B,
-    STATUS_PADDING as STATUS_PADDING,
-    GRAPH_TITLE_SIZE as GRAPH_TITLE_SIZE,
+)
+from ui.styles.tokens import (
+    BUTTON_RADIUS as BUTTON_RADIUS,
+)
+from ui.styles.tokens import (
+    C_ACCENT as C_ACCENT,
+)
+from ui.styles.tokens import (
+    C_BG as C_BG,
+)
+from ui.styles.tokens import (
+    C_BORDER as C_BORDER,
+)
+from ui.styles.tokens import (
+    C_CARD as C_CARD,
+)
+from ui.styles.tokens import (
+    C_EMPTY_BG as C_EMPTY_BG,
+)
+from ui.styles.tokens import (
+    C_GREEN as C_GREEN,
+)
+from ui.styles.tokens import (
+    C_MUTED_TEXT as C_MUTED_TEXT,
+)
+from ui.styles.tokens import (
+    C_ORANGE as C_ORANGE,
+)
+from ui.styles.tokens import (
+    C_PURPLE as C_PURPLE,
+)
+from ui.styles.tokens import (
+    C_RED as C_RED,
+)
+from ui.styles.tokens import (
+    C_SB_H as C_SB_H,
+)
+from ui.styles.tokens import (
+    C_SECTION_TEXT as C_SECTION_TEXT,
+)
+from ui.styles.tokens import (
+    C_SIDEBAR as C_SIDEBAR,
+)
+from ui.styles.tokens import (
+    C_STATUS_OFFLINE as C_STATUS_OFFLINE,
+)
+from ui.styles.tokens import (
+    C_STATUS_ONLINE as C_STATUS_ONLINE,
+)
+from ui.styles.tokens import (
+    C_STATUS_PENDING as C_STATUS_PENDING,
+)
+from ui.styles.tokens import (
+    C_TABLE_ALT as C_TABLE_ALT,
+)
+from ui.styles.tokens import (
+    C_TABLE_BORDER as C_TABLE_BORDER,
+)
+from ui.styles.tokens import (
+    C_TABLE_HEADER as C_TABLE_HEADER,
+)
+from ui.styles.tokens import (
+    C_TABLE_HEADER_TEXT as C_TABLE_HEADER_TEXT,
+)
+from ui.styles.tokens import (
+    C_TABLE_SELECTED as C_TABLE_SELECTED,
+)
+from ui.styles.tokens import (
+    C_TEXT as C_TEXT,
+)
+from ui.styles.tokens import (
+    C_TEXT2 as C_TEXT2,
+)
+from ui.styles.tokens import (
+    C_TEXT3 as C_TEXT3,
+)
+from ui.styles.tokens import (
+    C_TONER_BORDER as C_TONER_BORDER,
+)
+from ui.styles.tokens import (
+    C_TONER_C as C_TONER_C,
+)
+from ui.styles.tokens import (
+    C_TONER_K as C_TONER_K,
+)
+from ui.styles.tokens import (
+    C_TONER_M as C_TONER_M,
+)
+from ui.styles.tokens import (
+    C_TONER_TRACK as C_TONER_TRACK,
+)
+from ui.styles.tokens import (
+    C_TONER_Y as C_TONER_Y,
+)
+from ui.styles.tokens import (
+    C_YELLOW as C_YELLOW,
+)
+from ui.styles.tokens import (
+    DEFAULT_FONT_NAME as DEFAULT_FONT_NAME,
+)
+from ui.styles.tokens import (
+    DEFAULT_FONT_SIZE as DEFAULT_FONT_SIZE,
+)
+from ui.styles.tokens import (
+    F_2XL as F_2XL,
+)
+from ui.styles.tokens import (
+    F_LG as F_LG,
+)
+from ui.styles.tokens import (
+    F_MD as F_MD,
+)
+from ui.styles.tokens import (
+    F_NUM as F_NUM,
+)
+from ui.styles.tokens import (
+    F_SM as F_SM,
+)
+from ui.styles.tokens import (
+    F_XL as F_XL,
+)
+from ui.styles.tokens import (
+    F_XS as F_XS,
+)
+from ui.styles.tokens import (
     GRAPH_AXIS_LABEL_SIZE as GRAPH_AXIS_LABEL_SIZE,
-    GRAPH_TOOLTIP_SIZE as GRAPH_TOOLTIP_SIZE,
-    GRAPH_VALUE_SIZE as GRAPH_VALUE_SIZE,
-    GRAPH_BG_COLOR as GRAPH_BG_COLOR,
+)
+from ui.styles.tokens import (
     GRAPH_BAR_WIDTH as GRAPH_BAR_WIDTH,
-    GRAPH_GRID_ALPHA as GRAPH_GRID_ALPHA,
-    GRAPH_TOOLTIP_COLOR as GRAPH_TOOLTIP_COLOR,
-    GRAPH_TOOLTIP_BG as GRAPH_TOOLTIP_BG,
+)
+from ui.styles.tokens import (
+    GRAPH_BG_COLOR as GRAPH_BG_COLOR,
+)
+from ui.styles.tokens import (
     GRAPH_COLORS_MACHINE as GRAPH_COLORS_MACHINE,
+)
+from ui.styles.tokens import (
     GRAPH_COLORS_TYPE as GRAPH_COLORS_TYPE,
 )
-
-from ui.styles.application import build_qss as build_qss
-
-from ui.styles.overview import build_overview_qss as build_overview_qss
-
-from ui.styles.navigation import page_tabs_qss as page_tabs_qss
+from ui.styles.tokens import (
+    GRAPH_GRID_ALPHA as GRAPH_GRID_ALPHA,
+)
+from ui.styles.tokens import (
+    GRAPH_TITLE_SIZE as GRAPH_TITLE_SIZE,
+)
+from ui.styles.tokens import (
+    GRAPH_TOOLTIP_BG as GRAPH_TOOLTIP_BG,
+)
+from ui.styles.tokens import (
+    GRAPH_TOOLTIP_COLOR as GRAPH_TOOLTIP_COLOR,
+)
+from ui.styles.tokens import (
+    GRAPH_TOOLTIP_SIZE as GRAPH_TOOLTIP_SIZE,
+)
+from ui.styles.tokens import (
+    GRAPH_VALUE_SIZE as GRAPH_VALUE_SIZE,
+)
+from ui.styles.tokens import (
+    IS_MACOS as IS_MACOS,
+)
+from ui.styles.tokens import (
+    IS_WINDOWS as IS_WINDOWS,
+)
+from ui.styles.tokens import (
+    LOGO_MARGIN_BOTTOM as LOGO_MARGIN_BOTTOM,
+)
+from ui.styles.tokens import (
+    LOGO_SCALED_WIDTH as LOGO_SCALED_WIDTH,
+)
+from ui.styles.tokens import (
+    MONO_FONT_FAMILY as MONO_FONT_FAMILY,
+)
+from ui.styles.tokens import (
+    NAV_BUTTON_HEIGHT as NAV_BUTTON_HEIGHT,
+)
+from ui.styles.tokens import (
+    PAGE_OVERVIEW_MARGIN_B as PAGE_OVERVIEW_MARGIN_B,
+)
+from ui.styles.tokens import (
+    PAGE_OVERVIEW_MARGIN_L as PAGE_OVERVIEW_MARGIN_L,
+)
+from ui.styles.tokens import (
+    PAGE_OVERVIEW_MARGIN_R as PAGE_OVERVIEW_MARGIN_R,
+)
+from ui.styles.tokens import (
+    PAGE_OVERVIEW_MARGIN_T as PAGE_OVERVIEW_MARGIN_T,
+)
+from ui.styles.tokens import (
+    QSS_FONT_FAMILY as QSS_FONT_FAMILY,
+)
+from ui.styles.tokens import (
+    SIDEBAR_MARGIN_BOTTOM as SIDEBAR_MARGIN_BOTTOM,
+)
+from ui.styles.tokens import (
+    SIDEBAR_MARGIN_LEFT as SIDEBAR_MARGIN_LEFT,
+)
+from ui.styles.tokens import (
+    SIDEBAR_MARGIN_RIGHT as SIDEBAR_MARGIN_RIGHT,
+)
+from ui.styles.tokens import (
+    SIDEBAR_MARGIN_TOP as SIDEBAR_MARGIN_TOP,
+)
+from ui.styles.tokens import (
+    SIDEBAR_SPACING as SIDEBAR_SPACING,
+)
+from ui.styles.tokens import (
+    SIDEBAR_WIDTH as SIDEBAR_WIDTH,
+)
+from ui.styles.tokens import (
+    SLOT_COLORS as SLOT_COLORS,
+)
+from ui.styles.tokens import (
+    SLOT_LIGHT as SLOT_LIGHT,
+)
+from ui.styles.tokens import (
+    STATUS_PADDING as STATUS_PADDING,
+)
+from ui.styles.tokens import (
+    UI_FONT_FAMILY as UI_FONT_FAMILY,
+)
+from ui.styles.tokens import (
+    WINDOW_DEFAULT_HEIGHT as WINDOW_DEFAULT_HEIGHT,
+)
+from ui.styles.tokens import (
+    WINDOW_DEFAULT_WIDTH as WINDOW_DEFAULT_WIDTH,
+)
+from ui.styles.tokens import (
+    WINDOW_MIN_WIDTH as WINDOW_MIN_WIDTH,
+)
 
 APP_TITLE = "KOMI Report"
 

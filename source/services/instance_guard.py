@@ -17,7 +17,7 @@ class SingleInstanceGuard(QObject):
         super().__init__()
         canonical = str(path.expanduser().resolve())
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
-        self.server_name = f"komi-report-v5-{digest}"
+        self.server_name = f"komi-report-v53-{digest}"
         self.lock = QLockFile(str(path))
         self.server: QLocalServer | None = None
         self._acquired = False

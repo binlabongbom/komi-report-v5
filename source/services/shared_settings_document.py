@@ -3,13 +3,15 @@
 Unlike the legacy setup response, this document never selects prices using the
 receiver's current day. Local identities and credentials are excluded.
 """
+import json
+import math
 from copy import deepcopy
 from datetime import date
-import math
-import json
 
 from services.secondary_setup import (
-    SECONDARY_SETUP_CONTRACT, setup_snapshot_from_connection, validate_setup_snapshot,
+    SECONDARY_SETUP_CONTRACT,
+    setup_snapshot_from_connection,
+    validate_setup_snapshot,
 )
 
 PRICE_KEYS = ("a3_color", "a3_bw", "a4_color", "a4_bw")
@@ -49,7 +51,7 @@ def from_connection(conn):
     for device in snapshot["devices"]:
         device.pop("prices")
     columns = ("slot", "effective_date", *PRICE_KEYS)
-    prices = [dict(zip(columns, row)) for row in conn.execute(
+    prices = [dict(zip(columns, row, strict=True)) for row in conn.execute(
         "SELECT device_slot,effective_date,a3_color,a3_bw,a4_color,a4_bw "
         "FROM price_history ORDER BY device_slot,effective_date"
     )]

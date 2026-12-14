@@ -1,16 +1,16 @@
 """Atomic Wizard configuration, price history and shared audit revision."""
+import json
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-import json
 from pathlib import Path
 
-from services.peer_change_events import notify_local_change
 from database import _open, get_db_path
+from services.peer_change_events import notify_local_change
 from services.peer_settings_history import SettingsHistory, _json
 from services.pricing import PriceList, PricingRepository
 from services.secondary_setup import _setup_snapshot
-from services.shared_settings_document import PRICE_KEYS, from_connection, validate
 from services.setup_meter_baselines import BaselinePlan, SetupMeterBaselines
+from services.shared_settings_document import PRICE_KEYS, from_connection, validate
 
 # These local values may be saved by setup but must never enter peer history.
 LOCAL_KEYS = {"snmp_interval_minutes", "db_path", "installation_id", "v52_registration_mode",
@@ -111,7 +111,7 @@ class SetupSettingsService:
         for device in snapshot["devices"]:
             device.pop("prices")
         columns = ("slot", "effective_date", *PRICE_KEYS)
-        history = {(row[0], row[1]): dict(zip(columns, row)) for row in expected["prices"]}
+        history = {(row[0], row[1]): dict(zip(columns, row, strict=False)) for row in expected["prices"]}
         updates = []
         for slot, effective, value in prices:
             row = {"slot": slot, "effective_date": effective.isoformat(),

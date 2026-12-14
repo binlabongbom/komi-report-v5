@@ -4,13 +4,19 @@ Local row numbers never identify another computer's entries. A recipient must
 already have the exact source and preceding decision; differences stay queued.
 Manual amounts remain explicitly manual, including approvals of held records.
 """
-from datetime import date
 import hashlib
 import json
+from datetime import date
 
-from services.billing_ledger import (AUTOMATIC_FORMULA_VERSIONS, MANUAL_ADJUSTMENT_VERSION,
-    REVERSAL_VERSION, _load_correction_source, _manual_adjustment_attestation,
-    _manual_waste_basis_points, _reversal_attestation)
+from services.billing_ledger import (
+    AUTOMATIC_FORMULA_VERSIONS,
+    MANUAL_ADJUSTMENT_VERSION,
+    REVERSAL_VERSION,
+    _load_correction_source,
+    _manual_adjustment_attestation,
+    _manual_waste_basis_points,
+    _reversal_attestation,
+)
 from services.billing_periods import billing_month_range
 from services.pricing import quantity_first_amounts
 
@@ -71,7 +77,7 @@ def enqueue_corrections(conn, changes, *, actor, reason, created_at):
     document = {'id': hashlib.sha256(_json(payload).encode()).hexdigest(), 'payload': payload}
     validate(document)
     results = []
-    for target, result, action in changes:
+    for _target, result, action in changes:
         ids = [result]
         if action in {'replace', 'reprice'}:
             ids.insert(0, conn.execute('SELECT replaces_ledger_id FROM billing_ledger WHERE id=?', (result,)).fetchone()[0])

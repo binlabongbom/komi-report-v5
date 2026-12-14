@@ -11,7 +11,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-MINIMUM_PYTHON = (3, 11)
+MINIMUM_PYTHON = (3, 11, 5)
 DESKTOP_FILES = (
     "app.py",
     "config.py",
@@ -100,7 +100,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if sys.version_info < MINIMUM_PYTHON:
-        print("KOMI Report V5 ต้องใช้ Python 3.11 ขึ้นไป", file=sys.stderr)
+        print("KOMI Report V5 ต้องใช้ Python 3.11.5 ขึ้นไป", file=sys.stderr)
         return 2
 
     source_dir = Path(__file__).resolve().parents[1]
@@ -137,7 +137,7 @@ def main() -> int:
         path
         for location in conflict_locations
         if location.is_dir()
-        for path in location.glob("*-Wongsakorn’s MacBook Pro.*")
+        for path in location.glob("*-*MacBook Pro.*")
     )
     result = {
         "app": metadata.get("name", "komi-report-v5"),

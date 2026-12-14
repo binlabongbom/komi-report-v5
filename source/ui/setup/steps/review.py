@@ -7,6 +7,7 @@ from html import escape
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -30,6 +31,7 @@ class ReviewDevice:
     name: str
     model: str
     total: float | int | None
+    initial_meter_confirmable: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +46,8 @@ class SetupReviewData:
     platform: tuple[str, str]
     meter_summary: tuple[str, ...] = ()
     meter_editable: bool = False
+    meter_confirm_together: bool = False
+    meter_confirmation_enabled: bool = False
 
 
 def format_price_rates(rates: PriceRates) -> str:
@@ -59,9 +63,12 @@ class ReviewStep(QWidget):
     """Review presentation driven by a snapshot, without reading wizard controls."""
 
     edit_requested = pyqtSignal(int)
+    meter_confirmation_changed = pyqtSignal(bool)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._meter_combined = False
+        self._meter_can_confirm = False
         page = self
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 16, 0, 0)
@@ -77,6 +84,7 @@ class ReviewStep(QWidget):
         review_panel.setObjectName("setup_review_panel")
         review_panel.setStyleSheet(setup_styles.SETUP_WIZARD_REVIEW_PANEL)
         panel_layout = QVBoxLayout(review_panel)
+        self._sections_layout = panel_layout
         panel_layout.setContentsMargins(18, 8, 18, 8)
         panel_layout.setSpacing(0)
         self.review_sections: dict[str, QLabel] = {}
@@ -94,9 +102,11 @@ class ReviewStep(QWidget):
             section_layout.setContentsMargins(2, 7, 2, 7)
             copy = QVBoxLayout()
             copy.setSpacing(3)
-            heading = QLabel(f"✓  {section_title}")
+            heading = QLabel(section_title)
             heading.setFont(fnt(F_MD, True))
             heading.setStyleSheet(text_styles.label("#176B49", border="none"))
+            if key == "meter":
+                self.meter_heading = heading
             body = QLabel("")
             # These summaries combine translated templates with customer data.
             body.setProperty("i18n_data", True)
@@ -130,15 +140,31 @@ class ReviewStep(QWidget):
         review_scroll.setWidget(review_panel)
         layout.addWidget(review_scroll, 1)
 
-        self.review_ready_note = QLabel(
-            "<b>พร้อมนำเครื่องพิมพ์เข้าระบบ</b><br>เมื่อกดบันทึก ระบบจะเก็บการตั้งค่าในเครื่องและเริ่มตรวจมิเตอร์ตามรอบที่กำหนด"
-        )
+        self.meter_confirmation = QCheckBox()
+        self.meter_confirmation.hide()
+        self.meter_confirmation.toggled.connect(self.meter_confirmation_changed)
+        self.meter_confirmation.toggled.connect(self.refresh_meter_confirmation_caption)
+        layout.addWidget(self.meter_confirmation)
+
+        self.review_ready_note = QLabel()
+        self.review_ready_note.setProperty("i18n_data", True)
         self.review_ready_note.setWordWrap(True)
         self.review_ready_note.setFont(fnt(F_LG))
         self.review_ready_note.setStyleSheet(setup_styles.SETUP_WIZARD_REVIEW_READY_NOTE)
         layout.addWidget(self.review_ready_note)
 
     def render(self, data: SetupReviewData) -> None:
+        self.meter_confirmation.setText(tr(
+            "ยืนยันค่าตั้งต้นของทุกเครื่องที่แสดงก่อนบันทึก",
+            "Confirm the displayed starting values for all printers before saving",
+        ))
+        self._meter_combined = data.meter_confirm_together
+        self._meter_can_confirm = data.meter_confirmation_enabled
+        self.meter_confirmation.setVisible(data.meter_confirm_together)
+        self.meter_confirmation.setEnabled(data.meter_confirmation_enabled)
+        self.refresh_meter_confirmation_caption()
+        self._sections_layout.removeWidget(self.meter_section)
+        self._sections_layout.insertWidget(0 if data.meter_confirm_together else 2, self.meter_section)
         self.meter_section.setVisible(bool(data.meter_summary))
         self.meter_edit_button.setVisible(bool(data.meter_summary) and data.meter_editable)
         self.review_sections["meter"].setText("<br>".join(escape(line) for line in data.meter_summary))
@@ -156,14 +182,17 @@ class ReviewStep(QWidget):
         for device in devices:
             meter = device.total
             meter_text = f"{meter:,.0f}" if isinstance(meter, (int, float)) else "—"
+            state = (tr("ค่าตั้งต้นพร้อมยืนยัน", "Starting values ready for confirmation")
+                     if device.initial_meter_confirmable else tr("ค่าตั้งต้นยังยืนยันไม่ได้", "Starting values not confirmed")) if data.meter_confirm_together else tr("พร้อมใช้งาน", "Ready")
             device_lines.append(
                 tr(
-                    "<b>{name}</b> · {model} · พร้อมใช้งาน · Meter {meter}",
-                    "<b>{name}</b> · {model} · Ready · Meter {meter}",
+                    "<b>{name}</b> · {model} · {state} · Meter {meter}",
+                    "<b>{name}</b> · {model} · {state} · Meter {meter}",
                 ).format(
                     name=escape(device.name),
                     model=escape(device.model or tr("ไม่ทราบรุ่น", "Unknown model")),
                     meter=meter_text,
+                    state=state,
                 )
             )
         self.review_sections["devices"].setText("<br>".join(device_lines))
@@ -213,12 +242,12 @@ class ReviewStep(QWidget):
         if data.offline_edition:
             delivery_copy = (
                 f"<b>{tr('Offline Installation:', 'Offline Installation:')}</b> "
-                f"{tr('ใช้งานได้หลังตั้งค่าเสร็จโดยไม่ติดต่อ Host และไม่ต้องใช้ไฟล์ License', 'works after local setup without contacting the Host or importing a license file')}<br>"
+                f"{tr('นำเข้าไฟล์อนุมัติที่ลงนามสำหรับเครื่องนี้หลังตั้งค่าเสร็จ', 'import the signed authorization issued for this computer after local setup')}<br>"
             )
         else:
             delivery_copy = (
                 f"<b>{tr('Online Registration:', 'Online Registration:')}</b> "
-                f"{tr('ระบบจะลงทะเบียนก่อนเปิดโปรแกรม และส่ง Status กับ Aggregate Total Meter ทุก 6 ชั่วโมงโดยประมาณ', 'the app registers before opening and sends Status and aggregate Total Meter about every 6 hours')}<br>"
+                f"{tr('เมื่อลงทะเบียนไม่สำเร็จ ระบบจะลองใหม่เบื้องหลังทุกครั้งที่เปิดโปรแกรม เมื่อลงทะเบียนแล้วจะส่งสถานะและมิเตอร์รวมประมาณทุก 6 ชั่วโมง', 'Pending registration retries in the background at each launch. After registration, status and aggregate meters are sent about every 6 hours')}<br>"
             )
         data_heading = (
             f"<b>{tr('ข้อมูลอยู่ภายในเครื่อง:', 'Data stays on this computer:')}</b> "
@@ -244,5 +273,30 @@ class ReviewStep(QWidget):
             + closing_copy
         )
         self.registration_status_label.setText(
-            tr("พร้อมใช้แบบ Offline", "Offline ready") if data.offline_edition else tr("รอลงทะเบียน", "Pending")
+            tr("รอไฟล์อนุมัติ", "Authorization required") if data.offline_edition else tr("รอลงทะเบียน", "Pending")
         )
+
+    def refresh_meter_confirmation_caption(self, *_args) -> None:
+        from services import collector_activation
+        ready = not self._meter_combined or (self._meter_can_confirm and self.meter_confirmation.isChecked())
+        if ready:
+            note = (tr("พร้อมบันทึกและเริ่มอ่านตามตาราง", "Ready to save and start scheduled readings")
+                    if collector_activation.desktop_collection_permitted() else
+                    tr("พร้อมบันทึกการตั้งค่า · ตัวเก็บมิเตอร์บนคอมเครื่องนี้ยังปิดอยู่", "Ready to save settings · collection is disabled on this computer"))
+        elif self._meter_can_confirm:
+            note = tr("ตรวจยอดมิเตอร์เริ่มต้น แล้วติ๊กยืนยันด้านบนเพื่อเปิดใช้งาน", "Review the starting meters and tick the box above to continue.")
+        else:
+            note = tr("กลับไปที่ขั้นเครื่องพิมพ์ แล้วทดสอบการเชื่อมต่อเพื่ออ่านมิเตอร์เริ่มต้น", "Return to Printers and test the connection to read the starting meters.")
+        self.review_ready_note.setText(note)
+        self.review_ready_note.setStyleSheet(setup_styles.SETUP_WIZARD_REVIEW_READY_NOTE if ready else
+                                            "color:#63480D;background:#FFF7E5;border-radius:6px;padding:12px;")
+        if self._meter_combined:
+            state = (tr("ยังยืนยันไม่ได้", "Not confirmed") if not self._meter_can_confirm else
+                     tr("ยืนยันแล้ว", "Confirmed") if self.meter_confirmation.isChecked() else
+                     tr("รอยืนยัน", "Awaiting confirmation"))
+            self.meter_heading.setText(tr("มิเตอร์เริ่มต้น", "Initial meter") + " · " + state)
+            color = "#176B49" if self._meter_can_confirm and self.meter_confirmation.isChecked() else "#334155"
+        else:
+            self.meter_heading.setText(tr("มิเตอร์เริ่มต้น", "Initial meter"))
+            color = "#176B49"
+        self.meter_heading.setStyleSheet(text_styles.label(color, border="none"))

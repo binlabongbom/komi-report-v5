@@ -3,18 +3,19 @@
 Receiving history never applies printer/pricing settings. Transport authorization
 and applying a reviewed decision remain responsibilities of the caller.
 """
-from contextlib import contextmanager
-from copy import deepcopy
-from datetime import UTC, datetime
 import hashlib
 import json
 import sqlite3
 import uuid
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import UTC, datetime
 
 from database import get_db_path
-from services.secondary_setup import SECONDARY_SETUP_CONTRACT, validate_setup_snapshot
-from services.shared_settings_document import from_connection, validate as validate_document
 from services.peer_settings_outbox import enqueue_revision
+from services.secondary_setup import SECONDARY_SETUP_CONTRACT, validate_setup_snapshot
+from services.shared_settings_document import from_connection
+from services.shared_settings_document import validate as validate_document
 
 CONTRACT = "komi-peer-settings-history/v1"
 PAGE_CONTRACT = "komi-peer-settings-page/v1"

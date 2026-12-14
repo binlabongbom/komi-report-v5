@@ -10,7 +10,7 @@ import {
 import { passwordlessReportsEnabled } from "../../../lib/report-access";
 
 export async function GET(request: NextRequest) {
-  const actual = request.cookies.get("komi_session")?.value ?? "";
+  const actual = request.cookies.get("komi_v53_session")?.value ?? "";
   return NextResponse.json({
     authenticated: Boolean(actual && verifySessionToken(actual)),
     reportPasswordless: passwordlessReportsEnabled(),
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   }
   recordLoginSuccess(remoteAddress, user);
   const response = NextResponse.json({ ok: true });
-  response.cookies.set("komi_session", createSessionToken(), {
+  response.cookies.set("komi_v53_session", createSessionToken(), {
     httpOnly: true,
     sameSite: "strict",
     secure: true,
@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE() {
   const response = NextResponse.json({ ok: true });
-  response.cookies.set("komi_session", "", {
+  response.cookies.set("komi_v53_session", "", {
     httpOnly: true,
     sameSite: "strict",
     secure: true,

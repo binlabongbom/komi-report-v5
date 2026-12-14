@@ -100,7 +100,18 @@ class ButtonSystem(QObject):
             button._komi_shadow_effect = effect
             button._komi_shadow_animation = None
 
+    @staticmethod
+    def _stop_motion(button: QPushButton) -> None:
+        animation = getattr(button, "_komi_shadow_animation", None)
+        if animation is not None:
+            animation.stop()
+
     def _animate(self, button: QPushButton, target: float) -> None:
+        # Closing a window can deliver FocusOut after its children are hidden.
+        # No new frame may retain a hidden button/effect through Qt disposal.
+        if not button.isVisible():
+            self._stop_motion(button)
+            return
         effect = getattr(button, "_komi_shadow_effect", None)
         if effect is None or not button.isEnabled():
             return
@@ -130,6 +141,8 @@ class ButtonSystem(QObject):
             event_type = event.type()
             if event_type == QEvent.Type.Show:
                 self.polish(watched)
+            elif event_type == QEvent.Type.Hide:
+                self._stop_motion(watched)
             elif event_type in (QEvent.Type.Enter, QEvent.Type.FocusIn):
                 self._animate(watched, 1.0)
             elif event_type in (QEvent.Type.Leave, QEvent.Type.FocusOut):

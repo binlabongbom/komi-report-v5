@@ -5,11 +5,11 @@ server. Its unverified discovery TLS response cannot authorize any data RPC:
 the previously enrolled identity, group HMAC, signature and generation must all
 verify first. Subsequent data traffic uses the pinned mutual-TLS transport.
 """
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from contextlib import closing
-import json
 import http.client
+import json
 import sqlite3
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -43,9 +43,10 @@ def public_contact(path):
 
 
 def fetch_contact(host, port):
+    import ipaddress
     import socket
     from threading import Timer
-    import ipaddress
+
     from services.secondary_setup import SecondaryPeerClient
     from services.web_port import validate_web_port
     address = ipaddress.IPv4Address(host)

@@ -4,19 +4,19 @@ Only explicit detail/date-range requests open old files. Collection baselines,
 latest counter anchors, daily device financial evidence and ledgers stay hot.
 Files are verified before an atomic summary/catalog/prune transaction.
 """
-from contextlib import closing
-from datetime import date, datetime, UTC
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import uuid
 import zlib
+from contextlib import closing
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 from database import get_db_path, read_only_connection
 from services.billing_periods import billing_month_range, effective_billing_day
-from services.web_observation_archive import detail_cutoff, _digest
+from services.web_observation_archive import _digest, detail_cutoff
 
 TABLES = {"subject": "daily_subject_records", "raw": "daily_raw_counter_records"}
 MAX_ROW_BYTES = 1024 * 1024
@@ -248,7 +248,7 @@ class ReportDetailArchive:
     def _store_summaries(conn, archive_id, documents, billing_day):
         from services.report_detail_amendment import without_superseded
         documents = without_superseded(conn, 'subject', documents)
-        from services.subject_history import SUBJECT_COLUMNS, subject_record_from_row, aggregate_subject_days
+        from services.subject_history import SUBJECT_COLUMNS, aggregate_subject_days, subject_record_from_row
         daily = [(subject_record_from_row([item["row"][key] for key in SUBJECT_COLUMNS]),
             tuple(date.fromisoformat(value) for value in item["period"])) for item in documents]
         for key, bucket in aggregate_subject_days(daily, billing_day).items():
@@ -284,6 +284,10 @@ class ReportDetailArchive:
                 buckets[key] = item
                 continue
             current = buckets[key]
+            if "observed_days" in current and "observed_days" in item:
+                current["observed_days"].extend(item["observed_days"])
+            else:
+                current.pop("observed_days", None)
             for name in ("period_usage", "reset_count", "missing_baseline_days", "incomplete_days", "sample_count"):
                 current[name] += item[name]
             current["warnings"].update(item["warnings"])

@@ -8,11 +8,12 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from database import _open
-from services.registration_errors import SUPPORT_CODES
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION
 from services.registration_envelope import normalize_device_inventory
+from services.registration_errors import SUPPORT_CODES
 
 V52Mode = Literal["online", "offline"]
+DENIED_STATUSES = frozenset({"deactivated", "revoked"})
 
 
 def _iso(value: datetime | None = None) -> str:
@@ -124,6 +125,17 @@ def _stored_inventory_matches(
         return False
 
 
+def _approved_inventory(state: Mapping[str, object]) -> bool:
+    try:
+        current = json.loads(str(state["registration_inventory_json"] or "[]"))
+    except json.JSONDecodeError:
+        return False
+    return bool(
+        isinstance(current, list) and current
+        and _stored_inventory_matches(state["last_registered_inventory_json"], current)
+    )
+
+
 class V52RuntimeStateRepository:
     """Stores no token, private key, credential, or raw error.
 
@@ -167,6 +179,9 @@ class V52RuntimeStateRepository:
                        notice_version=excluded.notice_version,
                        notice_accepted_at=excluded.notice_accepted_at,
                        status=CASE
+                           WHEN v52_runtime_state.installation_id=excluded.installation_id
+                                AND v52_runtime_state.status IN ('deactivated','revoked')
+                               THEN v52_runtime_state.status
                            WHEN excluded.mode='offline'
                                 AND v52_runtime_state.installation_id=excluded.installation_id
                                 AND v52_runtime_state.offline_license_id<>''
@@ -225,7 +240,8 @@ class V52RuntimeStateRepository:
                 status = "offline_license"
             connection.execute(
                 """UPDATE v52_runtime_state
-                   SET mode=?,status=?,last_error_code='',updated_at=? WHERE singleton_id=1""",
+                   SET mode=?,status=CASE WHEN status IN ('deactivated','revoked') THEN status ELSE ? END,
+                       last_error_code='',updated_at=? WHERE singleton_id=1""",
                 (mode, status, _iso(now)),
             )
 
@@ -327,6 +343,62 @@ class V52RuntimeStateRepository:
             state["last_registered_inventory_json"], registration_devices
         )
 
+    def seed_legacy_inventory(self, installation_id: str, devices, *, now: datetime) -> None:
+        """Retain the pre-schema-15 selected devices without overwriting a concurrent edit."""
+        with _open() as connection:
+            connection.execute(
+                """UPDATE v52_runtime_state SET registration_inventory_json=?,updated_at=?
+                   WHERE singleton_id=1 AND installation_id=? AND registration_inventory_json='[]'""",
+                (_canonical_inventory_json(devices), _iso(now), installation_id),
+            )
+
+    @staticmethod
+    def _same_request(raw: str, installation_id: str, devices, company_name: str | None) -> bool:
+        try:
+            payload = json.loads(raw)
+            return (payload["installation_id"] == installation_id
+                    and (company_name is None or payload["company_name"] == company_name)
+                    and _canonical_inventory_json(payload["device_inventory"]["devices"])
+                    == _canonical_inventory_json(devices))
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def pending_registration_matches(self, installation_id: str, devices, company_name: str | None = None) -> bool:
+        """A retry belongs to the exact registration originally signed, even during backoff."""
+        with _open(commit=False) as connection:
+            row = connection.execute(
+                """SELECT payload_json FROM v52_telemetry_outbox
+                   WHERE event_type='register' AND state IN ('pending','retry') LIMIT 1"""
+            ).fetchone()
+        if row is None:
+            return True
+        return self._same_request(row[0], installation_id, devices, company_name)
+
+    def restore_outage_registration(self, state: Mapping[str, object], devices, *, now: datetime) -> None:
+        """R9 cancelled the active registration when entering phone-based offline mode.
+
+        The Host might have received it despite a lost response. Reuse its exact
+        signed payload and idempotency key, never a terminal Host rejection.
+        """
+        with _open() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT operation_id,payload_json,state,last_error_code
+                   FROM v52_telemetry_outbox WHERE event_type='register'
+                   ORDER BY created_at DESC,rowid DESC LIMIT 1"""
+            ).fetchone()
+            if not row or row[2] != "terminal" or row[3] != "offline_mode":
+                return
+            if not self._same_request(row[1], str(state["installation_id"]), devices, str(state["company_name"])):
+                return
+            connection.execute(
+                """UPDATE v52_telemetry_outbox SET state='retry',next_attempt_at=?,updated_at=?,completed_at=''
+                   WHERE operation_id=? AND NOT EXISTS (
+                       SELECT 1 FROM v52_telemetry_outbox
+                       WHERE event_type='register' AND state IN ('pending','retry','in_flight')
+                   )""", (_iso(now), _iso(now), row[0])
+            )
+
     def registration_inventory_was_terminal(
         self,
         registration_devices: Iterable[Mapping[str, object]],
@@ -352,19 +424,37 @@ class V52RuntimeStateRepository:
         registration_devices: Iterable[Mapping[str, object]],
         *,
         now: datetime | None = None,
-    ) -> None:
+        installation_id: str | None = None,
+        from_outage: bool = False,
+    ) -> bool:
         baseline = _canonical_inventory_json(registration_devices)
         with _open() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT registration_inventory_json,installation_id,mode,status,notice_version,notice_accepted_at
+                   FROM v52_runtime_state WHERE singleton_id=1"""
+            ).fetchone()
+            if row is None:
+                raise ValueError("V5.2 runtime is not configured")
+            expected_mode = "offline" if from_outage else "online"
+            if (row[2] != expected_mode or row[3] in DENIED_STATUSES
+                    or row[4] != REGISTRATION_NOTICE_VERSION or _parse_timestamp(row[5]) is None
+                    or (installation_id is not None and row[1] != installation_id)):
+                return False
+            # The Host acknowledged the submitted inventory. A newer local edit
+            # must still be submitted even if it replaced the old request in flight.
+            matches = _stored_inventory_matches(row[0], json.loads(baseline))
+            if from_outage and (not matches or row[3] != "offline_request_required"):
+                return False
             changed = connection.execute(
                 """UPDATE v52_runtime_state
-                   SET last_registered_inventory_json=?,
+                   SET mode='online',last_registered_inventory_json=?,
                        last_registration_terminal_inventory_json='[]',
-                       status='registered',last_error_code='',updated_at=?
+                       status=?,last_error_code='',updated_at=?
                    WHERE singleton_id=1""",
-                (baseline, _iso(now)),
+                (baseline, "registered" if matches else "waiting_for_internet", _iso(now)),
             )
-            if changed.rowcount != 1:
-                raise ValueError("V5.2 runtime is not configured")
+            return matches and changed.rowcount == 1
 
     def mark_registration_terminal(
         self,
@@ -378,7 +468,8 @@ class V52RuntimeStateRepository:
             changed = connection.execute(
                 """UPDATE v52_runtime_state
                    SET last_registration_terminal_inventory_json=?,
-                       status='needs_review',last_error_code=?,updated_at=?
+                       status=CASE WHEN status IN ('deactivated','revoked') THEN status ELSE 'needs_review' END,
+                       last_error_code=?,updated_at=?
                    WHERE singleton_id=1""",
                 (terminal, error_code.strip(), _iso(now)),
             )
@@ -414,23 +505,7 @@ class V52RuntimeStateRepository:
                 "waiting_for_internet",
             }:
                 return False, "registration_required"
-            try:
-                current_inventory = json.loads(
-                    str(state["registration_inventory_json"] or "[]")
-                )
-                registered_inventory = json.loads(
-                    str(state["last_registered_inventory_json"] or "[]")
-                )
-            except json.JSONDecodeError:
-                return False, "registration_required"
-            if (
-                not isinstance(current_inventory, list)
-                or not isinstance(registered_inventory, list)
-                or not registered_inventory
-                or not _stored_inventory_matches(
-                    state["last_registered_inventory_json"], current_inventory
-                )
-            ):
+            if not _approved_inventory(state):
                 return False, "registration_required"
             return True, "registered"
 
@@ -473,6 +548,12 @@ class V52RuntimeStateRepository:
             }
         effective_status = str(state["status"])
         effective_error = str(state["last_error_code"] or "")
+        if state["mode"] == "online" and effective_status == "registered" and not _approved_inventory(state):
+            effective_status = "waiting_for_internet"
+            effective_error = "registration_required"
+        if state["mode"] == "offline" and effective_status in DENIED_STATUSES:
+            # A mode switch must not discard a previously denied online lifecycle.
+            effective_status = "offline_license" if state["offline_license_id"] else "offline_request_required"
         if state["mode"] == "offline" and state["offline_license_id"]:
             eligible, reason = self.usage_eligibility(now=now)
             if not eligible and reason in {
@@ -489,7 +570,8 @@ class V52RuntimeStateRepository:
             "next_attempt_at": min(next_values) if next_values else "",
             "last_error_code": support_code,
             "support_code": support_code,
-            "notice_accepted": bool(state["notice_version"] and state["notice_accepted_at"]),
+            "notice_accepted": (state["notice_version"] == REGISTRATION_NOTICE_VERSION
+                                and _parse_timestamp(state["notice_accepted_at"]) is not None),
             "offline_license": license_metadata,
         }
 
@@ -498,7 +580,8 @@ class V52RuntimeStateRepository:
     ) -> None:
         with _open() as connection:
             connection.execute(
-                """UPDATE v52_runtime_state SET offline_request_json=?,status='offline_request_ready',
+                """UPDATE v52_runtime_state SET offline_request_json=?,
+                       status=CASE WHEN status IN ('deactivated','revoked') THEN status ELSE 'offline_request_ready' END,
                        last_error_code='',updated_at=? WHERE singleton_id=1""",
                 (json.dumps(payload, ensure_ascii=False, sort_keys=True), _iso(now)),
             )
@@ -520,11 +603,13 @@ class V52RuntimeStateRepository:
         expires_at: str,
         kid: str,
         bound_devices: list[Mapping[str, object]],
+        signed_record: Mapping[str, object] | None = None,
         now: datetime | None = None,
     ) -> None:
         with _open() as connection:
             connection.execute(
-                """UPDATE v52_runtime_state SET mode='offline',status='offline_license',
+                """UPDATE v52_runtime_state SET mode='offline',
+                       status=CASE WHEN status IN ('deactivated','revoked') THEN status ELSE 'offline_license' END,
                        offline_license_id=?,offline_license_expires_at=?,offline_license_kid=?,
                        offline_bound_devices_json=?,last_error_code='',updated_at=?
                    WHERE singleton_id=1""",
@@ -537,12 +622,29 @@ class V52RuntimeStateRepository:
                 ),
             )
 
+            if signed_record is not None:
+                # Signed public evidence can exceed a Windows credential blob.
+                # Both this record and its display metadata commit together.
+                connection.execute(
+                    "INSERT INTO settings(key,value) VALUES('v52_local_signed_offline_license',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(signed_record, ensure_ascii=False),),
+                )
+
+    def signed_offline_record(self) -> Mapping[str, object] | None:
+        with _open(commit=False) as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='v52_local_signed_offline_license'"
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
     def mark_status(
         self,
         status: str,
         *,
         error_code: str = "",
         last_sent_at: str | None = None,
+        confirmed_status_for: str | None = None,
         now: datetime | None = None,
     ) -> None:
         values: list[object] = [status.strip(), error_code.strip()]
@@ -551,9 +653,17 @@ class V52RuntimeStateRepository:
             assignment += ",last_sent_at=?"
             values.append(last_sent_at)
         values.extend((_iso(now), 1))
+        # Delivery progress, a fresh registration and a mode switch never
+        # override a denial. Only a positive status for this installation can.
+        where = "singleton_id=?"
+        if confirmed_status_for is not None and status == "registered":
+            where += " AND mode='online' AND installation_id=?"
+            values.append(confirmed_status_for)
+        elif status not in DENIED_STATUSES:
+            where += " AND status NOT IN ('deactivated','revoked')"
         with _open() as connection:
             connection.execute(
-                f"UPDATE v52_runtime_state SET {assignment},updated_at=? WHERE singleton_id=?",
+                f"UPDATE v52_runtime_state SET {assignment},updated_at=? WHERE {where}",
                 values,
             )
 

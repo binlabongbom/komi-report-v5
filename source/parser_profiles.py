@@ -3,10 +3,6 @@ from __future__ import annotations
 import copy
 import json
 
-
-
-
-
 MODE_OPTIONS = ["summary", "user", "label"]
 REPORT_TYPE_OPTIONS = ["office_print", "production_print", "label_print"]
 
@@ -34,10 +30,12 @@ def make_detector(
     parse_strategy: str | None = None,
 ):
     norm_models = normalize_models(models)
-    machine_matches = lambda machine: bool(machine) and any(model in machine.lower() for model in norm_models)
-    user_header = lambda hdr: bool(hdr) and hdr[0] and (
-        "account name" in hdr[0].lower() or "user name" in hdr[0].lower()
-    )
+    def machine_matches(machine):
+        return bool(machine) and any(model in machine.lower() for model in norm_models)
+    def user_header(hdr):
+        return bool(hdr) and hdr[0] and (
+            "account name" in hdr[0].lower() or "user name" in hdr[0].lower()
+        )
 
     if mode == "user" or parse_strategy == "account":
         return lambda machine, serial, hdr, ncols: user_header(hdr) and (

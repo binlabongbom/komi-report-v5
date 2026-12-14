@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from services.polling import PollingPolicy, ScheduleWindow
-
 
 WORKDAYS = frozenset(range(5))
 
@@ -20,6 +19,10 @@ class DailyTimelineEntry:
     ram: str
     database: str
     note: str
+    start_minute: int = 0
+    end_minute: int = 0  # Exclusive.
+    snmp_minutes: int = 0
+    periodic_web_minutes: int = 0
 
 
 def _clock(value: object) -> time | None:
@@ -55,6 +58,22 @@ def default_schedule_windows() -> tuple[ScheduleWindow, ...]:
     )
 
 
+def schedule_overlap(windows: tuple[ScheduleWindow, ...]) -> tuple[ScheduleWindow, ScheduleWindow] | None:
+    for weekday in range(7):
+        previous = None
+        for window in windows:
+            if weekday not in window.weekdays:
+                continue
+            if previous is not None and (previous.end > window.start or previous.start == window.start):
+                return previous, window
+            previous = window
+    return None
+
+
+def valid_window_times(start: time, end: time) -> bool:
+    return start < end or start == end == time(23, 59)
+
+
 def load_schedule_windows(raw: str) -> tuple[ScheduleWindow, ...] | None:
     """Read a persisted user schedule and fail closed on malformed entries."""
     if not raw or not raw.strip():
@@ -81,13 +100,15 @@ def load_schedule_windows(raw: str) -> tuple[ScheduleWindow, ...] | None:
         except (TypeError, ValueError):
             return None
         weekdays = _weekdays(value.get("weekdays"))
+        web_on_change_only = value.get("web_on_change_only", False)
         if (
             start is None
             or end is None
-            or start >= end
+            or not valid_window_times(start, end)
             or not 1 <= web_minutes <= 1_440
             or (snmp_minutes is not None and not 1 <= snmp_minutes <= 1_440)
             or weekdays is None
+            or not isinstance(web_on_change_only, bool)
         ):
             return None
         label = str(value.get("label") or f"ช่วงที่ {index}").strip()
@@ -99,15 +120,11 @@ def load_schedule_windows(raw: str) -> tuple[ScheduleWindow, ...] | None:
                 label=label or f"ช่วงที่ {index}",
                 snmp_interval=(timedelta(minutes=snmp_minutes) if snmp_minutes is not None else None),
                 weekdays=weekdays,
+                web_on_change_only=web_on_change_only,
             )
         )
     ordered = tuple(sorted(windows, key=lambda item: item.start))
-    if any(
-        previous.end > current.start and previous.weekdays & current.weekdays
-        for previous, current in zip(ordered, ordered[1:])
-    ):
-        return None
-    return ordered
+    return None if schedule_overlap(ordered) else ordered
 
 
 def dump_schedule_windows(windows: tuple[ScheduleWindow, ...] | list[ScheduleWindow]) -> str:
@@ -120,6 +137,7 @@ def dump_schedule_windows(windows: tuple[ScheduleWindow, ...] | list[ScheduleWin
                 "end": window.end.strftime("%H:%M"),
                 "web_interval_minutes": int(window.web_interval.total_seconds() // 60),
                 "weekdays": sorted(window.weekdays),
+                **({"web_on_change_only": True} if window.web_on_change_only else {}),
                 **(
                     {"snmp_interval_minutes": int(window.snmp_interval.total_seconds() // 60)}
                     if window.snmp_interval is not None
@@ -133,12 +151,21 @@ def dump_schedule_windows(windows: tuple[ScheduleWindow, ...] | list[ScheduleWin
     )
 
 
-def schedule_mode_at(clock: time, policy: PollingPolicy) -> str:
-    stamp = datetime.combine(date.today(), clock).astimezone()
-    window = policy.window_at(stamp)
+def schedule_policy(config: Callable[[str, str], str]) -> PollingPolicy:
+    return PollingPolicy(
+        web_interval=timedelta(minutes=max(1, int(config("web_interval_minutes", "15") or 15))),
+        peak_web_interval=timedelta(minutes=max(1, int(config("peak_web_interval_minutes", "5") or 5))),
+        work_start=_clock(config("work_start", "08:00")) or time(8, 0),
+        work_end=_clock(config("work_end", "17:00")) or time(17, 0),
+        schedule_windows=load_schedule_windows(config("sync_schedule_windows", "")),
+    )
+
+
+def schedule_mode_at(now: datetime, policy: PollingPolicy) -> str:
+    window = policy.window_at(now)
     if window is not None:
         return window.label
-    return "Peak" if policy.is_peak(stamp) else "Normal"
+    return "Peak" if policy.is_peak(now) else "Normal"
 
 
 def _minute_of_day(value: time) -> int:
@@ -154,51 +181,45 @@ def _time_range(start: int, end: int) -> str:
     return _format_minute(start) if start == end else f"{_format_minute(start)}–{_format_minute(end)}"
 
 
-def _legacy_peak_windows(policy: PollingPolicy) -> tuple[ScheduleWindow, ...]:
+def _legacy_boundaries(policy: PollingPolicy) -> list[int]:
     margin = int(policy.peak_margin.total_seconds() // 60)
     start = _minute_of_day(policy.work_start)
     end = _minute_of_day(policy.work_end)
-    return (
+    return sorted({0, 1_440, *(max(0, value - margin) for value in (start, end)),
+                   *(min(1_440, value + margin + 1) for value in (start, end))})
+
+
+def _clock_at(minute: int) -> time:
+    return time(minute // 60, minute % 60)
+
+
+def editable_schedule_windows(policy: PollingPolicy, snmp_minutes: int) -> tuple[ScheduleWindow, ...]:
+    if policy.schedule_windows is not None:
+        return policy.schedule_windows
+    boundaries = _legacy_boundaries(policy)
+    day = datetime.min
+    return tuple(
         ScheduleWindow(
-            start=time(max(0, start - margin) // 60, max(0, start - margin) % 60),
-            end=time(min(1_439, start + margin) // 60, min(1_439, start + margin) % 60),
-            web_interval=policy.peak_web_interval,
-            label="Peak",
-        ),
-        ScheduleWindow(
-            start=time(max(0, end - margin) // 60, max(0, end - margin) % 60),
-            end=time(min(1_439, end + margin) // 60, min(1_439, end + margin) % 60),
-            web_interval=policy.peak_web_interval,
-            label="Peak",
-        ),
+            start=_clock_at(start), end=_clock_at(min(end, 1_439)),
+            web_interval=policy.web_interval_at(datetime.combine(day, _clock_at(start))),
+            label="ช่วงเร่งด่วน" if policy.is_peak(datetime.combine(day, _clock_at(start))) else "ช่วงปกติ",
+            snmp_interval=timedelta(minutes=snmp_minutes), web_on_change_only=True,
+        )
+        for start, end in zip(boundaries, boundaries[1:], strict=False)
     )
 
 
-def build_daily_timeline(policy: PollingPolicy, *, snmp_minutes: int) -> tuple[DailyTimelineEntry, ...]:
-    """Describe the scheduler's real daily phases without promising conditional Web calls."""
-    snmp_text = f"ทุก {max(1, int(snmp_minutes))} นาที · Status / Total / Toner"
-    windows = policy.schedule_windows if policy.schedule_windows is not None else _legacy_peak_windows(policy)
-    boundaries = {0, 1_440}
-    for window in windows:
-        boundaries.add(_minute_of_day(window.start))
-        boundaries.add(min(1_440, _minute_of_day(window.end) + 1))
-    ordered_boundaries = sorted(boundaries)
-    segments: list[tuple[int, int, str, timedelta, str]] = []
-    for start, end in zip(ordered_boundaries, ordered_boundaries[1:]):
-        midpoint = time((start + (end - start) // 2) // 60, (start + (end - start) // 2) % 60)
-        matched = next((window for window in windows if window.contains(midpoint)), None)
-        if matched is None:
-            segments.append((start, end - 1, "Normal", policy.web_interval, "Background ทำงานต่อเมื่อยุบไว้ใน System Tray"))
-        else:
-            segments.append((start, end - 1, matched.label, matched.web_interval, "ช่วงที่ผู้ใช้กำหนดเอง"))
-    expanded: list[tuple[int, int, str, timedelta, str]] = []
-    noon = 12 * 60
-    for start, end, mode, web_interval, note in segments:
-        if mode == "Normal" and start < noon <= end:
-            expanded.append((start, noon - 1, mode, web_interval, note))
-            expanded.append((noon, end, mode, web_interval, "12:00 ทำงานตาม Normal schedule ต่อเนื่อง"))
-        else:
-            expanded.append((start, end, mode, web_interval, note))
+def build_daily_timeline(policy: PollingPolicy, *, snmp_minutes: int, now: datetime | None = None) -> tuple[DailyTimelineEntry, ...]:
+    now = now or datetime.now().astimezone()
+    if policy.schedule_windows is None:
+        boundaries = _legacy_boundaries(policy)
+    else:
+        points = {0, 1_440}
+        for window in policy.schedule_windows:
+            if now.weekday() in window.weekdays:
+                points.add(_minute_of_day(window.start))
+                points.add(1_440 if window.end == time(23, 59) else _minute_of_day(window.end))
+        boundaries = sorted(points)
 
     rows = [
         DailyTimelineEntry(
@@ -211,16 +232,27 @@ def build_daily_timeline(policy: PollingPolicy, *, snmp_minutes: int) -> tuple[D
             note="เกิดเมื่อโปรแกรมทำงานและตรวจพบว่าเปลี่ยนวัน",
         )
     ]
-    for segment_start, segment_end, mode, web_interval, note in expanded:
+    for start, end in zip(boundaries, boundaries[1:], strict=False):
+        at = datetime.combine(now.date(), _clock_at(start), now.tzinfo)
+        window = policy.window_at(at)
+        interval = policy.snmp_interval_at(at, timedelta(minutes=snmp_minutes))
+        web_interval = policy.web_interval_at(at).total_seconds() / 60
+        scheduled = interval is not None
+        periodic = window is not None and window.periodic_web
         rows.append(
             DailyTimelineEntry(
-                time_range=_time_range(segment_start, segment_end),
-                mode=mode,
-                snmp=snmp_text,
-                web=f"เมื่อ Total เพิ่ม · throttle {int(web_interval.total_seconds() // 60)} นาที",
-                ram="ทุก SNMP เก็บ heartbeat/toner · เมื่อ Web สำเร็จเก็บ Counter/User snapshot",
-                database="พักใน Daily Cache",
-                note=note,
+                time_range=_time_range(start, end - 1),
+                mode=schedule_mode_at(at, policy) if scheduled else "ไม่ได้ตั้งเวลาอ่าน",
+                snmp=f"SNMP ทุก {interval.total_seconds() / 60:g} นาที" if interval else "—",
+                web=(f"Web ทุก {web_interval:g} นาทีเมื่อถึงรอบอ่าน" if periodic else
+                     f"Web เมื่อมิเตอร์เปลี่ยน · ห่างอย่างน้อย {web_interval:g} นาที") if scheduled else "—",
+                ram="เก็บผลอ่านล่าสุด" if scheduled else "—",
+                database="บันทึกยอดที่ตรวจสอบได้เมื่ออ่านสำเร็จ" if scheduled else "—",
+                note="ตรวจ Web ตามรอบ SNMP" if periodic else "",
+                start_minute=start,
+                end_minute=end,
+                snmp_minutes=int(interval.total_seconds() // 60) if interval else 0,
+                periodic_web_minutes=int(web_interval) if scheduled and periodic else 0,
             )
         )
     return tuple(rows)

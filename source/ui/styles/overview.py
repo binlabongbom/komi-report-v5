@@ -27,7 +27,6 @@ QFrame#overview_metric_card {{
 QLabel#overview_metric_title {{ color: {tokens.C_TEXT}; background: transparent; border: none; }}
 QLabel#overview_metric_value,
 QLabel#overview_metric_detail {{ background: transparent; border: none; }}
-QWidget#overview_metric_content {{ background: transparent; border: none; }}
 QWidget#overview_toner_group {{ background: transparent; border: none; }}
 QFrame#overview_printer_row_v2 {{
     background: {tokens.C_CARD}; border: 1px solid {tokens.C_TONER_BORDER}; border-radius: 9px;
@@ -35,22 +34,21 @@ QFrame#overview_printer_row_v2 {{
 QFrame#overview_printer_row_v2 QLabel {{
     background: transparent; border: none;
 }}
-QWidget#overview_printer_identity,
-QWidget#overview_printer_details {{
-    background: transparent; border: none;
+QTabBar#overview_detail_tabs::tab {{
+    color: {tokens.C_TEXT2}; background: {tokens.C_CARD};
+    border: 1px solid {tokens.C_TONER_BORDER}; border-radius: 6px;
+    padding: 5px 12px; margin-right: 4px; font-size: {tokens.F_SM}pt;
 }}
-QPushButton#overview_ip_link {{
-    background: transparent; color: {tokens.C_ACCENT}; border: none;
-    padding: 0; margin: 0; text-align: left; font-weight: 500;
-}}
-QPushButton#overview_ip_link:hover {{
-    color: #017DD0; text-decoration: underline;
-}}
-QPushButton#overview_ip_link:pressed {{ color: #074A76; }}
-QLabel#overview_ip_link {{
-    background: transparent; border: none; padding: 0; margin: 0;
+QTabBar#overview_detail_tabs::tab:selected {{
+    background: {tokens.C_TABLE_HEADER}; color: {tokens.C_TABLE_HEADER_TEXT};
+    border-color: {tokens.C_TABLE_HEADER};
 }}
 QWidget#overview_printer_list {{ background: {tokens.C_CARD}; }}
+QComboBox#overview_pinned_counter {{
+    min-height: 24px; padding: 1px 24px 1px 6px;
+    border: 1px solid {tokens.C_TONER_BORDER}; border-radius: 5px;
+    font-size: {tokens.F_SM}pt;
+}}
 QComboBox#overview_period_combo {{
     background: {tokens.C_CARD}; color: {tokens.C_TEXT};
     border: 1px solid {tokens.C_TONER_BORDER}; border-radius: 6px;
@@ -137,14 +135,6 @@ QLabel#overview_quality[state="info"] {{
     background: #EFF6FF;
     color: #174EA6;
     border-color: #BFDBFE;
-}}
-QLabel#overview_empty {{
-    background: #F8FAFC;
-    color: {tokens.C_TEXT2};
-    border: 1px dashed {tokens.C_BORDER};
-    border-radius: 8px;
-    padding: 24px;
-    font-size: {tokens.F_MD}pt;
 }}
 QFrame#overview_printer_row {{
     background: {tokens.C_CARD};

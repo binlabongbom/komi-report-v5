@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -7,6 +8,7 @@ from ipaddress import ip_address
 from typing import Protocol
 
 from .connectors import (
+    EMPTY_SUBJECT_DIRECTORY,
     AuthenticatedWebConnectionCounterConnector,
     LegacyAuthenticatedWebConnectionCounterConnector,
     LegacyWebConnectionCounterConnector,
@@ -28,6 +30,8 @@ from .meter_export import (
     MeterExportKind,
     MeterExportReader,
     MeterExportTable,
+    report_serial,
+    subject_export_counters,
     subject_name_map,
 )
 from .models import MeterReading, WebAuthState
@@ -53,6 +57,8 @@ class MeterReader:
         legacy_admin_connector: LegacyAuthenticatedWebConnectionCounterConnector | None = None,
         export_reader: MeterExportReaderLike | None = None,
         allow_implicit_name_export: bool = False,
+        allow_subject_export_fallback: bool = False,
+        tls_policy: TlsPolicy | None = None,
         public_factory_credentials: tuple[AdminCredential, ...] | None = None,
     ) -> None:
         self.credential_store = credential_store
@@ -62,7 +68,11 @@ class MeterReader:
         self.legacy_admin_connector = legacy_admin_connector
         self.export_reader = export_reader
         self.allow_implicit_name_export = allow_implicit_name_export
-        self._subject_name_cache: dict[tuple[str, MeterExportKind], dict[str, str]] = {}
+        self.allow_subject_export_fallback = allow_subject_export_fallback
+        self.tls_policy = tls_policy
+        self._subject_name_cache: dict[
+            tuple[str, MeterExportKind], tuple[tuple[str, str], dict[str, str]]
+        ] = {}
         self.public_factory_credentials = (
             tuple(AdminCredential(password=value) for value in PUBLIC_FACTORY_ADMIN_PASSWORDS)
             if public_factory_credentials is None
@@ -76,8 +86,14 @@ class MeterReader:
         self.credential_store.delete(self._host(host))
 
 
-    def read(self, host: str, *, model: str = "", web_protocol: str | None = None) -> MeterReading:
+    def read(self, host: str, *, model: str = "", web_protocol: str | None = None,
+             serial: str | None = None) -> MeterReading:
         host = self._host(host)
+        # A scheduler passes an empty serial when this round did not verify the printer.
+        # Standalone callers without SNMP retain model-scoped name enrichment.
+        scope = None
+        if serial is None or serial.strip():
+            scope = (model.strip().casefold(), (serial or "").strip().casefold())
         warnings: list[str] = []
         if web_protocol is None:
             protocol_provider = getattr(self.credential_store, "web_protocol", None)
@@ -88,7 +104,7 @@ class MeterReader:
         # can have gaps; export row positions cannot prove that identity join.
         allow_positional_names = re.search(r"(?:\bbizhub\s*|\b)950i\b", model, re.IGNORECASE) is None
         policy_provider = getattr(self.credential_store, "tls_policy", None)
-        tls_policy = policy_provider(host) if callable(policy_provider) else TlsPolicy()
+        tls_policy = self.tls_policy or (policy_provider(host) if callable(policy_provider) else TlsPolicy())
         tls_policy = replace(tls_policy, compatibility=profile.tls_compatibility)
         if tls_policy.mode == "insecure":
             warnings.append(
@@ -173,10 +189,15 @@ class MeterReader:
                 result = admin_connector.collect_with_credential(host, credential)
                 counters = list(result.counters)
                 counters, identity_warnings = self._enrich_subject_names(
-                    host, counters, tls_policy, allow_positional_names=allow_positional_names,
+                    host, counters, tls_policy, scope=scope, allow_positional_names=allow_positional_names,
                 )
+                notes = warnings + list(result.warnings) + identity_warnings
+                if (self.allow_subject_export_fallback and result.missing_subject_exports
+                        and result.auth_state == WebAuthState.ADMIN and profile.web_scheme == "https"
+                        and serial and serial.strip()):
+                    self._recover_subjects(host, serial, result.missing_subject_exports, counters, tls_policy, notes)
                 return self._reading_from_collection(
-                    host, counters, result, warnings + list(result.warnings) + identity_warnings,
+                    host, counters, result, notes,
                 )
             except WebConnectionError as err:
                 admin_failure = err
@@ -200,7 +221,7 @@ class MeterReader:
             )
             counters = list(result.counters)
             counters, identity_warnings = self._enrich_subject_names(
-                host, counters, tls_policy, allow_positional_names=allow_positional_names,
+                host, counters, tls_policy, scope=scope, allow_positional_names=allow_positional_names,
             )
             return self._reading_from_collection(
                 host, counters, result, warnings + list(result.warnings) + identity_warnings,
@@ -212,7 +233,7 @@ class MeterReader:
         auth_state = WebAuthState.PUBLIC_FALLBACK if warnings else WebAuthState.PUBLIC
         counters = list(result.counters)
         counters, identity_warnings = self._enrich_subject_names(
-            host, counters, tls_policy, allow_positional_names=allow_positional_names,
+            host, counters, tls_policy, scope=scope, allow_positional_names=allow_positional_names,
         )
         reading = MeterReading.create(
             host,
@@ -234,9 +255,9 @@ class MeterReader:
         read: Callable[[AdminCredential], WebCounterCollection],
         warnings: list[str],
     ) -> WebCounterCollection:
-        """Try exactly two public defaults, remember only the successful one."""
+        """Use only explicitly supplied candidates; production embeds none."""
 
-        for position, candidate in enumerate(self.public_factory_credentials, start=1):
+        for candidate in self.public_factory_credentials:
             try:
                 result = read(candidate)
             except WebConnectionAuthenticationError:
@@ -245,15 +266,41 @@ class MeterReader:
                 self.credential_store.save(host, candidate)
             except CredentialStoreError:
                 warnings.append(
-                    "รหัสเริ่มต้นผ่าน แต่ OS Credential Vault ยังบันทึกไม่ได้; "
+                    "OS Credential Vault ยังบันทึกไม่ได้; "
                     "รอบถัดไปอาจต้องตรวจใหม่"
                 )
-            warnings.append(f"ใช้รหัสเริ่มต้นสาธารณะชุดที่ {position}")
             return result
         raise WebConnectionAuthenticationError(
-            "รหัสเริ่มต้นของเครื่องทั้ง 2 แบบไม่ผ่าน · "
-            "กรุณากรอกรหัส Administrator ที่ลูกค้าตั้งไว้", diagnostic_code='factory_credentials_rejected'
+            "กรุณากรอกรหัส Administrator ในตั้งค่าเครื่องพิมพ์", diagnostic_code='admin_required'
         ) from None
+
+    def _export_source(self, tls_policy: TlsPolicy) -> MeterExportReaderLike:
+        return self.export_reader or MeterExportReader(
+            self.credential_store, connector=MeterCountExportConnector(tls_policy=tls_policy),
+        )
+
+    def _recover_subjects(self, host, serial, missing_exports, counters, tls_policy, notes):
+        """Keep the successful machine reading if the optional official export is unavailable."""
+        source = self._export_source(tls_policy)
+        for kind in dict.fromkeys(missing_exports):
+            if kind not in {"User", "Track"}:
+                continue
+            present = {"user"} if kind == "User" else {"account", "track"}
+            if any(counter.subject_type in present for counter in counters):
+                continue
+            try:
+                table = source.read(host, kind)
+                if table.kind != kind:
+                    raise ValueError("Unexpected meter export type")
+                recovered = subject_export_counters(table, serial)
+            except (CredentialStoreError, WebConnectionError, ValueError, OSError, csv.Error) as error:
+                notes.append(f"{kind}: อ่านรายงาน Meter Count ไม่สำเร็จ ({type(error).__name__})")
+            else:
+                counters.extend(recovered)
+                # The source is retained per counter. A resolved empty directory
+                # must not leave Setup showing an incomplete subject read.
+                if EMPTY_SUBJECT_DIRECTORY[kind] in notes:
+                    notes.remove(EMPTY_SUBJECT_DIRECTORY[kind])
 
     def _enrich_subject_names(
         self,
@@ -261,6 +308,7 @@ class MeterReader:
         counters: list,
         tls_policy: TlsPolicy,
         *,
+        scope: tuple[str, str] | None,
         allow_positional_names: bool = True,
     ) -> tuple[list, list[str]]:
         kinds: set[MeterExportKind] = set()
@@ -275,6 +323,8 @@ class MeterReader:
                 kinds.add("Track")
         if not kinds:
             return counters, []
+        if scope is None:
+            return counters, ["ยังยืนยัน Serial ของเครื่องไม่ได้ จึงแสดง ID ตามผลอ่านโดยตรง"]
         if not allow_positional_names:
             return counters, [
                 "950i: ยังไม่ยืนยันคู่ AuthNo/Track ID กับชื่อใน Meter export; "
@@ -289,28 +339,29 @@ class MeterReader:
         # the result is cached so every polling cycle does not create a new job.
         export_reader = self.export_reader
         if export_reader is None and self.allow_implicit_name_export:
-            export_reader = MeterExportReader(
-                self.credential_store,
-                connector=MeterCountExportConnector(tls_policy=tls_policy),
-            )
+            export_reader = self._export_source(tls_policy)
         if export_reader is None:
             return counters, []
         for kind in sorted(kinds):
             subject_type = "user" if kind == "User" else "account"
             cache_key = (host, kind)
-            cached_names = self._subject_name_cache.get(cache_key)
-            if cached_names:
-                names_by_type[subject_type] = cached_names
+            cached = self._subject_name_cache.get(cache_key)
+            if cached and cached[0] == scope:
+                names_by_type[subject_type] = cached[1]
                 continue
             try:
-                names = subject_name_map(export_reader.read(host, kind))
-            except (CredentialStoreError, WebConnectionError, ValueError):
+                table = export_reader.read(host, kind)
+                if table.kind != kind or (scope and scope[1] and report_serial(table).casefold() != scope[1]):
+                    raise ValueError("Export identity does not match the observation")
+                names = subject_name_map(table)
+            except (CredentialStoreError, WebConnectionError, ValueError, OSError, csv.Error):
                 warnings.append(f"อ่านชื่อ {kind} จาก RAM Meter export ไม่สำเร็จ; คง subject ID ไว้")
                 continue
             if not names:
                 warnings.append(f"RAM Meter export ไม่มีชื่อ {kind}; คง subject ID ไว้")
                 continue
-            self._subject_name_cache[cache_key] = names
+            if scope is not None:
+                self._subject_name_cache[cache_key] = (scope, names)
             names_by_type[subject_type] = names
 
         enriched = []

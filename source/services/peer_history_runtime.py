@@ -45,9 +45,10 @@ class PeerHistoryRuntime(QObject):
         self._started = False
         self._stopped = False
         self._finished.connect(self._complete, Qt.ConnectionType.QueuedConnection)
+        from pathlib import Path
+
         from database import get_db_path
         from services.peer_change_events import subscribe
-        from pathlib import Path
         self.path = Path(path or get_db_path()).resolve()
         self._unsubscribe = subscribe(self.path, self._notify_local)
         self._local_committed.connect(self.local_changed, Qt.ConnectionType.QueuedConnection)

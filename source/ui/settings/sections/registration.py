@@ -39,12 +39,18 @@ class RegistrationSection:
         on_mode: Callable[[str], None],
         on_export_request: Callable[[], None],
         on_import_license: Callable[[], None],
+        on_emergency: Callable[[], None] | None = None,
     ) -> None:
         self.registration_summary = summary
         self.registration_retry_button = retry
         self.registration_summary.setAccessibleName("สถานะการลงทะเบียนโปรแกรม")
         self.registration_retry_button.setAccessibleName("ลองส่งข้อมูลลงทะเบียนอีกครั้ง")
         self.registration_retry_button.clicked.connect(on_retry)
+        self.emergency_button = btn(tr('โหมดฉุกเฉิน', 'Emergency mode'), 'outline')
+        self.emergency_button.setAccessibleName(tr('เปิดโหมดฉุกเฉิน', 'Open emergency mode'))
+        if on_emergency is not None:
+            self.emergency_button.clicked.connect(on_emergency)
+        registration_card.layout().addWidget(self.emergency_button, 0, Qt.AlignmentFlag.AlignLeft)
         registration_row = registration_card.layout().itemAt(0).layout()
         self.registration_privacy_button = btn("ดูข้อมูลที่ส่ง", "outline")
         self.registration_privacy_button.setAccessibleName("เปิดดูประกาศข้อมูลการลงทะเบียน")
@@ -56,17 +62,9 @@ class RegistrationSection:
                 0,
                 Qt.AlignmentFlag.AlignVCenter,
             )
-        self.registration_notice_accept = QCheckBox(
-            tr(
-                "ฉันได้อ่านและรับทราบข้อมูลการลงทะเบียนเวอร์ชันปัจจุบัน",
-                "I have read and acknowledge the current Registration Data Notice",
-            )
-        )
+        self.registration_notice_accept = QCheckBox("ฉันได้อ่านและรับทราบข้อมูลการลงทะเบียนเวอร์ชันปัจจุบัน")
         self.registration_notice_accept.setAccessibleName(
-            tr(
-                "รับทราบข้อมูลการลงทะเบียนเวอร์ชันปัจจุบัน",
-                "Acknowledge the current Registration Data Notice",
-            )
+            "รับทราบข้อมูลการลงทะเบียนเวอร์ชันปัจจุบัน"
         )
         self.registration_notice_accept.clicked.connect(on_notice)
         registration_card.layout().addWidget(self.registration_notice_accept)

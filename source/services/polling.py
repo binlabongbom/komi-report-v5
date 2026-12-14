@@ -15,6 +15,9 @@ class DevicePollState:
     last_scheduled_web_at: datetime | None = None
     scheduled_clock_initialized: bool = False
 
+    def web_retry_due(self, now: datetime) -> bool:
+        return self.next_web_retry_at is None or now >= self.next_web_retry_at
+
 
 @dataclass(frozen=True)
 class PollDecision:
@@ -37,17 +40,22 @@ class ScheduleWindow:
     label: str = "ช่วงกำหนดเอง"
     snmp_interval: timedelta | None = None
     weekdays: frozenset[int] = frozenset(range(7))
+    web_on_change_only: bool = False
+
+    @property
+    def periodic_web(self) -> bool:
+        return self.snmp_interval is not None and not self.web_on_change_only
 
     def contains(self, clock: time) -> bool:
         # Rows meet at their boundary: 08:00–08:30 owns 08:00, while the
         # preceding 00:00–08:00 row ends immediately before it.  23:59 is a
         # practical inclusive end-of-day value for the final row.
         if self.end == time(23, 59):
-            return self.start <= clock <= self.end
+            return self.start <= clock
         return self.start <= clock < self.end
 
     def applies(self, now: datetime) -> bool:
-        local = now.timetz().replace(tzinfo=None)
+        local = now.timetz().replace(tzinfo=None, second=0, microsecond=0)
         return now.weekday() in self.weekdays and self.contains(local)
 
 
@@ -67,10 +75,8 @@ class PollingPolicy:
 
     def window_at(self, now: datetime) -> ScheduleWindow | None:
         """Return the user-defined interval that owns local time and weekday."""
-        for window in self.schedule_windows or ():
-            if window.applies(now):
-                return window
-        return None
+        return max((window for window in self.schedule_windows or () if window.applies(now)),
+                   key=lambda window: window.start, default=None)
 
     def snmp_interval_at(self, now: datetime, fallback: timedelta) -> timedelta | None:
         window = self.window_at(now)
@@ -89,13 +95,10 @@ class PollingPolicy:
     def is_peak(self, now: datetime) -> bool:
         if self.schedule_windows is not None:
             return self.window_at(now) is not None
-        local = now.timetz().replace(tzinfo=None)
-        start = datetime.combine(now.date(), self.work_start)
-        end = datetime.combine(now.date(), self.work_end)
-        current = datetime.combine(now.date(), local)
-        return (start - self.peak_margin <= current <= start + self.peak_margin) or (
-            end - self.peak_margin <= current <= end + self.peak_margin
-        )
+        minute = now.hour * 60 + now.minute
+        margin = self.peak_margin.total_seconds() / 60
+        return any(abs(minute - (edge.hour * 60 + edge.minute)) <= margin
+                   for edge in (self.work_start, self.work_end))
 
 
 class PollingStateMachine:
@@ -110,15 +113,19 @@ class PollingStateMachine:
         previous = state.last_snmp_total
         state.last_snmp_total = max(0, int(total))
         state.web_failures = 0
-        state.next_web_retry_at = None
+        if state.offline:
+            # A recovered printer can leave the offline probe interval immediately.
+            state.next_web_retry_at = None
         state.offline = False
         changed = previous is None or total != previous
         if changed:
             state.pending_detail = True
+        if not state.web_retry_due(now):
+            return PollDecision(False, "online", "รอ Web retry")
         window = self.policy.window_at(now)
         periodic_web_due = (
             window is not None
-            and window.snmp_interval is not None
+            and window.periodic_web
             and self.scheduled_web_due(state, now)
         )
         if not state.pending_detail and not periodic_web_due:
@@ -133,10 +140,9 @@ class PollingStateMachine:
         return PollDecision(False, "online", "รอ Web throttle")
 
     def snmp_failure(self, state: DevicePollState, now: datetime) -> PollDecision:
+        due = state.web_retry_due(now)
         if state.offline:
-            due = state.next_web_retry_at is None or now >= state.next_web_retry_at
             return PollDecision(due, "offline", "Offline hourly Web probe" if due else "Offline; รอ probe")
-        due = state.next_web_retry_at is None or now >= state.next_web_retry_at
         return PollDecision(due, "checking", "SNMP ไม่ตอบ; ใช้ Web fallback" if due else "รอ Web retry")
 
     def web_success(self, state: DevicePollState, now: datetime, *, scheduled: bool = True,

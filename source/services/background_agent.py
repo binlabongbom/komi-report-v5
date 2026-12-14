@@ -10,24 +10,31 @@ from __future__ import annotations
 import hashlib
 import logging
 import sys
-from time import monotonic
+from collections.abc import Callable
 from pathlib import Path
+from time import monotonic
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from PyQt6.QtCore import QCoreApplication, QLockFile, QObject, QTimer
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkInformation
+# Diagnostic mode imports definitions only; never construct/start a collector.
+if __name__ == "__main__" and "--sqlite-runtime-diagnostic" in sys.argv:
+    sys.dont_write_bytecode = True
+    from services.sqlite_runtime_diagnostics import entry_main
+    raise SystemExit(entry_main("agent"))
+else:
+    from PyQt6.QtCore import QCoreApplication, QLockFile, QObject, QTimer
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkInformation
 
-from database import get_cfg, get_db_path, init_db
-from services.background_polling import BackgroundPollingCoordinator
-from services.build_edition import is_offline_edition
-from services.device_config import DeviceConfigRepository
-from services.peer_sync_authorization import PeerSyncAuthorizationError, ensure_pairing_default
-from services.v5_2_client import V52ContractClient, V52RuntimeConfig
-from services.v5_2_runtime import V52RuntimeCoordinator
-from services.web_service import web_service_manager
+    from database import get_cfg, get_db_path, init_db
+    from services.background_polling import BackgroundPollingCoordinator
+    from services.build_edition import is_offline_edition
+    from services.device_config import DeviceConfigRepository
+    from services.peer_sync_authorization import PeerSyncAuthorizationError, ensure_pairing_default
+    from services.v5_2_client import V52ContractClient, V52RuntimeConfig
+    from services.v5_2_runtime import V52RuntimeCoordinator
+    from services.web_service import web_service_manager
 
 log = logging.getLogger(__name__)
 
@@ -39,17 +46,17 @@ def _identity(path: Path) -> str:
 
 def agent_server_name(database_path: Path | None = None) -> str:
     path = database_path or Path(get_db_path())
-    return f"komi-report-v5-agent-{_identity(path)}"
+    return f"komi-report-v53-agent-{_identity(path)}"
 
 
 def agent_lock_path(database_path: Path | None = None) -> Path:
     path = database_path or Path(get_db_path())
-    return path.with_suffix(".background-agent.lock")
+    return path.with_suffix(".v53.background-agent.lock")
 
 
 def desktop_lock_path(database_path: Path | None = None) -> Path:
     path = database_path or Path(get_db_path())
-    return path.with_suffix(".instance.lock")
+    return path.with_suffix(".v53.instance.lock")
 
 
 def stop_running_background_agent(database_path: Path | None = None, *, timeout_ms: int = 10_000) -> bool:
@@ -94,6 +101,9 @@ class BackgroundAgent(QObject):
                 )
             ),
             device_repository=self.repository,
+            # Handoff constructors run while the desktop still owns writes.
+            # start() applies edition configuration after that owner drains.
+            defer_configuration=True,
             parent=self,
         )
         self.polling = BackgroundPollingCoordinator(repository=self.repository, parent=self)
@@ -102,15 +112,27 @@ class BackgroundAgent(QObject):
         applied = getattr(self.polling, 'shared_settings_applied', None)
         if applied is not None:
             applied.connect(self.registration.configuration_changed)
-        self.registration.status_changed.connect(self._apply_collection_gate)
+        self._registration_collection_ready = False
+        self.registration.status_changed.connect(self._registration_status_changed)
         self._stopping = False
+        # Offline registration intentionally has no Host timer. A transient
+        # boot-time vault failure must still get another local eligibility
+        # check without needing a user session or a network-change signal.
+        self._collection_gate_retry = QTimer(self)
+        self._collection_gate_retry.setSingleShot(True)
+        self._collection_gate_retry.setInterval(30_000)
+        self._collection_gate_retry.timeout.connect(self._apply_collection_gate)
         self._network_information = None
         self._last_network_reachability = QNetworkInformation.Reachability.Unknown
 
     def start(self) -> None:
+        # Match Desktop startup: persisted eligibility can be stale while the
+        # first status probe is in flight. Its completion opens this gate.
+        self._registration_collection_ready = False
+        self._collection_gate_retry.stop()
         self.polling.pause("registration_status_pending")
+        # The coordinator owns the launch attempt and any existing outbox entry.
         self.registration.start()
-        self.registration.configuration_changed()
         self.polling.start()
         self._install_network_recovery_monitor()
         self._apply_collection_gate()
@@ -150,14 +172,33 @@ class BackgroundAgent(QObject):
             self.registration.network_recovered()
             self.polling.network_recovered()
 
-    def _apply_collection_gate(self, _status: str = "") -> None:
+    def _registration_status_changed(self, _status: str) -> None:
         if self._stopping:
             return
-        eligible, reason = self.registration.usage_eligibility()
+        self._registration_collection_ready = True
+        self._apply_collection_gate()
+
+    def _apply_collection_gate(self, _status: str = "") -> None:
+        if self._stopping:
+            self._collection_gate_retry.stop()
+            return
+        if not self._registration_collection_ready:
+            self._collection_gate_retry.stop()
+            self.polling.pause("registration_status_pending")
+            return
+        try:
+            eligible, reason = self.registration.usage_eligibility()
+        except Exception:
+            log.exception("cannot verify registration eligibility for agent polling")
+            self.polling.pause("registration_unavailable")
+            self._collection_gate_retry.start()
+            return
         if eligible:
+            self._collection_gate_retry.stop()
             self.polling.resume()
         else:
             self.polling.pause(reason or "registration_ineligible")
+            self._collection_gate_retry.start()
 
     def _on_connection(self) -> None:
         while self.server.hasPendingConnections():
@@ -195,6 +236,7 @@ class BackgroundAgent(QObject):
         if self._stopping:
             return
         self._stopping = True
+        self._collection_gate_retry.stop()
         self.polling.stop()
         self.registration.stop()
         self.web_service.stop()
@@ -204,7 +246,18 @@ class BackgroundAgent(QObject):
         QCoreApplication.instance().quit()
 
 
-def main() -> int:
+def main(
+    *, initialize_database: bool = True, startup_check: Callable[[], object] | None = None
+) -> int:
+    """Start the admitted agent; the internal boot check raises on stale proof.
+
+    It is run read-only under both ownership locks, before initialization or
+    agent construction. It is not a configuration, admission or trust override.
+    """
+    from services.collector_activation import HOLD_REASON, collection_permitted
+    if not collection_permitted():
+        log.warning(HOLD_REASON)
+        return 3
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -219,12 +272,12 @@ def main() -> int:
             return 2
     else:
         application = QCoreApplication(sys.argv)
-    application.setApplicationName("KOMI Report V5 Background Agent")
-    init_db()
+    application.setApplicationName("KOMI Report V5.3 Background Agent")
     handoff = None
     if "--handoff" in sys.argv:
         position = sys.argv.index("--handoff")
-        if not with_tray or position + 1 >= len(sys.argv):
+        # Boot revalidation is a separate entry contract, never a tray handoff.
+        if startup_check is not None or not with_tray or position + 1 >= len(sys.argv):
             return 2
         handoff = Path(sys.argv[position + 1])
         if not handoff.is_dir():
@@ -241,6 +294,30 @@ def main() -> int:
         if handoff is None:
             desktop_lock.unlock()
         return 0
+    # The agent lock remains held during handoff and until all workers finish.
+    from services.maintenance_admission import MaintenancePending, require_writer_admission
+    try:
+        require_writer_admission(get_db_path())
+    except MaintenancePending:
+        log.warning("database startup held for maintenance recovery")
+        lock.unlock()
+        if handoff is None:
+            desktop_lock.unlock()
+        return 3
+    # Revalidate the boot entry's read-only proof under both existing locks:
+    # configuration/schema/vault readiness may have changed since preflight.
+    # Duplicate launches return above without checking or initializing anything.
+    # A tray handoff initializes only after the desktop has drained its workers.
+    if handoff is None:
+        try:
+            if startup_check is not None:
+                startup_check()
+            if initialize_database:
+                init_db()
+        except BaseException:
+            lock.unlock()
+            desktop_lock.unlock()
+            raise
     # Publish ownership before letting the desktop request takeover.
     if handoff is None:
         desktop_lock.unlock()
@@ -281,6 +358,8 @@ def main() -> int:
                 # The parent releases this only after all old workers drain.
                 desktop_lock.unlock()
                 clean_rendezvous(handoff)
+                if initialize_database:
+                    init_db()
                 agent.start()
         wait_timer.setInterval(100)
         wait_timer.timeout.connect(receive_handoff)

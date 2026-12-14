@@ -40,9 +40,10 @@ class PairingWindowStatus:
 
 
 def state_path() -> Path:
-    override = os.environ.get("KOMI_PEER_SYNC_STATE_FILE", "").strip()
+    override = os.environ.get("KOMI_V53_PEER_SYNC_STATE_FILE", "").strip()
     if override:
-        return Path(override).expanduser().resolve(strict=False)
+        from services.side_by_side import plain_path
+        return plain_path(Path(override).expanduser())
     return RUNTIME_SETTINGS.app_home / "security" / "peer-sync-authorization.json"
 
 

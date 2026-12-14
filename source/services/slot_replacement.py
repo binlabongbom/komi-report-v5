@@ -3,10 +3,10 @@
 Mixed-printer days remain held for billing. Peer decisions, subject counters and
 the replacement UI must be integrated before this can be a complete workflow.
 """
-from copy import deepcopy
-from datetime import datetime
 import math
 import uuid
+from copy import deepcopy
+from datetime import datetime
 
 from database import _open
 

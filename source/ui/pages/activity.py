@@ -1,15 +1,15 @@
 """Activity UI; owns its widgets and their lifecycle."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QScrollArea,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -24,18 +25,17 @@ from PyQt6.QtWidgets import (
 )
 
 from database import _open, get_cfg, get_db_path
-from i18n import apply_language, tr
+from i18n import ITEM_TRANSLATABLE_ROLE, apply_language, tr
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.pipeline_log import PipelineEvent, pipeline_log
-from services.polling import PollingPolicy
 from services.runtime_snapshots import runtime_snapshots
-from services.sync_schedule import DailyTimelineEntry, build_daily_timeline, load_schedule_windows, schedule_mode_at
-from ui.page_tabs import PageTabs as QTabWidget
+from services.sync_schedule import DailyTimelineEntry, build_daily_timeline, schedule_mode_at, schedule_policy
 from ui.styles import settings as settings_styles
 from ui.styles import text as text_styles
+from ui.styles.reports import LEGACY_FILTER_INPUTS
 from ui.styles.tokens import C_GREEN, C_RED, C_TEXT2, F_2XL, F_MD, F_SM
-from widgets import btn, fnt
+from widgets import ChevronComboBox, btn, fnt
 
 
 class PagePipelineLog(QWidget):
@@ -57,8 +57,11 @@ class PagePipelineLog(QWidget):
         repository: DeviceConfigRepository | None = None,
         cache: DailyCacheStore | None = None,
         parent=None,
+        *, read_action_available=None,
     ) -> None:
         super().__init__(parent)
+        self.polling = None
+        self._read_action_available = read_action_available
         self.repository = repository or DeviceConfigRepository()
         self.cache = cache or DailyCacheStore()
         self._last_live_signature: tuple[object, ...] | None = None
@@ -85,24 +88,49 @@ class PagePipelineLog(QWidget):
         self.page_note.setStyleSheet(text_styles.label(C_TEXT2))
         root.addWidget(self.page_note)
 
-        self.tabs = QTabWidget()
+        toolbar = QHBoxLayout()
+        self.view_mode = ChevronComboBox()
+        self.view_mode.setStyleSheet(LEGACY_FILTER_INPUTS)
+        self.view_mode.setMinimumWidth(215)
+        self.view_mode.setAccessibleName("มุมมองสถานะและประวัติ")
+        toolbar.addWidget(self.view_mode)
+        toolbar.addStretch()
+        root.addLayout(toolbar)
+        self.views = QStackedWidget()
         def scrollable(content):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidget(content)
             return scroll
-        self.tabs.addTab(scrollable(self._status_tab()), "สถานะการอ่าน")
-        self.tabs.addTab(scrollable(self._live_tab()), "ประวัติการอ่าน")
-        self.tabs.addTab(scrollable(self._cache_tab()), "ข้อมูลวันนี้")
         self.timeline_scroll = self._timeline_tab()
-        self.tabs.addTab(self.timeline_scroll, "การทำงานอัตโนมัติ")
         from ui.counter_review import CounterReviewPanel
         self.counter_reviews = CounterReviewPanel(self.repository, self.cache)
         self.counter_review_page = scrollable(self.counter_reviews)
-        self.tabs.addTab(self.counter_review_page, tr("ตรวจสอบมิเตอร์", "Meter review"))
-        self.tabs.currentChanged.connect(lambda _index: self.refresh())
-        root.addWidget(self.tabs, 1)
+        from ui.pages.reading_timeline import ReadingTimeline
+        self.audit = ReadingTimeline()
+        toolbar.addWidget(self.audit.filters)
+        self.audit.filters.hide()
+        for page, label in (
+            (scrollable(self._status_tab()), "สถานะการอ่าน"),
+            (scrollable(self._live_tab()), "ประวัติการอ่าน"),
+            (scrollable(self._cache_tab()), "ข้อมูลวันนี้"),
+            (self.counter_review_page, "ตรวจสอบมิเตอร์"),
+            (self.audit, "ตรวจสอบ Timeline"),
+        ):
+            self.views.addWidget(page)
+            self.view_mode.addItem(label)
+        self.view_mode.currentIndexChanged.connect(self.views.setCurrentIndex)
+        self.views.currentChanged.connect(lambda _index: self.refresh())
+        root.addWidget(self.views, 1)
+
+    def _apply_i18n_visibility(self, _language):
+        for index, label in enumerate((
+            tr("สถานะการอ่าน", "Reading status"), tr("ประวัติการอ่าน", "Reading history"),
+            tr("ข้อมูลวันนี้", "Today's readings"), tr("ตรวจสอบมิเตอร์", "Meter review"),
+            tr("ตรวจสอบ Timeline", "Timeline"),
+        )):
+            self.view_mode.setItemText(index, label)
 
     def _status_tab(self) -> QWidget:
         page = QWidget()
@@ -113,8 +141,8 @@ class PagePipelineLog(QWidget):
         self.status_banner = QLabel()
         self.status_banner.setWordWrap(True)
         top.addWidget(self.status_banner, 1)
-        self.sync_button = btn("อ่านข้อมูลตอนนี้", "primary")
-        self.sync_button.clicked.connect(self.sync_requested.emit)
+        self.sync_button = btn("อ่านจากเครื่อง", "primary")
+        self.sync_button.clicked.connect(self._request_sync)
         top.addWidget(self.sync_button)
         refresh_button = btn("รีเฟรช", "outline")
         refresh_button.clicked.connect(self.refresh_status)
@@ -153,7 +181,7 @@ class PagePipelineLog(QWidget):
         self.timeline_status.setWordWrap(True)
         self.timeline_status.setStyleSheet(text_styles.label('#245268', background='#EEF6F9', padding='10px', font_weight='700'))
         top.addWidget(self.timeline_status, 1)
-        refresh_button = btn(tr("รีเฟรช", "Refresh"), "outline")
+        refresh_button = btn("รีเฟรช", "outline")
         refresh_button.clicked.connect(self.refresh_timeline)
         top.addWidget(refresh_button)
         layout.addLayout(top)
@@ -176,7 +204,7 @@ class PagePipelineLog(QWidget):
         self.schedule_band = QFrame()
         self.schedule_band.setObjectName("schedule_timeline_band")
         self.schedule_band.setStyleSheet(settings_styles.PIPELINE_LOG_SCHEDULE_BAND)
-        self.schedule_band_layout = QHBoxLayout(self.schedule_band)
+        self.schedule_band_layout = QGridLayout(self.schedule_band)
         self.schedule_band_layout.setContentsMargins(0, 0, 0, 0)
         self.schedule_band_layout.setSpacing(3)
         schedule_layout.addWidget(self.schedule_band)
@@ -195,7 +223,7 @@ class PagePipelineLog(QWidget):
         self.next_poll_label = QLabel("")
         self.next_poll_label.setWordWrap(True)
         self.next_poll_label.setStyleSheet(text_styles.label(C_TEXT2, padding='2px 4px 8px'))
-        layout.addWidget(self.next_poll_label)
+        layout.insertWidget(0, self.next_poll_label)
 
         self.timeline_detail_toggle = QCheckBox("แสดงตารางรายละเอียดตามช่วงเวลา")
         self.timeline_detail_toggle.toggled.connect(self._toggle_timeline_detail)
@@ -226,13 +254,15 @@ class PagePipelineLog(QWidget):
         layout.setSpacing(10)
         controls = QHBoxLayout()
         controls.setSpacing(10)
-        self.device_filter = QComboBox()
+        self.device_filter = ChevronComboBox()
+        self.device_filter.setStyleSheet(LEGACY_FILTER_INPUTS)
         self.device_filter.addItem("ทุกเครื่อง", None)
         for device in self.repository.list(enabled_only=True):
             self.device_filter.addItem(f"{device.name} ({device.host})", device.slot)
         self.device_filter.currentIndexChanged.connect(self.refresh_live)
         controls.addWidget(self.device_filter)
-        self.stage_filter = QComboBox()
+        self.stage_filter = ChevronComboBox()
+        self.stage_filter.setStyleSheet(LEGACY_FILTER_INPUTS)
         self.stage_filter.setProperty("i18n_items", True)
         for label, stage in self.STAGES:
             self.stage_filter.addItem(label, stage)
@@ -266,7 +296,7 @@ class PagePipelineLog(QWidget):
         self.live_table.verticalHeader().setVisible(False)
         self.live_table.horizontalHeader().setStretchLastSection(True)
         self._stabilize_table(self.live_table)
-        for column, width in enumerate((145, 200, 180, 110, 430)):
+        for column, width in enumerate((187, 174, 155, 95, 255)):
             self.live_table.setColumnWidth(column, width)
         layout.addWidget(self.live_table, 1)
         self.live_detail = QPlainTextEdit()
@@ -290,8 +320,8 @@ class PagePipelineLog(QWidget):
         layout.setContentsMargins(14, 12, 14, 14)
         layout.setSpacing(10)
         hint = QLabel(
-            "ข้อมูลที่อ่านวันนี้พักอยู่ใน Cache ก่อนปิดเป็น Daily Record เมื่อเปลี่ยนวัน "
-            "· รายละเอียด raw อยู่ในคอลัมน์ด้านขวาเพื่อใช้ตรวจสอบ"
+            "เปรียบเทียบมิเตอร์เปิดวันกับค่าล่าสุด · ยอดที่ตรวจสอบได้บันทึกเมื่ออ่านสำเร็จ "
+            "· คลิกแถวเพื่อดูรายละเอียดการอ่าน"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(text_styles.label('#245268', background='#EEF6F9', padding='10px'))
@@ -299,31 +329,29 @@ class PagePipelineLog(QWidget):
         refresh_button = btn("รีเฟรชข้อมูลวันนี้", "outline")
         refresh_button.clicked.connect(self.refresh_cache)
         layout.addWidget(refresh_button, 0, Qt.AlignmentFlag.AlignRight)
-        self.cache_table = QTableWidget(0, 13)
+        self.cache_table = QTableWidget(0, 7)
         self.cache_table.setHorizontalHeaderLabels(
-            [
-                "เครื่อง / IP",
-                "วันที่",
-                "SNMP reads",
-                "Web saves",
-                "Opening Total",
-                "Latest Total",
-                "Daily Delta",
-                "SNMP Total OID",
-                "Errors",
-                "First / Last success",
-                "Cache status",
-                "DB ล่าสุด",
-                "Rollup status",
-            ]
+            ["เครื่อง / IP", "วันที่", "รอบ SNMP", "รอบ Web", "มิเตอร์เปิดวัน", "มิเตอร์ล่าสุด", "ยอดเพิ่ม"]
         )
         self.cache_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.cache_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.cache_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.cache_table.verticalHeader().setVisible(False)
-        self.cache_table.horizontalHeader().setStretchLastSection(True)
         self._stabilize_table(self.cache_table)
-        for column, width in enumerate((190, 100, 90, 90, 110, 110, 100, 290, 70, 230, 130, 120, 190)):
+        header = self.cache_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in enumerate((124, 106, 106, 128, 128, 106), start=1):
             self.cache_table.setColumnWidth(column, width)
+        self.cache_table.setTextElideMode(Qt.TextElideMode.ElideRight)
         layout.addWidget(self.cache_table, 1)
+        self.cache_details = QPlainTextEdit()
+        self.cache_details.setReadOnly(True)
+        self.cache_details.setMinimumHeight(112)
+        self.cache_details.setMaximumHeight(180)
+        self.cache_details.setPlaceholderText(tr("เลือกเครื่องเพื่อดูรายละเอียดการอ่าน", "Select a printer to see reading details"))
+        self.cache_table.itemSelectionChanged.connect(self._show_cache_details)
+        self._cache_details_rows: list[str] = []
+        layout.addWidget(self.cache_details)
         return page
 
     def _technical_rules_section(self) -> QFrame:
@@ -375,28 +403,38 @@ class PagePipelineLog(QWidget):
         elif self.timeline_page.isVisible():
             self.refresh_timeline()
 
-    def refresh(self) -> None:
-        if self.tabs.currentWidget() is self.counter_reviews:
-            self.counter_reviews.refresh()
-        elif self.tabs.currentIndex() == 0:
-            self.refresh_status()
-        elif self.tabs.currentIndex() == 1:
-            self.refresh_live()
-        elif self.tabs.currentIndex() == 2:
-            self.refresh_cache()
+    def show_audit_timeline(self):
+        index = self.views.indexOf(self.audit)
+        if self.view_mode.currentIndex() == index:
+            self.refresh()
         else:
-            self.refresh_timeline()
+            self.view_mode.setCurrentIndex(index)
+
+    def refresh(self) -> None:
+        self.audit.filters.setVisible(self.views.currentWidget() is self.audit)
+        if self.views.currentWidget() is self.counter_review_page:
+            self.counter_reviews.refresh()
+        elif self.views.currentIndex() == 0:
+            self.refresh_status()
+        elif self.views.currentIndex() == 1:
+            self.refresh_live()
+        elif self.views.currentIndex() == 2:
+            self.refresh_cache()
+        elif self.views.currentWidget() is self.audit:
+            self.audit.refresh()
 
     @staticmethod
     def _display_time(value: str | None) -> str:
         if not value:
             return "ยังไม่มีข้อมูล"
         try:
-            return datetime.fromisoformat(value).astimezone().strftime("%d/%m %H:%M") + " น."
+            return datetime.fromisoformat(value).astimezone().strftime("%d/%m/%Y %H:%M:%S") + " น."
         except ValueError:
             return value.replace("T", " ")
 
-    def _next_poll_for_device(self, device: DeviceConfig, now: datetime, snmp_minutes: int) -> str:
+    def _next_poll_for_device(self, device: DeviceConfig, now: datetime, interval: timedelta | None) -> str:
+        if interval is None:
+            return tr('ช่วงนี้ไม่มีรอบอ่านอัตโนมัติ', 'No automatic reading in this window')
         start_actions = {"เริ่มรอบตาม Schedule", "เริ่มรอบอ่านทันที"}
         latest = next(
             (
@@ -409,9 +447,9 @@ class PagePipelineLog(QWidget):
         if latest is None:
             if device.last_checked_at or device.last_success_at:
                 return "ระบบจะตรวจ SNMP ตามรอบที่กำหนด"
-            return "รอ Scheduler เริ่มรอบแรก หรือกดอ่านข้อมูลตอนนี้"
+            return "รอ Scheduler เริ่มรอบแรก หรือกดอ่านจากเครื่อง"
         try:
-            due = datetime.fromisoformat(latest.at) + timedelta(minutes=snmp_minutes)
+            due = datetime.fromisoformat(latest.at) + interval
         except ValueError:
             return "รอ Scheduler รอบถัดไป"
         if due <= now:
@@ -435,7 +473,7 @@ class PagePipelineLog(QWidget):
                 widget.deleteLater()
 
     def _open_device_events(self, slot: int) -> None:
-        self.tabs.setCurrentIndex(1)
+        self.view_mode.setCurrentIndex(1)
         index = self.device_filter.findData(slot)
         if index >= 0:
             self.device_filter.setCurrentIndex(index)
@@ -447,7 +485,7 @@ class PagePipelineLog(QWidget):
         state: dict | None,
         events: list[PipelineEvent],
         now: datetime,
-        snmp_minutes: int,
+        interval: timedelta | None,
     ) -> tuple[str, str, str, str, str]:
         latest_success = device.last_success_at or (state or {}).get("last_success")
         error_event = next(
@@ -485,6 +523,17 @@ class PagePipelineLog(QWidget):
                 "เปิดประวัติการอ่านและข้อมูลวันนี้เพื่อตรวจรายละเอียด",
                 latest_success or "",
             )
+        from services.collector_activation import desktop_collection_permitted
+        if not desktop_collection_permitted():
+            return (
+                tr("ผลอ่านเดิม", "Previous reading") if latest_success else tr("ยังไม่มีผลอ่าน", "No reading yet"),
+                tr("ผลอ่านที่บันทึกไว้ {at} · ไม่ใช่ผลอ่านรอบใหม่", "Saved reading {at} · Not a new reading").format(
+                    at=self._display_time(latest_success)) if latest_success else
+                    tr("ยังไม่มีผลอ่านที่สำเร็จให้แสดง", "No successful reading is available"),
+                "#64748B",
+                tr("ให้ผู้ดูแลตรวจความพร้อมก่อนเปิดการอ่านอัตโนมัติ", "Ask an administrator to review readiness before enabling automatic collection"),
+                latest_success or "",
+            )
         if status == "syncing":
             return ("กำลังอ่านข้อมูล", "ระบบกำลังอ่าน Meter ของเครื่องนี้", "#1769AA", "รอผลการอ่าน", latest_success or "")
         if not latest_success:
@@ -492,29 +541,47 @@ class PagePipelineLog(QWidget):
                 "รอรอบแรก",
                 "ยังไม่มีการอ่าน Web Meter ที่สำเร็จในรอบนี้",
                 "#64748B",
-                self._next_poll_for_device(device, now, snmp_minutes),
+                self._next_poll_for_device(device, now, interval),
                 "",
             )
         return (
             "ปกติ",
             f"Web Meter ล่าสุด {self._display_time(latest_success)}",
             C_GREEN,
-            self._next_poll_for_device(device, now, snmp_minutes),
+            self._next_poll_for_device(device, now, interval),
             latest_success,
         )
 
+    def _can_request_sync(self) -> bool:
+        from services.collector_activation import desktop_collection_permitted
+        if self._read_action_available is not None:
+            return self._read_action_available()
+        return desktop_collection_permitted()
+
+    def _request_sync(self) -> None:
+        if self._can_request_sync():
+            self.sync_requested.emit()
+        else:
+            self.refresh_status()
+
     def refresh_status(self) -> None:
+        from services.collector_activation import desktop_collection_permitted
+        permitted = desktop_collection_permitted()
+        action_available = self._can_request_sync()
+        self.sync_button.setEnabled(action_available)
+        self.sync_button.setText(tr("อ่านจากเครื่อง", "Read from printers"))
         now = datetime.now().astimezone()
         snmp_minutes = max(1, int(get_cfg("snmp_interval_minutes", "5") or 5))
         policy = self._policy()
-        mode = schedule_mode_at(now.timetz().replace(tzinfo=None), policy)
+        mode = schedule_mode_at(now, policy)
+        interval = policy.snmp_interval_at(now, timedelta(minutes=snmp_minutes))
         devices = self.repository.list(enabled_only=True)
         events = pipeline_log.snapshot(limit=2_000)
         rows: list[tuple[DeviceConfig, tuple[str, str, str, str, str]]] = []
         for device in devices:
-            rows.append((device, self._status_for_device(device, self.cache.load(device.slot, date.today()), events, now, snmp_minutes)))
+            rows.append((device, self._status_for_device(device, self.cache.load(device.slot, date.today()), events, now, interval)))
         issues = sum(
-            status in {"เชื่อมต่อไม่ได้", "ต้องตรวจสอบ"}
+            status in {"เชื่อมต่อไม่ได้", "อ่าน Web ไม่สำเร็จ", "ต้องตรวจสอบ"}
             for _device, (status, *_rest) in rows
         )
         waiting = sum(
@@ -524,8 +591,18 @@ class PagePipelineLog(QWidget):
         if not devices:
             headline = "ยังไม่มีเครื่องที่เปิดใช้งาน · ไปที่ตั้งค่าเพื่อเพิ่มเครื่องพิมพ์"
             style = settings_styles.REFRESH_STATUS_STYLE
+        elif not permitted:
+            headline = tr("พักการอ่านอัตโนมัติ · คลิกขวาบนการ์ดเครื่องที่หน้าอุปกรณ์เพื่อดูประวัติยอด Print",
+                          "Automatic collection is paused. Right-click a printer card in Devices to view Print history.")
+            style = settings_styles.REFRESH_STATUS_STYLE_INACTIVE
+        elif not action_available:
+            headline = tr("ยังเริ่มอ่านรอบใหม่ไม่ได้ · ตรวจสถานะการอ่านและสิทธิ์ที่แถบสถานะ",
+                "A new read is unavailable. Check reading and access status in the sidebar.")
+            style = settings_styles.REFRESH_STATUS_STYLE_INACTIVE
         elif issues:
-            headline = f"ต้องตรวจสอบ {issues}/{len(devices)} เครื่อง · ดูคำแนะนำในแต่ละรายการด้านล่าง"
+            headline = tr("ต้องตรวจสอบ {issues}/{total} เครื่อง · ดูคำแนะนำในแต่ละรายการด้านล่าง",
+                "Needs attention on {issues}/{total} printers · Follow each printer’s guidance below").format(
+                    issues=issues, total=len(devices))
             style = settings_styles.REFRESH_STATUS_STYLE
         elif waiting:
             headline = f"กำลังเริ่มต้นการอ่าน · {waiting}/{len(devices)} เครื่องรอ Scheduler หรือกำลังอ่าน Meter"
@@ -536,9 +613,13 @@ class PagePipelineLog(QWidget):
         self.status_banner.setText(headline)
         self.status_banner.setStyleSheet(style)
         self.status_schedule.setText(
-            f"ตอนนี้อยู่ในช่วง {mode} · SNMP ทุก {snmp_minutes} นาที · "
-            "รายละเอียดแผนงานอยู่ที่แท็บ การทำงานอัตโนมัติ"
+            f"{tr('ช่วงปกติ', 'Normal') if mode == 'Normal' else tr('ช่วงเร่งด่วน', 'Peak') if mode == 'Peak' else mode}"
+            f" · SNMP ทุก {interval.total_seconds() / 60:g} นาที"
+            if interval else tr("ช่วงนี้ไม่มีรอบอ่านอัตโนมัติ", "No automatic reading in this window")
         )
+        if not permitted:
+            self.status_schedule.setText(tr("แผนเวลาเป็นการตั้งค่าเท่านั้น · ยังไม่ยืนยันว่าจะมีการอ่านรอบถัดไป",
+                "The schedule is a configuration only · A next reading is not confirmed"))
         self._clear_layout(self.status_rows)
         from services.computer_names import snapshot_readers
         readers = snapshot_readers(get_db_path(), {d.slot: snapshot for d in devices
@@ -587,73 +668,59 @@ class PagePipelineLog(QWidget):
             self.status_rows.addWidget(card)
         apply_language(self)
 
-    @staticmethod
-    def _clock(value: str, fallback: time) -> time:
-        try:
-            hour, minute = (int(part) for part in value.split(":", 1))
-            return time(hour, minute)
-        except (TypeError, ValueError):
-            return fallback
-
-    def _policy(self) -> PollingPolicy:
-        return PollingPolicy(
-            web_interval=timedelta(minutes=max(1, int(get_cfg("web_interval_minutes", "15") or 15))),
-            peak_web_interval=timedelta(
-                minutes=max(1, int(get_cfg("peak_web_interval_minutes", "5") or 5))
-            ),
-            work_start=self._clock(get_cfg("work_start", "08:00") or "08:00", time(8, 0)),
-            work_end=self._clock(get_cfg("work_end", "17:00") or "17:00", time(17, 0)),
-            schedule_windows=load_schedule_windows(get_cfg("sync_schedule_windows", "")),
-        )
-
-    def _next_poll_text(self, now: datetime, snmp_minutes: int) -> str:
-        events = pipeline_log.snapshot(limit=2_000)
-        start_actions = {"เริ่มรอบตาม Schedule", "เริ่มรอบอ่านทันที"}
-        lines: list[str] = []
-        for device in self.repository.list(enabled_only=True):
-            latest = next(
-                (
-                    event
-                    for event in events
-                    if event.device_slot == device.slot and event.action in start_actions
-                ),
-                None,
-            )
-            if latest is None:
-                lines.append(f"{device.name}: รอ Scheduler เริ่มรอบแรก")
-                continue
-            due = datetime.fromisoformat(latest.at) + timedelta(minutes=snmp_minutes)
-            if due <= now:
-                lines.append(f"{device.name}: ถึงเวลาตรวจแล้ว กำลังรอ Timer/คิว")
-            else:
-                lines.append(f"{device.name}: SNMP รอบถัดไปประมาณ {due.strftime('%H:%M:%S')} น.")
-        return " · ".join(lines) or "ยังไม่มีเครื่องที่เปิดใช้งาน"
+    def _policy(self):
+        return schedule_policy(get_cfg)
 
     def refresh_timeline(self) -> None:
         now = datetime.now().astimezone()
         policy = self._policy()
         snmp_minutes = max(1, int(get_cfg("snmp_interval_minutes", "5") or 5))
-        rows = build_daily_timeline(policy, snmp_minutes=snmp_minutes)
-        mode = schedule_mode_at(now.timetz().replace(tzinfo=None), policy)
-        self.timeline_status.setText(
-            f"วันนี้ {now.strftime('%d/%m/%Y')} · ตอนนี้ {now.strftime('%H:%M:%S')} น. · โหมด {mode} · "
-            f"SNMP ทุก {snmp_minutes} นาที"
-        )
-        self._render_schedule_band(rows, policy, now, snmp_minutes)
-        self.next_poll_label.setText(self._next_poll_text(now, snmp_minutes))
+        rows = build_daily_timeline(policy, snmp_minutes=snmp_minutes, now=now)
+        from services.collector_activation import desktop_collection_permitted
+        permitted = desktop_collection_permitted()
+        self.timeline_status.setProperty('i18n_data', True)
+        self.next_poll_label.setProperty('i18n_data', True)
+        self.timeline_status.setText(tr('แผนเวลาวันที่ {day} · ดูความถี่ของแต่ละช่วงด้านล่าง',
+            'Plan for {day} · Reading intervals are shown for each window').format(day=now.strftime('%d/%m/%Y')))
+        self._render_schedule_band(rows, now)
+        interval = policy.snmp_interval_at(now, timedelta(minutes=snmp_minutes))
+        polling = self.polling
+        if not permitted or (polling is not None and polling.is_paused):
+            note = tr('พักการอ่านอัตโนมัติ', 'Automatic reading is paused')
+        elif polling is None or not polling.timer.isActive():
+            note = tr('ตัวอ่านอัตโนมัติยังไม่เริ่ม', 'Automatic reader is inactive')
+        elif interval is None:
+            note = tr('ตัวอ่านเปิดอยู่ · ช่วงนี้ไม่มีรอบอ่าน', 'Reader enabled · No scheduled readings now')
+        else:
+            devices = polling.collectable_devices()
+            due = min((polling.last_poll.get(device.slot, now - interval) + interval
+                       for device in devices), default=None)
+            end = next((row.end_minute for row in rows[1:]
+                        if row.start_minute <= now.hour * 60 + now.minute < row.end_minute), 0)
+            if due is None:
+                note = tr('ตัวอ่านเปิดอยู่ · ยังไม่มีเครื่องในคิว', 'Reader enabled · No printers queued')
+            elif due <= now:
+                note = tr('ตัวอ่านเปิดอยู่ · ถึงรอบตรวจ SNMP', 'Reader enabled · SNMP check due')
+            elif due.date() == now.date() and due.hour * 60 + due.minute < end:
+                note = tr('ตัวอ่านเปิดอยู่ · ตรวจ SNMP รอบถัดไปประมาณ {at}',
+                          'Reader enabled · Next SNMP check around {at}').format(at=due.strftime('%H:%M'))
+            else:
+                note = tr('ตัวอ่านเปิดอยู่ · รอบถัดไปตามช่วงเวลาในแผน',
+                          'Reader enabled · Next check follows the schedule')
+        self.next_poll_label.setText(note)
         self.timeline_table.setRowCount(len(rows))
         current_clock = now.hour * 60 + now.minute
         for row, entry in enumerate(rows):
             values = (
                 entry.time_range,
-                entry.mode,
+                self._timeline_mode(entry),
                 entry.snmp,
                 entry.web,
                 entry.ram,
                 entry.database,
                 entry.note,
             )
-            active = self._range_contains(entry.time_range, current_clock)
+            active = entry.start_minute <= current_clock < entry.end_minute
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if active:
@@ -666,54 +733,40 @@ class PagePipelineLog(QWidget):
                     (Qt.AlignmentFlag.AlignCenter if column in (0, 1) else Qt.AlignmentFlag.AlignLeft)
                     | Qt.AlignmentFlag.AlignVCenter
                 )
+                item.setData(ITEM_TRANSLATABLE_ROLE, True)
                 self.timeline_table.setItem(row, column, item)
         self.refresh_rules()
         apply_language(self)
+        # Settings mounts the schedule in Automation, outside this widget tree.
+        if not self.isAncestorOf(self.timeline_table):
+            apply_language(self.timeline_table.parentWidget())
 
     def _toggle_timeline_detail(self, visible: bool) -> None:
         self.timeline_table.setVisible(visible)
         self.timeline_technical.setVisible(visible)
 
     @staticmethod
-    def _timeline_duration(label: str) -> int:
-        if "–" not in label:
-            return 1
-        try:
-            start_text, end_text = label.split("–", 1)
-            start_hour, start_minute = (int(value) for value in start_text.split(":", 1))
-            end_hour, end_minute = (int(value) for value in end_text.split(":", 1))
-            return max(1, (end_hour * 60 + end_minute) - (start_hour * 60 + start_minute) + 1)
-        except ValueError:
-            return 1
+    def _timeline_mode(entry: DailyTimelineEntry) -> str:
+        return {
+            "Normal": tr("ช่วงปกติ", "Normal"),
+            "Peak": tr("ช่วงเร่งด่วน", "Peak"),
+            "Daily rollover": tr("เปลี่ยนวัน", "Day rollover"),
+        }.get(entry.mode, entry.mode)
 
-    def _render_schedule_band(
-        self,
-        rows: tuple[DailyTimelineEntry, ...],
-        policy: PollingPolicy,
-        now: datetime,
-        snmp_minutes: int,
-    ) -> None:
+    def _render_schedule_band(self, rows: tuple[DailyTimelineEntry, ...], now: datetime) -> None:
         while self.schedule_band_layout.count():
             item = self.schedule_band_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
         current_clock = now.hour * 60 + now.minute
-        self.schedule_summary.setText(
-            f"00:00 — 24:00 · SNMP ทุก {snmp_minutes} นาที · "
-            f"Web ช่วงปกติทุก {int(policy.web_interval.total_seconds() // 60)} นาที"
-        )
-        peak_index = 0
-        for entry in rows[1:]:
-            active = self._range_contains(entry.time_range, current_clock)
-            if entry.mode == "Normal":
-                background, border, title = "#F1F5F9", "#CBD5E1", "Normal"
-            elif entry.mode == "Peak":
-                peak_index += 1
-                title = "ช่วงเริ่มงาน" if peak_index == 1 else "ช่วงเลิกงาน"
-                background, border = "#E8F0FE", "#B7CAE8"
-            else:
-                background, border, title = "#E8F7F0", "#A9D8BC", entry.mode
+        self.schedule_summary.setProperty('i18n_data', True)
+        self.schedule_summary.setText(tr('ความถี่ของแผนที่แสดง · สีเน้นหมายถึงเวลาขณะนี้ ไม่ยืนยันผลอ่านสำเร็จ',
+            'Intervals in the displayed plan. Highlighting marks the current time, not a successful reading.'))
+        for index, entry in enumerate(rows[1:]):
+            active = entry.start_minute <= current_clock < entry.end_minute
+            title = self._timeline_mode(entry)
+            background, border = ("#E8F0FE", "#B7CAE8") if entry.mode == "Peak" else ("#F1F5F9", "#CBD5E1")
             if active:
                 border = C_GREEN
             segment = QFrame()
@@ -728,31 +781,19 @@ class PagePipelineLog(QWidget):
             span.setStyleSheet(text_styles.label('#475569', font_size='11px'))
             segment_layout.addWidget(span)
             name = QLabel(title)
+            name.setProperty('i18n_data', True)
+            name.setTextFormat(Qt.TextFormat.PlainText)
             name.setAlignment(Qt.AlignmentFlag.AlignCenter)
             name.setWordWrap(True)
             name.setFont(fnt(F_SM, True))
             segment_layout.addWidget(name)
-            web = QLabel(entry.web.replace("เมื่อ Total เพิ่ม · ", "Web "))
+            web = QLabel(f'{entry.snmp}\n{entry.web}' if entry.snmp != '—' else '')
             web.setAlignment(Qt.AlignmentFlag.AlignCenter)
             web.setWordWrap(True)
             web.setStyleSheet(text_styles.label('#475569', font_size='11px'))
             segment_layout.addWidget(web)
-            self.schedule_band_layout.addWidget(segment, self._timeline_duration(entry.time_range))
-
-    @staticmethod
-    def _range_contains(label: str, minute: int) -> bool:
-        if "–" not in label:
-            return False
-        start_text, end_text = label.split("–", 1)
-
-        def parse(value: str) -> int:
-            hour, minute_value = (int(part) for part in value.split(":", 1))
-            return hour * 60 + minute_value
-
-        try:
-            return parse(start_text) <= minute <= parse(end_text)
-        except ValueError:
-            return False
+            self.schedule_band_layout.addWidget(segment, index // 5, index % 5)
+            self.schedule_band_layout.setColumnStretch(index % 5, 1)
 
     @staticmethod
     def _event_text(event: PipelineEvent) -> str:
@@ -791,7 +832,7 @@ class PagePipelineLog(QWidget):
         self.live_table.setRowCount(len(filtered))
         for row, event in enumerate(filtered):
             try:
-                display_time = datetime.fromisoformat(event.at).strftime("%d/%m %H:%M:%S")
+                display_time = datetime.fromisoformat(event.at).astimezone().strftime("%d/%m/%Y %H:%M:%S")
             except ValueError:
                 display_time = event.at.replace("T", " ")
             values = (
@@ -877,7 +918,7 @@ class PagePipelineLog(QWidget):
         rows = ["เวลา\tเครื่องพิมพ์\tคอมที่ทำรายการ\tอ่านโดย\tผลลัพธ์\tรายละเอียด"]
         for event in self._visible_events:
             try:
-                stamp = datetime.fromisoformat(event.at).strftime("%d/%m %H:%M:%S")
+                stamp = datetime.fromisoformat(event.at).astimezone().strftime("%d/%m/%Y %H:%M:%S")
             except ValueError:
                 stamp = event.at.replace("T", " ")
             rows.append(
@@ -912,7 +953,13 @@ class PagePipelineLog(QWidget):
     def refresh_cache(self) -> None:
         devices = self.repository.list(enabled_only=True)
         today = date.today()
+        selected_row = self.cache_table.currentRow() if self.cache_table.selectedItems() else -1
+        selected_item = self.cache_table.item(selected_row, 0)
+        selected_slot = selected_item.data(Qt.ItemDataRole.UserRole) if selected_item else None
+        self.cache_table.blockSignals(True)
+        self.cache_table.clearSelection()
         self.cache_table.setRowCount(len(devices))
+        self._cache_details_rows.clear()
         with _open(commit=False) as conn:
             latest_rows = {
                 device.slot: conn.execute(
@@ -927,7 +974,7 @@ class PagePipelineLog(QWidget):
             state = self.cache.load(device.slot, today)
             db_row = latest_rows.get(device.slot)
             if state:
-                first_last = f"{state.get('first_success') or '—'}\n{state.get('last_success') or '—'}"
+                first_last = f"{self._display_time(state.get('first_success'))} / {self._display_time(state.get('last_success'))}"
                 cache_status = f"{state.get('last_status', 'pending')} · RAM+disk"
                 record_date = state.get("record_date", today.isoformat())
                 heartbeat_count = state.get("heartbeat_count", 0)
@@ -950,7 +997,7 @@ class PagePipelineLog(QWidget):
                 db_state = "วันนี้ยังพักใน Cache" if state else "รอการอ่านสำเร็จ"
             values = (
                 f"{device.name}\n{device.host}",
-                str(record_date),
+                date.fromisoformat(record_date).strftime("%d/%m/%Y"),
                 str(heartbeat_count),
                 str(sample_count),
                 str(self._total(state, "opening")),
@@ -963,11 +1010,29 @@ class PagePipelineLog(QWidget):
                 db_last,
                 db_state,
             )
-            for column, value in enumerate(values):
+            for column, value in enumerate(values[:7]):
                 item = QTableWidgetItem(value)
-                self._align_log_item(item, row, centered=column in (1, 2, 3, 8))
+                item.setToolTip(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, device.slot)
+                self._align_log_item(item, row, centered=column > 0)
                 self.cache_table.setItem(row, column, item)
+            detail_labels = ("SNMP Total OID", "ข้อผิดพลาด", "อ่านสำเร็จครั้งแรก / ล่าสุด",
+                             "สถานะข้อมูลที่อ่าน", "สรุปรายวันล่าสุด", "สถานะสรุปรายวัน")
+            self._cache_details_rows.append(f"{device.name} · {device.host}\n" + "\n".join(
+                f"{label} · {value}" for label, value in zip(detail_labels, values[7:], strict=True)
+            ))
+            if device.slot == selected_slot:
+                self.cache_table.selectRow(row)
+        self.cache_table.blockSignals(False)
+        self.cache_table.resizeRowsToContents()
+        self._show_cache_details()
         apply_language(self)
+
+    def _show_cache_details(self) -> None:
+        row = self.cache_table.currentRow()
+        text = self._cache_details_rows[row] if self.cache_table.selectedItems() else ""
+        self.cache_details.setPlainText(text)
 
     def refresh_rules(self) -> None:
         work_start = get_cfg("work_start", "08:00") or "08:00"
@@ -975,11 +1040,11 @@ class PagePipelineLog(QWidget):
         rules = (
             ("SNMP heartbeat", f"ทุก {get_cfg('snmp_interval_minutes', '5')} นาที", "อ่าน Total/Model/Serial และเพิ่ม heartbeat_count"),
             ("SNMP Total OID", "Auto-calibrate แยกรุ่น/เครื่อง", "เทียบ SNMP candidates กับ Web counter.total.total; ตรงกันแล้วจึงจำ OID"),
-            ("Total ไม่เพิ่ม", "ไม่เรียก Web", "เก็บสถานะ Online และค่าล่าสุดไว้"),
+            ("Web ตามเวลา", "ขึ้นกับตัวเลือกของช่วง", "อ่านเมื่อถึงรอบหรือตรวจพบมิเตอร์เปลี่ยนตามแผน"),
             ("Total เพิ่ม", f"Web throttle {get_cfg('web_interval_minutes', '15')} นาที", "อ่าน Full Counter แล้วเพิ่ม sample_count"),
             ("Peak window", f"{work_start} / {work_end} ±30 นาที", f"ลด Web throttle เหลือ {get_cfg('peak_web_interval_minutes', '5')} นาที"),
             ("SNMP ไม่ตอบ", "Web fallback 5 ครั้ง", "ห่างครั้งละ 5 นาที แล้วเป็น Offline"),
-            ("Offline", "ยัง probe SNMP ทุก 5 นาที", "จำกัด Web probe ซ้ำประมาณ 1 ชั่วโมง"),
+            ("Offline", "ตรวจ SNMP ตามแผน", "จำกัด Web probe ซ้ำประมาณ 1 ชั่วโมง"),
             ("RAM / Daily Cache", "atomic JSON แยกเครื่อง/วัน", "เก็บ opening, latest, delta, counts และ errors"),
             ("เปลี่ยนวัน", "1 Daily Record / เครื่อง / วัน", "commit DB สำเร็จแล้วจึงลบ Cache วันเก่า"),
             ("ปิดโปรแกรม/เครื่องก่อนจบวัน", "ใช้ค่าล่าสุด", "Daily Record ระบุ incomplete; ไม่ประมาณค่าที่หาย"),

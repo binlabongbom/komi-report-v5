@@ -1,0 +1,35 @@
+name: KOMI 5.3.5 macOS package
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/komi-5.3.5]
+    paths:
+      - 'packaging/macos/**'
+      - '.github/workflows/komi-v535-mac.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install uv==0.13.15
+      - run: bash packaging/macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KOMI-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error

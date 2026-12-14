@@ -18,8 +18,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from komi_version import APP_VERSION
-from services.registration_errors import classify_network_error, error_message, tls_verification_detail
 from services.host_tls import create_host_tls_context, host_tls_backend
+from services.registration_errors import classify_network_error, error_message, tls_verification_detail
 
 DEFAULT_SETUP_BASE_URL = "https://www.dmskm.com"
 SETUP_API_PATHS = (

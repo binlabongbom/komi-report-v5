@@ -1,8 +1,9 @@
 """Wrap complete widgets onto another line without splitting their contents."""
 from math import ceil
+
 from PyQt6.QtCore import QEvent, QRect, QSize, Qt
 from PyQt6.QtGui import QTextDocument
-from PyQt6.QtWidgets import QLayout, QLabel, QWidget, QSizePolicy
+from PyQt6.QtWidgets import QLabel, QLayout, QSizePolicy, QWidget
 
 
 class FlowWidget(QWidget):

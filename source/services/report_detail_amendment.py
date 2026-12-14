@@ -4,14 +4,14 @@ Only the selected cumulative counter and reviewed epoch are changed. Monthly
 subject summaries exclude superseded cold rows and read revisions from the hot
 database; opening a normal report never decodes old files for this workflow.
 """
-from datetime import date, datetime, time, tzinfo
 import hashlib
 import json
+from datetime import date, datetime, time, tzinfo
 
-from services.billing_web_amendment import BillingWebAmendmentService, _evidence
 from services.billing_periods import billing_month_range
+from services.billing_web_amendment import BillingWebAmendmentService, _evidence
 from services.peer_change_events import notify_local_change
-from services.report_detail_archive import ReportDetailArchive, TABLES, _billing_day
+from services.report_detail_archive import TABLES, ReportDetailArchive, _billing_day
 from services.web_usage_projection import CounterIdentity, project_counter
 
 FORMAT = 'komi.report.detail-amendment.v1'
@@ -87,7 +87,7 @@ def iter_effective_rows(conn, kind, rows, columns, archived=(), slots=None, *,
     slot_index, day_index = columns.index('device_slot'), columns.index('record_date')
     for row in rows:
         if ((row[slot_index], row[day_index]) in affected
-                and _key(kind, dict(zip(columns, row))) in revisions):
+                and _key(kind, dict(zip(columns, row, strict=False))) in revisions):
             continue
         yield row, None
     for item in archived:
@@ -100,7 +100,7 @@ def iter_effective_rows(conn, kind, rows, columns, archived=(), slots=None, *,
 
 
 def refresh_subject_summaries(conn, identities):
-    from services.subject_history import SUBJECT_COLUMNS, subject_record_from_row, aggregate_subject_days
+    from services.subject_history import SUBJECT_COLUMNS, aggregate_subject_days, subject_record_from_row
     for slot, serial, counter_key in identities:
         field, kind, subject_id = json.loads(counter_key)
         if kind not in {'user', 'track', 'account'} or field != f'counter.{kind}.total.total':
@@ -140,7 +140,7 @@ def _records(conn, path, kind, slot, start, end):
     periods = {(r[0], r[1]): list(r[2:]) for r in conn.execute('SELECT device_slot,record_date,period_start,period_end FROM billing_ledger ORDER BY id')}
     records = []
     for row in cursor:
-        row = dict(zip(columns, row))
+        row = dict(zip(columns, row, strict=False))
         period = periods.get((slot, row['record_date'])) or [v.isoformat() for v in billing_month_range(date.fromisoformat(row['record_date']), _billing_day(conn))]
         records.append({'row': row, 'period': period})
     if len(records) > 100000:
@@ -205,7 +205,7 @@ def preview(conn, path, slot, epoch_id, start, end, zone, counter, today):
             if physical[0][opening] < float(projection.points[0].value) or physical[-1][closing] > float(projection.points[-1].value):
                 raise ValueError('หลักฐานต้น–ปลายไม่ครอบคลุมรายละเอียดเดิม กรุณาขยายช่วง')
     by_day, allocation = {}, {}
-    for event, items in zip(events, matches):
+    for event, items in zip(events, matches, strict=False):
         stamp = datetime.fromisoformat(event['payload']['observed_at']).astimezone(zone)
         if start <= stamp.date() <= end:
             by_day.setdefault(stamp.date().isoformat(), []).append((event, items[0]))
@@ -321,9 +321,10 @@ def commit(conn, path, document):
         files = conn.execute("SELECT id,relative_path,sha256 FROM report_detail_archives WHERE kind='subject' AND last_day>=? AND first_day<=?", (start, end)).fetchall()
         if len(files) > 32:
             raise ValueError('Archive มากเกินไป กรุณาเลือกช่วงสั้นลง')
-        from services.report_detail_archive import _digest
-        from contextlib import closing
         import sqlite3
+        from contextlib import closing
+
+        from services.report_detail_archive import _digest
         prepared, size = [], 0
         for archive_id, relative, digest in files:
             file = archive._file(relative)

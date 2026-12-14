@@ -1,9 +1,9 @@
 """Read-only member display evidence. It never elects, probes or changes roles."""
+import sqlite3
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
-import sqlite3
 
 from i18n import tr
 from services.computer_names import computer_directory, local_computer_name

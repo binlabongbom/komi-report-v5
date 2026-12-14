@@ -9,21 +9,129 @@
 #   app.py      — หน้าต่างหลัก, sidebar, entry point ← ไฟล์นี้
 #
 # ความสัมพันธ์ระหว่างไฟล์:
-#   MainWindow → ช่องเก็บข้อมูล _data → ส่งให้หน้
-# 
-# 
-# าต่างอื่นผ่าน lambda
+#   MainWindow ส่งข้อมูลให้หน้าต่างอื่นผ่าน lambda
 #   ↓ เมื่อนำเข้าข้อมูลใหม่ → _refresh_all() → อัปเดตทุกหน้า
 # ═══════════════════════════════════════════════════════════
 
-from ui.styles import shell as shell_styles
-from ui.styles import text as text_styles
+# Explicit read-only mode exits before configuration, DB, Qt or logging startup.
+import sys
+
+if __name__ == "__main__" and sys.argv[1:2] in (["--upgrade-from-52"], ["--rollback-upgrade-52"]):
+    # The installer runs this before normal startup can create an empty database.
+    from services.upgrade52 import installer_main
+    raise SystemExit(installer_main(sys.argv[1:]))
+
+if __name__ == "__main__" and "--sqlite-runtime-diagnostic" in sys.argv:
+    sys.dont_write_bytecode = True
+    from services.sqlite_runtime_diagnostics import entry_main
+    raise SystemExit(entry_main("app"))
+
 import json
 import logging
 import os
 import platform
-import sys
 from pathlib import Path
+
+# PyQt6 — ไลบรารี UI หลักของโปรแกรม
+#   QApplication   — ต้องสร้างก่อนทุกอย่าง เป็นตัวจัดการ event loop ทั้งหมด
+#   QMainWindow    — หน้าต่างหลักของโปรแกรม มี titlebar และ menubar
+#   QWidget        — พื้นฐานของทุก UI component (กล่องสี่เหลี่ยมที่วาดได้)
+#   QVBoxLayout    — จัด Widget แนวตั้ง (Vertical)
+#   QHBoxLayout    — จัด Widget แนวนอน (Horizontal)
+#   QLabel         — แสดงข้อความหรือรูปภาพ
+#   QPushButton    — ปุ่มกด
+#   QFrame         — กล่องที่ใส่ border หรือ background ได้
+#   QStackedWidget — ซ้อนหลาย Widget ไว้แต่แสดงทีละอัน (ใช้สลับหน้า)
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer  # ค่าคงที่ของ Qt เช่น alignment, cursor shape
+from PyQt6.QtGui import QAction, QCloseEvent, QPixmap
+from PyQt6.QtNetwork import QNetworkInformation
+from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QStyle,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from config import (
+    APP_TITLE,
+    APP_VER,
+    LOGO_FILENAME,
+)
+from database import (  # ฟังก์ชันฐานข้อมูลที่ใช้ที่นี่
+    get_cfg,
+    get_db_path,
+    init_db,
+    set_cfg,
+)
+from i18n import ENGLISH, THAI, apply_language, get_language, set_language, tr
+from services.activity_timeline import record_event
+from services.application_identity import (
+    configure_qt_application_identity,
+    configure_windows_process_identity,
+    configure_windows_window_identity,
+    load_application_icon,
+)
+from services.autostart import configure_autostart, refresh_existing_autostart
+from services.background_agent import stop_running_background_agent
+from services.background_polling import BackgroundPollingCoordinator
+from services.build_edition import is_offline_edition
+from services.desktop_shortcuts import create_desktop_shortcuts
+from services.device_config import DeviceConfigRepository
+from services.instance_guard import SingleInstanceGuard
+from services.offline_license_keys import (
+    OfflineLicensePublicKeyConfigurationError,
+    load_offline_license_public_keys,
+)
+from services.peer_sync_authorization import PeerSyncAuthorizationError, ensure_pairing_default
+from services.v5_2_client import V52ContractClient, V52RuntimeConfig
+from services.v5_2_runtime import V52RuntimeCoordinator
+from services.web_service import web_service_manager
+from ui.button_system import install_button_system
+from ui.numeric_inputs import configure_numeric_locale
+from ui.pages.devices import PageImportV5
+from ui.pages.overview import PageOverview
+from ui.quit_confirmation import confirm_meter_collection_exit
+from ui.reports.page import PageHistoryV5
+from ui.settings.legacy import PageSettings
+from ui.settings.page import PageSettingsV5
+from ui.setup.wizard import SetupWizardV5
+from ui.styles import shell as shell_styles
+from ui.styles import text as text_styles
+from ui.styles.application import build_qss
+from ui.styles.tokens import (
+    F_LG,
+    F_MD,
+    F_SM,
+    F_XL,
+    F_XS,
+    LOGO_MARGIN_BOTTOM,
+    LOGO_SCALED_WIDTH,
+    NAV_BUTTON_HEIGHT,
+    SIDEBAR_MARGIN_BOTTOM,
+    SIDEBAR_MARGIN_LEFT,
+    SIDEBAR_MARGIN_RIGHT,
+    SIDEBAR_MARGIN_TOP,
+    SIDEBAR_SPACING,
+    SIDEBAR_WIDTH,
+    STATUS_PADDING,
+    WINDOW_DEFAULT_HEIGHT,
+    WINDOW_DEFAULT_WIDTH,
+    WINDOW_MIN_WIDTH,
+)
+from ui.styles.typography import configure_application_font
+from widgets import fnt  # fnt(size, bold) — สร้าง QFont อย่างสั้น
 
 log = logging.getLogger(__name__)
 
@@ -115,110 +223,6 @@ def validate_parser_json(path: str) -> list:
     if not profiles:
         raise ValueError("ไม่พบ Profile ที่ใช้งานได้ในไฟล์")
     return profiles
-
-# PyQt6 — ไลบรารี UI หลักของโปรแกรม
-#   QApplication   — ต้องสร้างก่อนทุกอย่าง เป็นตัวจัดการ event loop ทั้งหมด
-#   QMainWindow    — หน้าต่างหลักของโปรแกรม มี titlebar และ menubar
-#   QWidget        — พื้นฐานของทุก UI component (กล่องสี่เหลี่ยมที่วาดได้)
-#   QVBoxLayout    — จัด Widget แนวตั้ง (Vertical)
-#   QHBoxLayout    — จัด Widget แนวนอน (Horizontal)
-#   QLabel         — แสดงข้อความหรือรูปภาพ
-#   QPushButton    — ปุ่มกด
-#   QFrame         — กล่องที่ใส่ border หรือ background ได้
-#   QStackedWidget — ซ้อนหลาย Widget ไว้แต่แสดงทีละอัน (ใช้สลับหน้า)
-#   QScrollArea    — ห่อ Widget ให้เลื่อน scroll ได้ถ้าเนื้อหายาวเกิน
-from PyQt6.QtCore import QSize, Qt, QTimer  # ค่าคงที่ของ Qt เช่น alignment, cursor shape
-from PyQt6.QtGui import QAction, QCloseEvent, QFont, QPixmap  # QFont = ฟอนต์, QPixmap = รูปภาพ
-from PyQt6.QtNetwork import QNetworkInformation
-from ui.quit_confirmation import confirm_meter_collection_exit
-from PyQt6.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMenu,
-    QMessageBox,
-    QPushButton,
-    QProgressBar,
-    QScrollArea,
-    QStackedWidget,
-    QStyle,
-    QSystemTrayIcon,
-    QVBoxLayout,
-    QWidget,
-)
-
-from ui.numeric_inputs import configure_numeric_locale
-from config import (
-    APP_TITLE,
-    APP_VER,
-    LOGO_FILENAME,
-)
-from ui.styles.tokens import (
-    DEFAULT_FONT_NAME,
-    DEFAULT_FONT_SIZE,
-    F_LG,
-    F_MD,
-    F_SM,
-    F_XL,
-    F_XS,
-    LOGO_MARGIN_BOTTOM,
-    LOGO_SCALED_WIDTH,
-    NAV_BUTTON_HEIGHT,
-    SIDEBAR_MARGIN_BOTTOM,
-    SIDEBAR_MARGIN_LEFT,
-    SIDEBAR_MARGIN_RIGHT,
-    SIDEBAR_MARGIN_TOP,
-    SIDEBAR_SPACING,
-    SIDEBAR_WIDTH,
-    STATUS_PADDING,
-    WINDOW_DEFAULT_HEIGHT,
-    WINDOW_DEFAULT_WIDTH,
-    WINDOW_MIN_WIDTH,
-)
-from ui.styles.application import build_qss
-from database import (  # ฟังก์ชันฐานข้อมูลที่ใช้ที่นี่
-    compute_diff,
-    get_cfg,
-    get_db_path,
-    get_last_two,
-    init_db,
-    set_cfg,
-)
-from i18n import ENGLISH, THAI, apply_language, get_language, set_language, tr
-from ui.pages.imports import PageImport
-from ui.pages.overview import PageOverview
-from ui.settings.legacy import PageSettings
-from services.application_identity import (
-    configure_qt_application_identity,
-    configure_windows_process_identity,
-    configure_windows_window_identity,
-    load_application_icon,
-)
-from services.autostart import configure_autostart, refresh_existing_autostart
-from services.background_polling import BackgroundPollingCoordinator
-from services.background_agent import stop_running_background_agent
-from services.desktop_shortcuts import create_desktop_shortcuts
-from services.device_config import DeviceConfigRepository
-from services.instance_guard import SingleInstanceGuard
-from services.offline_license_keys import (
-    OfflineLicensePublicKeyConfigurationError,
-    load_offline_license_public_keys,
-)
-from services.build_edition import is_offline_edition
-from services.peer_sync_authorization import ensure_pairing_default, PeerSyncAuthorizationError
-from services.v5_2_client import V52ContractClient, V52RuntimeConfig
-from services.v5_2_runtime import V52RuntimeCoordinator
-from services.web_service import web_service_manager
-from ui.button_system import install_button_system
-from ui.reports.page import PageHistoryV5
-from ui.pages.devices import PageImportV5
-from ui.settings.page import PageSettingsV5
-from ui.setup.wizard import SetupWizardV5
-from widgets import fnt  # fnt(size, bold) — สร้าง QFont อย่างสั้น
 
 # หน้าที่ผู้ใช้เปิดได้จาก Sidebar ตามลำดับที่แสดงจริง
 SIDEBAR_NAV_ITEMS: tuple[tuple[str, str], ...] = (
@@ -370,7 +374,6 @@ class _DeferredPage(QWidget):
         if self._page is not None:
             return self._page
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        QApplication.processEvents()
         try:
             page = self._factory()
             self._layout.addWidget(page)
@@ -384,7 +387,7 @@ class _DeferredPage(QWidget):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, splash: "SplashScreen | None" = None):
+    def __init__(self, splash: "SplashScreen | None" = None, *, new_database=False):
         super().__init__()
         install_button_system(QApplication.instance())
         self.setWindowIcon(load_application_icon())
@@ -399,21 +402,19 @@ class MainWindow(QMainWindow):
         # ถ้าต้องการเปลี่ยนสี/ฟอนต์/ขอบ → แก้ที่ config.py ฟังก์ชัน build_qss()
         self.setStyleSheet(build_qss())
 
-        # _data เก็บข้อมูลของเครื่องพิมพ์ 3 เครื่อง (slot 0, 1, 2)
-        # แต่ละ slot เก็บ tuple: (curr_record, prev_record, diff)
-        #   curr_record — ข้อมูลล่าสุดที่ import เข้ามา (dict จาก database)
-        #   prev_record — ข้อมูลก่อนหน้า (สำหรับคำนวณส่วนต่าง)
-        #   diff        — dict ผลต่างที่คำนวณแล้ว เช่น จำนวนที่พิมพ์เพิ่มขึ้น
-        # หน้าต่างอื่นรับ _data ผ่าน lambda: self._data (ดูที่ PageOverview)
-        self._data = [None, None, None]
         self._dirty_pages: set[int] = set()
         self._ui_ready = False
 
         # ตรวจสอบก่อนว่า DB มีอยู่แล้วหรือยัง (เพื่อตรวจจับการติดตั้งครั้งแรก)
-        self._is_fresh_db = not get_db_path().exists()
+        self._is_fresh_db = new_database or not get_db_path().exists()
 
-        if splash: splash.set_message("กำลังเตรียมฐานข้อมูล...")
+        if splash:
+            splash.set_message("กำลังเตรียมฐานข้อมูล...")
         init_db()         # สร้างตาราง SQLite ถ้ายังไม่มี (ทำครั้งแรกครั้งเดียว)
+        if self._is_fresh_db:
+            set_cfg("first_setup_pending", "1")
+        self._fresh_database_path = (Path(get_db_path()).resolve()
+                                     if get_cfg("first_setup_pending", "") == "1" else None)
         set_language(get_cfg("ui_language", THAI))
         # V5.2 Registration uses per-installation Ed25519 proof and receives a
         # short-lived installation token from the Host. No shared Desktop API
@@ -433,12 +434,14 @@ class MainWindow(QMainWindow):
             log.exception("Offline License public verification keys are invalid")
             self.offline_license_public_keys = {}
 
-        if splash: splash.set_message("กำลังสร้างหน้าจอ...")
+        if splash:
+            splash.set_message("กำลังสร้างหน้าจอ...")
         self._build_ui()  # สร้าง UI ทั้งหมด: sidebar + stack ของหน้าต่างๆ
         self._update_sidebar_layout()
         self._ui_ready = True
 
-        if splash: splash.set_message("กำลังโหลดข้อมูล...")
+        if splash:
+            splash.set_message("กำลังโหลดข้อมูล...")
         self._quitting = False
         self._background_started = False
         self._registration_collection_ready = False
@@ -465,14 +468,14 @@ class MainWindow(QMainWindow):
         self.polling.shared_settings_applied.connect(self._refresh_all)
         self.polling.shared_settings_applied.connect(self.registration.configuration_changed)
         self.pg_import.sync_requested.connect(self._request_manual_poll)
+        self.pg_import.account_sync_requested.connect(self._request_manual_poll)
+        self.pg_import.account_history_requested.connect(self._open_account_print_history)
         self.pg_overview.sync_requested.connect(self._request_manual_poll)
         self._build_tray()
         QApplication.instance().commitDataRequest.connect(self._session_shutdown)
         self.registration.status_changed.connect(self._registration_status_changed)
         self._install_network_recovery_monitor()
         apply_language(self)
-        if splash is not None:
-            self._prepare_reports_overview(splash)
 
     def _fit_to_available_screen(self, *, initial: bool = False) -> None:
         """Keep the decorated window inside the current display's work area."""
@@ -634,6 +637,12 @@ class MainWindow(QMainWindow):
 
         sb_lay.addStretch()  # ดัน status label ให้อยู่ล่างสุดของ sidebar
 
+        from ui.update_panel import ReleaseChecks, UpdateNotice
+        self.release_checks = ReleaseChecks(self, registration=self.registration)
+        self.update_notice = UpdateNotice(self.release_checks)
+        self.update_notice.clicked.connect(self._open_updates)
+        sb_lay.addWidget(self.update_notice)
+
         language_label = QLabel("ภาษา / Language")
         language_label.setStyleSheet(text_styles.label('#BFD3E6', padding='2px 8px', background='transparent'))
         sb_lay.addWidget(language_label)
@@ -674,15 +683,20 @@ class MainWindow(QMainWindow):
 
         # สร้างแต่ละหน้า — ลำดับต้องตรงกับ nav_items ด้านบน
         # ใช้โครง Overview เดิมจาก V4.6 เป็นหน้ารายงานหลักของ V5
-        self.pg_overview = PageOverview(lambda: self._data)
-        self.pg_import   = PageImportV5(PageImport())
-        # Reports prepares Overview during Splash, then stages the other tabs.
-        # Settings remains first-navigation only.
-        self.pg_history  = _DeferredPage(lambda: PageHistoryV5(staged=True))
+        self.pg_overview = PageOverview(read_action_available=self._read_action_available)
+        self.pg_import   = PageImportV5(
+            None, read_action_available=self._read_action_available, defer_initial_refresh=True
+        )
+        # Resolve the configured database before loading reports.
+        self.pg_history  = _DeferredPage(lambda: PageHistoryV5(parent=self.pg_history, staged=True))
         self.pg_settings = _DeferredPage(
             lambda: PageSettingsV5(
-                PageSettings(),
+                PageSettings,
+                parent=self.pg_settings,
+                polling=self.polling,
+                read_action_available=self._read_action_available,
                 registration_runtime=self.registration,
+                release_checks=self.release_checks,
                 offline_license_public_keys=self.offline_license_public_keys,
             )
         )
@@ -694,27 +708,15 @@ class MainWindow(QMainWindow):
             self.pg_settings,
         ]
         self._page_widgets = list(pages)
+        self._dirty_pages.add(pages.index(self.pg_import))
         self._reports_index = pages.index(self.pg_history)
         self._settings_index = pages.index(self.pg_settings)
         self._deferred_pages = {
             self._reports_index: ("pg_history", self.pg_history),
             self._settings_index: ("pg_settings", self.pg_settings),
         }
-        # หน้าที่ใช้ Tab / ตารางภายในจัดการ scroll เอง → ไม่ต้องห่อ QScrollArea
-        # Reports and Settings own their internal scrolling.
-        no_scroll = {self.pg_history, self.pg_settings}
         for pg in pages:
-            if pg in no_scroll:
-                # ใส่ตรงๆ ใน stack — เนื้อหาภายในจัดการ scroll เอง
-                self.stack.addWidget(pg)
-            else:
-                # ห่อด้วย QScrollArea เพื่อให้เลื่อน scroll ได้
-                sc = QScrollArea()
-                sc.setWidget(pg)
-                sc.setWidgetResizable(True)
-                sc.setFrameShape(QFrame.Shape.NoFrame)
-                sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-                self.stack.addWidget(sc)
+            self.stack.addWidget(pg)
 
         # เมื่อผู้ใช้ import ไฟล์ใหม่ หรือเปลี่ยน settings → ให้ refresh ข้อมูลทุกหน้า
         # changed เป็น signal ที่ PageImport และ PageSettings emit เมื่อมีการเปลี่ยนแปลง
@@ -732,6 +734,11 @@ class MainWindow(QMainWindow):
         settings.show_main()
         self._nav(self.nav_btns[self._settings_index])
 
+    def _open_updates(self) -> None:
+        settings = self._load_deferred_page(self._settings_index)
+        self._nav(self.nav_btns[self._settings_index])
+        settings.show_updates()
+
     def _open_sync_log(self) -> None:
         settings = self._load_deferred_page(self._settings_index)
         settings.show_activity()
@@ -743,16 +750,17 @@ class MainWindow(QMainWindow):
         self._nav(self.nav_btns[self._reports_index])
 
     def _load_deferred_page(self, index: int) -> QWidget:
-        deferred = self._deferred_pages.pop(index, None)
+        deferred = self._deferred_pages.get(index)
         if deferred is None:
             return self._page_widgets[index]
         attribute, host = deferred
         page = host.load()
+        del self._deferred_pages[index]
         setattr(self, attribute, page)
         self._page_widgets[index] = page
         if index == self._settings_index:
-            page.fleet_content.network_activity.bind_runtime(self.polling)
-            page.reader_members.bind_runtime(self.polling)
+            # Construction has already loaded the active configuration.
+            self._dirty_pages.discard(index)
             page.changed.connect(self._refresh_all)
             page.changed.connect(self.polling.reload_policy)
             page.changed.connect(self.registration.configuration_changed)
@@ -765,26 +773,13 @@ class MainWindow(QMainWindow):
             self._apply_registration_collection_gate()
         return page
 
-    def _prepare_reports_overview(self, splash=None) -> None:
-        """Prepare the report shell and start its asynchronous Overview read."""
-        if splash is not None:
-            if getattr(self, "_startup_refresh_pending", False):
-                splash.set_message("กำลังโหลดข้อมูลภาพรวม...")
-                self._refresh_all()
-                self._startup_refresh_pending = False
-            splash.set_message("กำลังเตรียม Reports Overview...")
-        page = self._load_deferred_page(self._reports_index)
-        prepare = getattr(page, "prepare_overview", None)
-        if callable(prepare):
-            prepare()
-
     def _schedule_reports_prewarm(self) -> None:
         """Yield to the shown window before preparing each remaining tab."""
         if getattr(self, "_reports_prewarm_scheduled", False):
             return
         self._reports_prewarm_scheduled = True
         self._reports_prewarm_timers = []
-        for delay, index in ((750, 1), (1500, 2)):
+        for delay, index in ((750, 0), (1500, 1), (2250, 2)):
             timer = QTimer(self)
             timer.setSingleShot(True)
             timer.timeout.connect(lambda tab=index: self._prewarm_reports_tab(tab))
@@ -792,14 +787,13 @@ class MainWindow(QMainWindow):
             timer.start(delay)
 
     def _prewarm_reports_tab(self, index: int) -> None:
-        if getattr(self, "_quitting", False):
+        if self._quitting or not self.isVisible() or self.stack.currentWidget() is not self.pg_overview:
             return
-        page = getattr(self, "pg_history", None)
-        if isinstance(page, _DeferredPage):
-            page = self._load_deferred_page(self._reports_index)
-        prewarm = getattr(page, "prewarm_tab", None)
-        if callable(prewarm):
-            prewarm(index)
+        page = self._load_deferred_page(self._reports_index)
+        if index == 0:
+            page.prepare_overview()
+        else:
+            page.prewarm_tab(index)
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self)
@@ -860,8 +854,8 @@ class MainWindow(QMainWindow):
         # until the startup status probe finishes.
         self._registration_collection_ready = False
         self._apply_registration_collection_gate()
+        # The coordinator owns the launch attempt and any existing outbox entry.
         self.registration.start()
-        self.registration.configuration_changed()
         self.polling.start()
         if get_cfg("web_service_enabled", "1") != "0":
             try:
@@ -894,11 +888,50 @@ class MainWindow(QMainWindow):
         if not eligible:
             self._apply_registration_collection_gate()
             return
+        from services import collector_activation
+        if not collector_activation.desktop_collection_permitted():
+            if not self._read_action_available():
+                return
+            from ui.account_print_dialog import AccountPrintSync
+            if getattr(self, "_account_print_sync", None) is None:
+                self._account_print_sync = AccountPrintSync(self)
+                self._account_print_sync.feedback.connect(self._show_account_print_feedback)
+                self._account_print_sync.snapshot_saved.connect(self.pg_import.refresh)
+                self._account_print_sync.snapshot_saved.connect(self._refresh_after_account_sync)
+            self._account_print_sync.start(slot)
+            return
         from datetime import datetime
-        slots = [d.slot for d in self.polling.repository.list(enabled_only=True) if slot is None or d.slot == slot]
+        devices = [d for d in self.polling.collectable_devices() if slot is None or d.slot == slot]
+        slots = [d.slot for d in devices]
+        # UI-only baseline: an old/future-dated marker or a fresh RAM payload
+        # must not become a new completed durable Web read for this request.
+        self._manual_read_web_before = {d.slot:(d.serial,d.host,d.last_success_at) for d in devices}
         self._manual_read_feedback = (set(slots), datetime.now().astimezone())
         self.polling.poll_now(slot)
         self._refresh_manual_read_feedback()
+
+    def _refresh_after_account_sync(self):
+        overview_index = self._page_widgets.index(self.pg_overview)
+        self._dirty_pages.add(overview_index)
+        if self.stack.currentIndex() == overview_index:
+            self._refresh_visible_page()
+        report = getattr(self.pg_history, "report_center", None)
+        if report is not None:
+            report.refresh_synced_print()
+
+    def _show_account_print_feedback(self, text):
+        self._account_print_feedback = text
+        self.pg_overview.read_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.pg_overview.read_feedback.setText(text)
+        self.pg_overview.read_feedback.show()
+        self.statusBar().showMessage(text)
+        self._set_collection_actions_enabled(self._read_action_available())
+
+    def _open_account_print_history(self, slot):
+        from ui.account_print_dialog import AccountPrintDialog
+        if getattr(self, "_account_print_dialog", None) is None:
+            self._account_print_dialog = AccountPrintDialog(self)
+        self._account_print_dialog.open_for(slot)
 
     def _open_reader_members(self):
         page = self._load_deferred_page(self._settings_index)
@@ -909,18 +942,33 @@ class MainWindow(QMainWindow):
         feedback = getattr(self, '_manual_read_feedback', None)
         if feedback is None:
             return
+        from services import collector_activation
+        if not collector_activation.desktop_collection_permitted():
+            self._manual_read_feedback = None
+            eligible, _reason = self._registration_usage_eligibility()
+            if eligible:
+                MainWindow._show_collection_hold(self)
+            else:
+                self._apply_registration_collection_gate()
+            return
         from datetime import datetime
-        from services.runtime_snapshots import runtime_snapshots
-        from services.reader_status import newest_time
         slots, started = feedback
         active = slots.intersection(self.polling.active_slots())
         complete, failed = 0, []
         for device in self.polling.repository.list(enabled_only=True):
             if device.slot not in slots:
                 continue
-            snapshot = runtime_snapshots.get(device.slot)
-            stamp = newest_time((device.last_success_at, snapshot.collected_at if snapshot and (not device.serial or snapshot.serial == device.serial) else ''))
-            if stamp and datetime.fromisoformat(stamp).astimezone() >= started:
+            before = (getattr(self, '_manual_read_web_before', {}) or {}).get(device.slot)
+            stamp = device.last_success_at
+            fresh = False
+            try:
+                observed = datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+                same_scope = before is None or (device.host == before[1] and (not before[0] or device.serial == before[0]))
+                fresh = (observed.utcoffset() is not None and observed >= started and same_scope
+                         and (before is None or stamp != before[2]))
+            except (ValueError, TypeError):
+                pass
+            if fresh and not device.last_error:
                 complete += 1
             elif device.last_error and device.slot not in active:
                 from services.support_diagnostics import diagnose
@@ -929,15 +977,18 @@ class MainWindow(QMainWindow):
         if active:
             text = tr('กำลังอ่านข้อมูล… ', 'Reading… ') + ', '.join(f'Slot {s + 1}' for s in sorted(active))
             if failed:
-                text += tr(' · อ่านไม่สำเร็จ: ', ' · Failed: ') + ', '.join(failed)
+                text += tr(' · ต้องตรวจสอบ: ', ' · Needs review: ') + ', '.join(failed)
         else:
-            text = tr('อ่านข้อมูลใหม่สำเร็จ {count}/{total} เครื่อง', 'New readings saved: {count}/{total} printers').format(count=complete, total=len(slots))
+            text = tr('Web รอบใหม่ยืนยันแล้ว {count}/{total} เครื่อง', 'New Web reads confirmed: {count}/{total} printers').format(count=complete, total=len(slots))
             if failed:
-                text += tr(' · อ่านไม่สำเร็จ: ', ' · Failed: ') + ', '.join(failed)
+                text += tr(' · ต้องตรวจสอบ: ', ' · Needs review: ') + ', '.join(failed)
             elif complete < len(slots):
-                text += tr(' · ที่เหลือไม่มีข้อมูลใหม่', ' · No new data from the remaining printers')
+                text += tr(' · ที่เหลือยังไม่มี Web รอบใหม่ที่ยืนยัน', ' · No confirmed new Web read from the remaining printers')
+            if complete < len(slots):
+                text += tr(' · ดูยอด SNMP แยกที่อุปกรณ์', ' · See SNMP totals separately in Devices')
             text += ' · ' + datetime.now().strftime('%H:%M:%S')
             self._manual_read_feedback = None
+            self._manual_read_web_before = {}
         self.pg_overview.read_feedback.setText(text)
         self.pg_overview.read_feedback.show()
         self.statusBar().showMessage(text)
@@ -970,13 +1021,27 @@ class MainWindow(QMainWindow):
         except Exception:
             log.exception("startup_sync_request_failed")
 
+    def _read_action_available(self) -> bool:
+        """Current UI availability only; polling still enforces its own admission."""
+        polling = getattr(self, "polling", None)
+        if polling is None or not getattr(self, "_background_started", False) or self._quitting:
+            return False
+        from services import collector_activation
+        if not self._registration_usage_eligibility()[0]:
+            return False
+        if not collector_activation.desktop_collection_permitted():
+            if collector_activation.desktop_exclusive_requested:
+                return False
+            return not getattr(getattr(self, "_account_print_sync", None), "busy", False)
+        return not polling.is_paused and not polling.active_slots()
+
     def _set_collection_actions_enabled(self, enabled: bool) -> None:
         targets = [
             getattr(self, "_tray_read_action", None),
             getattr(getattr(self, "pg_import", None), "sync_button", None),
             getattr(getattr(self, "pg_overview", None), "btn_sync_now", None),
             getattr(
-                getattr(getattr(self, "pg_settings", None), "activity", None),
+                getattr(getattr(self, "pg_settings", None), "loaded_activity", None),
                 "sync_button",
                 None,
             ),
@@ -991,6 +1056,18 @@ class MainWindow(QMainWindow):
         """Keep local history open while fail-closing every new device read."""
         eligible, reason = self._registration_usage_eligibility()
         if eligible:
+            from services import collector_activation
+            if not collector_activation.desktop_collection_permitted():
+                self.polling.pause(collector_activation.HOLD_REASON)
+                MainWindow._show_collection_hold(self)
+                return
+            label = getattr(getattr(self, "pg_overview", None), "read_feedback", None)
+            if label is not None and (
+                label.toolTip().startswith("Registration:") or label.toolTip() == collector_activation.HOLD_REASON
+            ):
+                label.clear()
+                label.setToolTip("")
+                label.hide()
             self.polling.resume()
             self._set_collection_actions_enabled(
                 not bool(getattr(self.polling, "active", ()))
@@ -1000,14 +1077,48 @@ class MainWindow(QMainWindow):
                 self._schedule_startup_poll()
             return
         self.polling.pause(reason)
+        self._account_print_feedback = ""
         self._set_collection_actions_enabled(False)
         status = (
-            "กำลังตรวจสอบสถานะ · ดูประวัติได้\nยังไม่ดึงข้อมูลใหม่จากเครื่อง"
+            tr("กำลังตรวจสอบสถานะ · ดูประวัติได้\nยังไม่ดึงข้อมูลใหม่จากเครื่อง",
+               "Checking status. History remains available.\nNew device readings are paused.")
             if reason == "status_check_pending"
-            else "ปิดใช้งาน · ดูประวัติได้\nหยุดดึงข้อมูลใหม่จากเครื่อง"
+            else tr("ปิดใช้งาน · ดูประวัติได้\nหยุดดึงข้อมูลใหม่จากเครื่อง",
+                    "Reading is disabled. History remains available.\nNew device readings are paused.")
         )
         self.status_lbl.setText(status)
         self.status_lbl.setToolTip(f"Registration: {reason}")
+        self._manual_read_feedback = None
+        label = getattr(getattr(self, "pg_overview", None), "read_feedback", None)
+        if label is not None:
+            label.setText(status)
+            label.setToolTip(f"Registration: {reason}")
+            label.show()
+
+    def _show_collection_hold(self) -> None:
+        """Explain a closed collector; never claim a device read was attempted."""
+        from services import collector_activation
+        self._manual_read_feedback = None
+        available = self._read_action_available()
+        MainWindow._set_collection_actions_enabled(self, available)
+        text = tr(
+            "พักตัวเก็บอัตโนมัติ · ซิงค์ข้อมูลเครื่อง ด้วยตนเองได้เมื่อสิทธิ์พร้อม",
+            "Automatic collection is paused. Printer data can be synced manually when access is ready.",
+        )
+        if collector_activation.desktop_exclusive_requested:
+            text = tr(
+                "พักการเก็บ C450i · ตรวจว่า V5.2 ปิดทั้งหน้าต่างและตัวเก็บเบื้องหลัง แล้วเปิด V5.3 ใหม่",
+                "C450i collection is paused. Close the V5.2 desktop and background reader, then reopen V5.3.",
+            )
+        self.status_lbl.setText(text)
+        self.status_lbl.setToolTip(collector_activation.HOLD_REASON)
+        text = getattr(self, "_account_print_feedback", "") or text
+        label = getattr(getattr(self, "pg_overview", None), "read_feedback", None)
+        if label is not None:
+            label.setText(text)
+            label.setToolTip(collector_activation.HOLD_REASON)
+            label.show()
+        self.statusBar().showMessage(text.replace("\n", " · "))
 
     def _refresh_sidebar_role(self) -> None:
         if getattr(self, '_quitting', False):
@@ -1022,9 +1133,17 @@ class MainWindow(QMainWindow):
                 tr('สถานะ\nหยุดอ่านข้อมูล · ดูประวัติได้', 'Status\nReading paused · History available'))
             self.status_lbl.setToolTip(f'Registration: {reason}')
             return
+        from services import collector_activation
+        if not collector_activation.desktop_collection_permitted():
+            MainWindow._show_collection_hold(self)
+            return
         from services.sidebar_reader_role import reader_role_text
         label, detail = reader_role_text(self.polling)
-        from services.reader_status import latest_local_data, display_time
+        if collector_activation.desktop_scope is not None:
+            label = tr("V5.3 เก็บมิเตอร์อัตโนมัติ", "V5.3 collects meters automatically")
+            detail = tr("V5.2 เริ่มเก็บไม่ได้ระหว่างที่ V5.3 ทำงานบนเครื่องนี้",
+                        "V5.2 collection is blocked while V5.3 runs on this computer.")
+        from services.reader_status import display_time, latest_local_data
         latest = display_time(latest_local_data(self.polling))
         self.status_lbl.setText(label + tr('\nข้อมูลล่าสุด ', '\nLatest data ') + latest)
         self.status_lbl.setToolTip(detail)
@@ -1054,6 +1173,8 @@ class MainWindow(QMainWindow):
             QNetworkInformation.Reachability.Site,
             QNetworkInformation.Reachability.Online,
         }
+        if self._quitting or not self._background_started:
+            return
         if reachability in connected and previous not in connected:
             self.registration.network_recovered()
             self.polling.network_recovered()
@@ -1064,11 +1185,11 @@ class MainWindow(QMainWindow):
         # Device and reading signals often arrive together (and once per
         # device). Coalesce that burst so the UI thread redraws only once.
         self._schedule_refresh_all()
+        if self.polling.is_paused:
+            self._set_collection_actions_enabled(self._read_action_available())
+            return
         if not self.polling.active:
             self.pg_import.sync_completed()
-        if self.polling.is_paused:
-            self._set_collection_actions_enabled(False)
-            return
         MainWindow._refresh_sidebar_role(self)
 
     def _show_main_window(self):
@@ -1081,6 +1202,8 @@ class MainWindow(QMainWindow):
             schedule()
 
     def _show_from_tray(self):
+        if self.isHidden() and getattr(self, "_timeline_started", False):
+            record_event("restore")
         pending = getattr(self, "_agent_handoff", None)
         if pending is not None and not pending.committed:
             pending.cancel()
@@ -1095,6 +1218,7 @@ class MainWindow(QMainWindow):
         apply_language(self)
         # Rebuild charts and status strings that are painted outside ordinary
         # Qt text widgets (for example the Overview Y-axis title).
+        self._dirty_pages.update((0, 1))
         self._refresh_visible_page()
         MainWindow._refresh_sidebar_role(self)
 
@@ -1143,6 +1267,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_ui_work_stopped", False):
             return
         self._ui_work_stopped = True
+        if getattr(self, "release_checks", None) is not None:
+            self.release_checks.cancel_github.set()
         for name in ("_refresh_timer", "_startup_poll_timer"):
             timer = getattr(self, name, None)
             if timer is not None:
@@ -1208,6 +1334,7 @@ class MainWindow(QMainWindow):
             if not handoff.commit():
                 failed("commit_failed")
                 return
+            self._timeline_handoff = True
             self._quitting = True
             self.close()
             QApplication.instance().quit()
@@ -1215,6 +1342,14 @@ class MainWindow(QMainWindow):
         handoff.failed.connect(failed)
         handoff.ready.connect(ready)
         handoff.start()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.WindowStateChange and getattr(self, "_timeline_started", False)
+                and not self._quitting):
+            before = bool(event.oldState() & Qt.WindowState.WindowMinimized)
+            if before != self.isMinimized():
+                record_event("minimize" if self.isMinimized() else "restore")
 
     def closeEvent(self, event: QCloseEvent):
         application = QApplication.instance()
@@ -1230,10 +1365,6 @@ class MainWindow(QMainWindow):
                 return
             self._quitting = True
         if self._quitting:
-            if not self._quitting and not self._confirm_discard_settings_on_exit():
-                event.ignore()
-                return
-            self._quitting = True
             self._stop_ui_work()
             hide_tray = getattr(self.tray, "hide", None)
             if callable(hide_tray):
@@ -1243,12 +1374,14 @@ class MainWindow(QMainWindow):
             self.web_service.stop()
             event.accept()
             return
-        # Keep packaged routing unchanged until packaging verification.
-        if self._background_started and not getattr(sys, "frozen", False):
+        from services import collector_activation
+        if (self._background_started and not getattr(sys, "frozen", False)
+                and collector_activation.collection_permitted() and not collector_activation.desktop_exclusive_requested):
             self._begin_agent_handoff()
             event.ignore()
             return
         self.hide()
+        record_event("tray")
         self.tray.showMessage(
             "KOMI Report V5",
             "โปรแกรมยังอ่าน Meter อยู่ใน System Tray",
@@ -1284,21 +1417,17 @@ class MainWindow(QMainWindow):
         if is_deferred:
             QTimer.singleShot(0, lambda index=idx: self._finish_deferred_navigation(index))
             return
-        if self._ui_ready:
-            self._refresh_visible_page()
-        if idx == self._reports_index:
-            opened = getattr(self.pg_history, "on_reports_opened", None)
-            if callable(opened):
-                opened()
+        self._finish_deferred_navigation(idx)
 
     def _finish_deferred_navigation(self, index: int) -> None:
+        if not self._ui_ready or self._quitting or self.stack.currentIndex() != index:
+            return
         self._load_deferred_page(index)
-        if self.stack.currentIndex() == index and self._ui_ready:
+        if index == self._reports_index:
+            self._dirty_pages.discard(index)
+            self.pg_history.on_reports_opened()
+        else:
             self._refresh_visible_page()
-            if index == self._reports_index:
-                opened = getattr(self.pg_history, "on_reports_opened", None)
-                if callable(opened):
-                    opened()
 
     def _schedule_refresh_all(self) -> None:
         """Debounce bursts of polling signals before querying and redrawing."""
@@ -1311,7 +1440,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_quitting", False):
             return
         index = self.stack.currentIndex()
-        if index not in self._dirty_pages:
+        if index not in self._dirty_pages or index in self._deferred_pages:
             return
         page = self._page_widgets[index]
         refresh_visible = (
@@ -1321,7 +1450,7 @@ class MainWindow(QMainWindow):
         if callable(refresh_visible):
             apply_language(page)
             self._dirty_pages.discard(index)
-            QTimer.singleShot(0, lambda: refresh_visible() if not self._quitting else None)
+            refresh_visible()
             return
         refresh = getattr(page, "refresh", None)
         if callable(refresh):
@@ -1336,18 +1465,6 @@ class MainWindow(QMainWindow):
     def _refresh_all(self):
         if self._quitting:
             return
-        # วนทั้ง 3 slot (เครื่องพิมพ์ 3 เครื่อง)
-        for i in range(3):
-            # get_last_two(slot) — ดึงข้อมูล 2 record ล่าสุดจาก DB
-            # curr = record ล่าสุด, prev = record ก่อนหน้า
-            curr, prev = get_last_two(i)
-            # compute_diff คำนวณส่วนต่าง (เช่น พิมพ์เพิ่มขึ้นกี่แผ่นในรอบนี้)
-            # ถ้าไม่มีข้อมูลเลย (curr = None) → diff = None
-            diff = compute_diff(prev, curr) if curr else None
-            self._data[i] = (curr, prev, diff)
-
-        # แจ้งแต่ละหน้าให้ดึง _data ใหม่และวาด UI ใหม่
-        # หมายเหตุ: pg_settings ไม่ต้อง refresh เพราะแสดงข้อมูล config ไม่ใช่ readings
         # Hidden reports are expensive to rebuild and do not need immediate
         # painting. Mark data-driven pages stale, then update only the page the
         # user can currently see. Navigation refreshes the others on demand.
@@ -1371,15 +1488,16 @@ def _v5_setup_is_complete(
     repository: DeviceConfigRepository | None = None,
     registration_runtime=None,
 ) -> bool:
-    repository = repository or DeviceConfigRepository()
-    local_setup_complete = repository.setup_complete() and bool(
-        (get_cfg("company_name", "") or "").strip()
-    )
-    # Registration eligibility controls new device reads, not whether a
-    # configured installation may open its local Report/User/Usage history.
-    # In particular, a Host deactivation must never restart first-run setup.
+    # A local save precedes the online request. A cancelled first run still
+    # needs the wizard, while completed installs retain access to history
+    # even during an outage or a later deactivation.
     del registration_runtime
-    return local_setup_complete
+    return get_cfg("first_setup_pending", "") != "1" and _setup_values_saved(repository)
+
+
+def _setup_values_saved(repository: DeviceConfigRepository | None) -> bool:
+    repository = repository or DeviceConfigRepository()
+    return repository.setup_complete() and bool((get_cfg("company_name", "") or "").strip())
 
 
 def _finish_v5_first_setup(
@@ -1387,10 +1505,11 @@ def _finish_v5_first_setup(
     registration_runtime=None,
 ) -> bool:
     """Validate persisted setup and apply one-time post-setup integration."""
-    repository = repository or DeviceConfigRepository()
-    complete = _v5_setup_is_complete(repository, registration_runtime)
-    if not complete:
+    if not _setup_values_saved(repository):
         return False
+    if get_cfg("first_setup_pending", "") == "1":
+        if registration_runtime is None or not registration_runtime.usage_eligibility()[0]:
+            return False
     # First setup is an explicit user action. Register the default background
     # startup here once; normal launches must remain read-only.
     enabled = get_cfg("autostart_enabled", "1") != "0"
@@ -1405,6 +1524,7 @@ def _finish_v5_first_setup(
         log.info("created first-setup shortcuts: %s", result.created_paths)
     except Exception:
         log.exception("cannot create Desktop shortcuts after first setup")
+    set_cfg("first_setup_pending", "")
     return True
 
 
@@ -1418,6 +1538,8 @@ def _open_v5_setup(
     """Open first-run setup without a nested QDialog event loop."""
     global _active_v5_setup_dialog
     repository = DeviceConfigRepository()
+    if get_cfg("first_setup_pending", "") != "1":
+        set_cfg("first_setup_pending", "1")
     if splash is not None:
         splash.close()
     # A parented QDialog.open() becomes a macOS sheet.  Because MainWindow is
@@ -1426,6 +1548,7 @@ def _open_v5_setup(
     # retain it globally and keep it application-modal instead.
     dialog = SetupWizardV5(
         None,
+        fresh_database_path=getattr(parent_win, "_fresh_database_path", None),
         registration_runtime=getattr(parent_win, "registration", None),
         offline_license_public_keys=getattr(
             parent_win, "offline_license_public_keys", None
@@ -1442,6 +1565,7 @@ def _open_v5_setup(
                 getattr(parent_win, "registration", None),
             )
         ):
+            parent_win._fresh_database_path = None
             on_complete()
             return
         on_cancel()
@@ -1479,15 +1603,57 @@ def _install_excepthook():
         log.critical("UNHANDLED EXCEPTION",
                      exc_info=(exc_type, exc_value, exc_tb))
         try:
-            QMessageBox.critical(
-                None,
-                "เกิดข้อผิดพลาด",
-                f"{exc_type.__name__}: {exc_value}\n\n"
-                f"บันทึกรายละเอียดไว้ที่ ~/KOMI Report V5/logs/"
+            from runtime_config import RUNTIME_SETTINGS
+            box = QMessageBox(
+                QMessageBox.Icon.Critical,
+                tr("เกิดข้อผิดพลาด", "Application error"),
+                tr("โปรแกรมพบข้อผิดพลาด กรุณาตรวจรายละเอียดก่อนลองอีกครั้ง",
+                   "The application encountered an error. Review the details before trying again."),
+                QMessageBox.StandardButton.Ok,
             )
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setInformativeText(tr(
+                "ฐานข้อมูลที่เลือกสำหรับโปรแกรมรอบนี้:\n{database}\n\n"
+                "การแจ้งเตือนนี้ไม่ได้สลับกลับไปใช้ฐานเดิม",
+                "Database selected for this application process:\n{database}\n\n"
+                "This notification does not switch back to the previous database.",
+            ).format(database=get_db_path()))
+            box.setDetailedText(
+                f"{exc_type.__name__}: {exc_value}\n\n"
+                + tr("โฟลเดอร์บันทึกที่ตั้งไว้: {directory}",
+                     "Configured log directory: {directory}").format(directory=RUNTIME_SETTINGS.log_dir)
+            )
+            box.exec()
         except Exception:
             pass
     sys.excepthook = _hook
+
+
+def _finish_desktop_shutdown(window, instance_guard):
+    # Keep desktop ownership until transactions and GUI disposal have finished.
+    window.polling.stop(wait=True)
+    window.registration.stop(wait=True)
+    if getattr(window, "_timeline_started", False):
+        record_event("handoff" if getattr(window, "_timeline_handoff", False) else "close")
+    # The first-run Wizard is parentless and retained separately from MainWindow.
+    # Dispose a completed, drained Wizard while Qt is alive as well; retaining
+    # its Qt children until the interpreter sweep can crash on exit.
+    global _active_v5_setup_dialog
+    dialog = _active_v5_setup_dialog
+    if (isinstance(dialog, QDialog) and not dialog.isVisible()
+            and dialog._enrollment_commit_thread is None
+            and dialog._stop_active_workers()):
+        dialog.deleteLater()
+        QApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+        _active_v5_setup_dialog = None
+    # app.py retains the window globally. Dispose its QObject tree while Python
+    # and QApplication are alive, rather than in SIP's interpreter-exit sweep.
+    # Deliver only this deferred deletion; do not restart ordinary UI callbacks.
+    window.deleteLater()
+    QApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+    from services.collector_activation import release_exclusive_desktop
+    release_exclusive_desktop()
+    instance_guard.release()
 
 
 # ══════════════════════════════════════════════════════════
@@ -1506,17 +1672,40 @@ if __name__ == "__main__":
     # QApplication ต้องสร้างก่อนสิ่งอื่นใดทั้งหมด
     configure_numeric_locale()
     app = QApplication(sys.argv)
+    configure_application_font(app)
     configure_qt_application_identity(app, version=APP_VER)
     app.setWindowIcon(load_application_icon())
     install_button_system(app)
+    from services.side_by_side import NamespaceBlocked, require_owned_database
     try:
-        refresh_existing_autostart()
-    except OSError:
-        log.exception("cannot refresh existing background-agent registration")
-    instance_guard = SingleInstanceGuard(Path(get_db_path()).with_suffix(".instance.lock"))
+        new_database = not get_db_path().exists()
+        require_owned_database(get_db_path(), create=True)
+    except NamespaceBlocked as error:
+        QMessageBox.information(None, "KOMI Report V5.3", str(error))
+        sys.exit(3)
+    exclusive_flag = "--exclusive-meter-serial="
+    exclusive_serials = tuple(arg.removeprefix(exclusive_flag) for arg in sys.argv[1:]
+                              if arg.startswith(exclusive_flag))
+    instance_guard = SingleInstanceGuard(Path(get_db_path()).with_suffix(".v53.instance.lock"))
     if not instance_guard.acquire(command="open-web" if "--open-web" in sys.argv else "activate"):
         log.warning("another KOMI Report V5 instance is already running")
+        if exclusive_serials:
+            QMessageBox.information(None, "KOMI Report V5.3", tr(
+                "V5.3 เปิดอยู่แล้ว หากต้องการเปลี่ยนโหมดการเก็บ ให้ออกจากโปรแกรมผ่านไอคอนถาดระบบก่อน",
+                "V5.3 is already running. To switch collection modes, exit it from the system tray first.",
+            ))
         sys.exit(0)
+    # The updater must acquire this same desktop lock before arming.
+    from services.maintenance_admission import MaintenancePending, require_writer_admission
+    try:
+        require_writer_admission(get_db_path())
+    except MaintenancePending:
+        log.warning("database startup held for maintenance recovery")
+        instance_guard.release()
+        QMessageBox.information(None, "KOMI Report V5",
+            tr("ฐานข้อมูลอยู่ระหว่างการกู้คืน กรุณาเปิดโปรแกรมอีกครั้งเมื่อเสร็จ",
+               "Database maintenance is pending. Reopen the application after recovery."))
+        sys.exit(3)
     # Hold desktop ownership before stopping the agent, and never start a second
     # set of collectors while its current transactions are still completing.
     if not stop_running_background_agent(Path(get_db_path())):
@@ -1530,9 +1719,6 @@ if __name__ == "__main__":
         sys.exit(1)
     _install_excepthook()
 
-    # กำหนดฟอนต์ default ให้ทุก widget ที่ไม่ได้ set font เอง
-    app.setFont(QFont(DEFAULT_FONT_NAME, DEFAULT_FONT_SIZE))
-
     # เปิดใช้ High DPI icon ถ้า Qt version นั้นรองรับ
     try:
         app.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
@@ -1544,7 +1730,13 @@ if __name__ == "__main__":
     splash.show()
     app.processEvents()  # บังคับให้หน้าต่าง splash วาดตัวเองขึ้นมาก่อน
 
-    win = MainWindow(splash=splash)
+    win = MainWindow(splash=splash, new_database=new_database)
+    if exclusive_serials:
+        from services.collector_activation import start_exclusive_desktop
+        # The scoped trial's first read must come from the scheduler.
+        win._startup_poll_pending = False
+        if not start_exclusive_desktop(win.polling.repository, exclusive_serials):
+            log.warning("Exclusive collection blocked: printer scope or V5.2 ownership could not be verified")
     instance_guard.activation_requested.connect(win._show_from_tray)
     instance_guard.web_open_requested.connect(win._open_web_report)
 
@@ -1552,18 +1744,28 @@ if __name__ == "__main__":
     # isolated KOMI_DB_PATH, then exit before setup dialogs or network services.
     if "--smoke-test" in sys.argv:
         import json
-        from tools.edition_smoke import validate_edition
-        edition_evidence = json.dumps(validate_edition())
+
+        from services.build_edition import BUILD_EDITION
+        edition_evidence = json.dumps({
+            "edition": BUILD_EDITION, "version": APP_VER,
+            "github_updates": win.release_checks.uses_github(),
+        })
         Path(get_db_path()).with_suffix(".edition-smoke.json").write_text(
             edition_evidence, encoding="utf-8"
         )
         splash.close()
         win._quitting = True
         win.close()
-        instance_guard.release()
+        _finish_desktop_shutdown(win, instance_guard)
         sys.exit(0)
 
     def show_configured_application() -> None:
+        try:
+            refresh_existing_autostart()
+        except OSError:
+            log.exception("cannot refresh existing Windows startup entry")
+        win._timeline_started = True
+        record_event("open")
         # V5.2.6 performance: first paint wins. Keep the exact same startup
         # services and data refresh, but let Qt present the workspace before
         # synchronous local refresh and service orchestration compete for the
@@ -1579,6 +1781,8 @@ if __name__ == "__main__":
                 win._startup_refresh_pending = False
                 win._refresh_all()
             win.start_background_services()
+            from ui.update_panel import start_automatic_checks
+            start_automatic_checks(win)
             if "--open-web" in sys.argv:
                 win._open_web_report()
 
@@ -1609,9 +1813,5 @@ if __name__ == "__main__":
     try:
         exit_code = app.exec()
     finally:
-        # Keep desktop ownership while worker transactions finish. Otherwise a
-        # new agent/desktop can collect concurrently during Python shutdown.
-        win.polling.stop(wait=True)
-        win.registration.stop(wait=True)
-        instance_guard.release()
+        _finish_desktop_shutdown(win, instance_guard)
     sys.exit(exit_code)

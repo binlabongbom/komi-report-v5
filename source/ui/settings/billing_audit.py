@@ -28,7 +28,9 @@ from PyQt6.QtWidgets import (
 
 from i18n import ITEM_TRANSLATABLE_ROLE, apply_language, tr
 from services.billing_ledger import AuditRow, audit_coverage, count_audit_rows, get_audit_row, list_audit_rows
+from services.report_display import format_report_timestamp
 from services.support_diagnostics import with_diagnostic
+from ui.review_components import display_date
 from ui.styles import reports as reports_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_TEXT2, F_2XL
@@ -73,10 +75,10 @@ def audit_row_detail_text(row: AuditRow) -> str:
             f"เครื่อง: {row.device_name_snapshot or '—'}",
             f"Slot / Identity: {row.device_slot + 1} / {row.device_identity}",
             f"Serial snapshot: {row.device_serial_snapshot or '—'}",
-            f"วันที่ข้อมูล: {row.record_date}",
-            f"รอบบิลที่ถูกตรึง: {row.period_start} – {row.period_end}",
+            f"วันที่ข้อมูล: {display_date(row.record_date)}",
+            f"รอบบิลที่ถูกตรึง: {display_date(row.period_start)} – {display_date(row.period_end)}",
             f"วันสิ้นสุดรอบบิล: {row.billing_day}",
-            f"บันทึกเมื่อ: {row.created_at}",
+            f"บันทึกเมื่อ: {format_report_timestamp(row.created_at, keep_seconds=True)}",
             "",
             f"ยอดก่อนหัก: {row.currency} {row.gross_cents / 100:,.2f}",
             f"กระดาษเสีย: {row.waste_basis_points / 100:g}% ({row.waste_basis_points} basis points)",
@@ -109,7 +111,7 @@ class BillingAuditDetailDialog(QDialog):
         heading.setFont(fnt(F_2XL, True))
         layout.addWidget(heading)
         from ui.counter_review import plain
-        from ui.review_components import display_date, hold_reason_text, technical_details
+        from ui.review_components import hold_reason_text, technical_details
         summary = QFormLayout()
         for caption, value in (
             (tr("เครื่องพิมพ์", "Printer"), f"Slot {row.device_slot + 1} · {row.device_name_snapshot} · {row.device_serial_snapshot}"),
@@ -334,14 +336,14 @@ class PageBillingAudit(QWidget):
             machine = row.device_name_snapshot or row.device_identity
             values = [
                 f"#{row.id}",
-                row.record_date,
+                display_date(row.record_date),
                 machine,
                 f"{row.entry_kind.upper()} · {state_label}",
                 f"฿{row.net_cents / 100:,.2f}",
-                f"{row.period_start} – {row.period_end}",
+                f"{display_date(row.period_start)} – {display_date(row.period_end)}",
                 link,
                 row.hold_reason or "—",
-                row.created_at,
+                format_report_timestamp(row.created_at, keep_seconds=True),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))

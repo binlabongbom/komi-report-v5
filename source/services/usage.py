@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date
+from functools import lru_cache
 
-from database import _open, get_billing_day
+from database import _open, get_billing_day, get_cfg
 from services.billing_periods import billing_month_range
 from services.daily_cache import DailyCacheStore
 from services.pricing import recognized_paper_size
@@ -140,6 +141,16 @@ def current_period_counters(slot: int, *, today: date | None = None) -> dict[str
     )
 
 
+def pinned_counter_keys() -> tuple[str, ...]:
+    try:
+        keys = json.loads(get_cfg("pinned_counters_json", "[]") or "[]")
+    except (TypeError, ValueError):
+        return ()
+    if not isinstance(keys, list):
+        return ()
+    return tuple(dict.fromkeys(key for key in keys if isinstance(key, str) and key))
+
+
 def latest_counters(slot: int, *, today: date | None = None) -> dict[str, float]:
     current = today or date.today()
     configured_identity = current_device_identity(slot)
@@ -188,11 +199,6 @@ def _matches(key: str, operation: str, size: str, color: str) -> bool:
     )
 
 
-def _sum_existing(counters: dict[str, float], keys: tuple[str, ...]) -> tuple[bool, float]:
-    existing = [key for key in keys if key in counters]
-    return bool(existing), sum(float(counters[key]) for key in existing)
-
-
 def _operation_breakdown(counters: dict[str, float], operation: str) -> dict[str, float | None]:
     """Build A3/A4 + Color/B&W from Konica's total/large counter pairs.
 
@@ -210,15 +216,13 @@ def _operation_breakdown(counters: dict[str, float], operation: str) -> dict[str
         total = 0.0
         large = 0.0
         for family in families:
-            has_total, family_total = _sum_existing(counters, (f"{prefix}{family}_total",))
-            if not has_total:
+            key = f"{prefix}{family}"
+            if key + "_total" not in counters:
                 continue
             found_total = True
+            family_total = float(counters[key + "_total"])
             total += family_total
-            _, family_large = _sum_existing(
-                counters,
-                (f"{prefix}{family}_large", f"{prefix}{family}_long_size"),
-            )
+            family_large = float(counters.get(key + "_large", 0)) + float(counters.get(key + "_long_size", 0))
             large += min(family_total, max(0.0, family_large))
         return found_total, total, large
 
@@ -237,12 +241,10 @@ def _operation_breakdown(counters: dict[str, float], operation: str) -> dict[str
     }
 
 
-def default_usage_groups(counters: dict[str, float]) -> dict[str, float | None]:
-    result: dict[str, float | None] = {}
-    derived = {
-        "print": _operation_breakdown(counters, "print"),
-        "copy": _operation_breakdown(counters, "copy"),
-    }
+@lru_cache(maxsize=128)
+def _usage_layout(counters: tuple[str, ...]):
+    """Reuse key classification across days, never cache meter readings."""
+    layout = []
     specs = (
         ("A3 Color (Print)", "print", "a3", "color", "a3_color"),
         ("A3 B&W (Print)", "print", "a3", "bw", "a3_bw"),
@@ -257,7 +259,7 @@ def default_usage_groups(counters: dict[str, float]) -> dict[str, float | None]:
     for label, operation, size, color, derived_key in specs:
         keys = [key for key in counters if _matches(key, operation, size, color)]
         used.update(keys)
-        result[label] = sum(counters[key] for key in keys) if keys else derived[operation][derived_key]
+        layout.append((label, operation, derived_key, tuple(keys)))
     for operation, label in (("print", "Other size (Print)"), ("copy", "Other size (Copy)")):
         keys = [
             key
@@ -270,13 +272,24 @@ def default_usage_groups(counters: dict[str, float]) -> dict[str, float | None]:
             )
         ]
         used.update(keys)
-        result[label] = sum(counters[key] for key in keys) if keys else derived[operation]["other"]
+        layout.append((label, operation, "other", tuple(keys)))
     scan_keys = [key for key in counters if "scan" in key.lower() and key not in used]
+    total_scan = [key for key in scan_keys if key.lower().endswith((".total", "_total"))]
+    return tuple(layout), tuple(total_scan or scan_keys)
+
+
+def default_usage_groups(counters: dict[str, float]) -> dict[str, float | None]:
+    result: dict[str, float | None] = {}
+    derived = {
+        "print": _operation_breakdown(counters, "print"),
+        "copy": _operation_breakdown(counters, "copy"),
+    }
+    layout, chosen = _usage_layout(tuple(counters))
+    for label, operation, derived_key, keys in layout:
+        result[label] = sum(counters[key] for key in keys) if keys else derived[operation][derived_key]
     preferred_scan = "counter.scan_fax.document_read_total"
     if preferred_scan in counters:
         result["SCAN"] = counters[preferred_scan]
         return result
-    total_scan = [key for key in scan_keys if key.lower().endswith((".total", "_total"))]
-    chosen = total_scan or scan_keys
     result["SCAN"] = max((counters[key] for key in chosen), default=None)
     return result

@@ -9,16 +9,16 @@ This does not claim global company uniqueness across isolated LANs. That needs
 an authoritative company binding; a local group is not a replacement license.
 """
 import base64
-from contextlib import closing, contextmanager
-from datetime import UTC, datetime
 import hashlib
 import hmac
 import ipaddress
 import json
-from pathlib import Path
-from threading import RLock
 import secrets
 import sqlite3
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import RLock
 from urllib.parse import urlsplit
 
 from cryptography import x509

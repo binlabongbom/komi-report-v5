@@ -15,8 +15,8 @@ import time
 
 from services.web_port import validate_web_port
 
-DISCOVERY_PORT = 37852
-CONTRACT = "komi-discovery/v1"
+DISCOVERY_PORT = 37863
+CONTRACT = "komi-discovery/5.3/v1"
 MAX_DATAGRAM = 512
 log = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ def discover(interfaces, *, timeout=1.2, port=DISCOVERY_PORT, targets=None):
             sock.settimeout(max(0.001, deadline - time.monotonic()))
             try:
                 raw, (host, _) = sock.recvfrom(MAX_DATAGRAM + 1)
-            except socket.timeout:
+            except TimeoutError:
                 break
             if host in local or not _allowed_source(host, networks):
                 continue
@@ -135,7 +135,7 @@ class DiscoveryResponder:
         while not self._stop.is_set():
             try:
                 raw, address = sock.recvfrom(MAX_DATAGRAM + 1)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 break

@@ -3,19 +3,19 @@
 Printer replacement and registration need their own workflows. Dated price
 history can be explicitly reviewed alongside billing and collection settings.
 """
-from copy import deepcopy
-from dataclasses import dataclass
-from datetime import UTC, datetime, date
 import json
 import math
 import re
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from services.peer_change_events import notify_local_change
 from database import _open, config_write_transaction, get_db_path
+from services.peer_change_events import notify_local_change
 from services.peer_settings_history import SettingsHistory, _json
-from services.shared_settings_document import from_connection, validate_price_history, PRICE_KEYS
 from services.peer_settings_outbox import enqueue_revision
+from services.shared_settings_document import PRICE_KEYS, from_connection, validate_price_history
 from services.sync_schedule import dump_schedule_windows, load_schedule_windows
 
 EDITABLE_KEYS = frozenset({"billing_day", "waste_paper_pct", "sync_schedule_windows", "pricing_mode", "work_start", "work_end"})

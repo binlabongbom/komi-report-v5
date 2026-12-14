@@ -6,6 +6,7 @@ from time import sleep
 from types import MappingProxyType
 
 from services.report_operation_breakdown import breakdown_from_raw_records, raw_operation_label
+from services.report_raw_identity import raw_device_key
 from services.report_subject_names import build_subject_name_index
 
 
@@ -57,7 +58,8 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
     summed here. Missing cells remain None, distinct from a measured zero.
     """
     configured = {int(device.slot): device for device in devices}
-    slots, names, types, columns, subjects, days = set(configured), {}, set(), set(), set(), set()
+    slots, names, types, columns, subjects, days = set(configured), {}, set(), set(), {}, set()
+    subject_records, user_device_names = [], {}
     machine, users, daily = {}, {}, {}
     def add(bucket, key, item):
         total, review = bucket.get(key, (0.0, False))
@@ -71,10 +73,12 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
             names.setdefault(slot, name)
         raw_type = raw_type_key(item)
         if getattr(item, "subject_type", ""):
-            kind, identity = str(item.subject_type), str(item.subject_id)
-            subjects.add((kind, identity, str(item.subject_name or item.subject_id)))
-            columns.add((slot, *raw_type))
-            add(users, (kind, identity, slot, raw_type), item)
+            subject_records.append(item)
+            device = raw_device_key(item)
+            serial = str(item.device_serial_snapshot or "").strip()
+            suffix = f" · ••••{serial[-4:]}" if serial else ""
+            user_device_names.setdefault(device, f"Slot {slot + 1} · {name or f'MFP {slot + 1}'}{suffix}")
+            columns.add((*device, *raw_type))
         else:
             types.add(raw_type)
             days.add(item.record_date)
@@ -83,8 +87,16 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
     slots = tuple(sorted(slots))
     names = {slot: f"Slot {slot + 1} · {names.get(slot) or getattr(configured.get(slot), 'name', '') or f'MFP {slot + 1}'}" for slot in slots}
     types = tuple(sorted(types, key=lambda item: (item[1].casefold(), item[0], item[2])))
-    columns = tuple(sorted(columns, key=lambda item: (item[0], item[2].casefold(), item[1])))
-    subjects = sorted(subjects, key=lambda item: (item[2].casefold(), item[0], item[1]))
+    columns = tuple(sorted(columns, key=lambda item: (item[0], item[1], item[3].casefold(), item[2], item[4])))
+    # Match Excel's name resolution and grouping while retaining a physical
+    # device in every cell key. Slot reuse cannot duplicate a subject's total.
+    name_index = build_subject_name_index((), subject_records, checkpoint=lambda index: cooperate(cancelled, index))
+    presentations = {}
+    for index, item in enumerate(subject_records):
+        cooperate(cancelled, index)
+        group, name = name_index.presentation(item, cache=presentations)
+        subjects[group] = (name, str(item.subject_type))
+        add(users, (group, raw_device_key(item), raw_type_key(item)), item)
     def cell(bucket, key):
         value = bucket.get(key)
         return RawCell(*value) if value is not None else None
@@ -93,9 +105,13 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
         raw_display_label(kind, types), *(cell(machine, (slot, kind)) for slot in slots)
     ) for kind in types)
     user_rows = []
-    for index, (kind, identity, name) in enumerate(subjects):
+    for index, group in enumerate(sorted(subjects, key=lambda key: subjects[key][0].casefold())):
         cooperate(cancelled, index)
-        user_rows.append((f"{name} ({kind})", *(cell(users, (kind, identity, slot, (field, label, path))) for slot, field, label, path in columns)))
+        name, kind = subjects[group]
+        user_rows.append((f"{name} ({kind})", *(cell(users, (group, (slot, identity), (field, label, path))) for slot, identity, field, label, path in columns)))
+    user_types = tuple(item[2:] for item in columns)
+    user_headings = tuple(f"{user_device_names[(slot, identity)]} · {raw_operation_label(field, label)} · {raw_display_label((field, label, path), user_types)}"
+                          for slot, identity, field, label, path in columns)
     daily_columns = tuple(sorted(machine, key=lambda item: (item[0], item[1][1].casefold(), item[1][0])))
     def headings(items):
         kinds = tuple(item[1:] for item in items)
@@ -103,7 +119,7 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
     daily_rows = tuple((day.strftime("%d/%m/%Y"), *(cell(daily, (day, slot, kind)) for slot, kind in daily_columns)) for day in sorted(days))
     return (
         RawTable(("กลุ่มงาน", "ประเภท Counter (ชื่อจากเครื่อง)", *(names[slot] for slot in slots)), machine_rows),
-        RawTable(("ผู้ใช้ / Account", *headings(columns)), tuple(user_rows)),
+        RawTable(("ผู้ใช้ / Account", *user_headings), tuple(user_rows)),
         RawTable(("วันที่", *headings(tuple((slot, *kind) for slot, kind in daily_columns))), daily_rows),
     )
 
@@ -113,10 +129,12 @@ def _record_identity(record) -> str:
     return identity or f"slot:{int(getattr(record, 'device_slot', 0))}"
 
 
-def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancelled=None):
+def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancelled=None, name_index=None):
     from services.report_user_costs import device_daily_evidence, subject_costs, subject_total_cost
-    names = build_subject_name_index(subjects, raw_counter_records,
-                                    checkpoint=lambda index: cooperate(cancelled, index))
+    # Net/gross preparation may share this request's complete selected name
+    # evidence. Never retain it across requests or reuse another scope's index.
+    names = name_index if name_index is not None else build_subject_name_index(
+        subjects, raw_counter_records, checkpoint=lambda index: cooperate(cancelled, index))
     evidence = names.compatible_device_evidence(
         device_daily_evidence(raw_counter_records, category_costs)) if category_costs else ({}, {})
     grouped: dict[str, dict] = {}
@@ -161,9 +179,16 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
                     }
                 ),
                 "review": False,
+                "source_accounts": set(),
+                "quantity_verified": True,
             },
         )
         identity = names.key(item)[1]
+        row["source_accounts"].add((slot, identity, str(item.subject_type), str(item.subject_id)))
+        row["quantity_verified"] = row["quantity_verified"] and bool(
+            getattr(item, "sample_count", 0) > 0 and item.latest_total is not None
+            and not getattr(item, "incomplete_days", 0) and not item.needs_review
+        )
         row["usage"] += float(item.period_usage)
         if item.latest_total is not None:
             row["latest"] = max(row["latest"], float(item.latest_total))

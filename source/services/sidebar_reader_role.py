@@ -1,6 +1,7 @@
 """Sidebar role from existing election decisions; rendering never elects/probes."""
-from i18n import tr
 import sqlite3
+
+from i18n import tr
 
 
 def reader_role_text(polling):

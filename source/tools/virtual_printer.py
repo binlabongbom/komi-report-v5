@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LAN-visible virtual bizhub used by the real KOMI Setup Wizard test lab.
+"""Loopback virtual bizhub used by the real KOMI Setup Wizard test lab.
 
 The simulator answers the same read-only boundaries used by production setup:
 SNMP v2c Printer-MIB on UDP/161 and Web Connection-compatible HTTPS on
@@ -112,7 +112,7 @@ class VirtualPrinterService:
     def __init__(
         self,
         *,
-        bind_host: str = "0.0.0.0",
+        bind_host: str = "127.0.0.1",
         snmp_port: int = 161,
         https_port: int = 443,
         community: str = "public",
@@ -313,7 +313,7 @@ class VirtualPrinterService:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bind", default="0.0.0.0")
+    parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--snmp-port", type=int, default=161)
     parser.add_argument("--https-port", type=int, default=443)
     parser.add_argument("--verbose", action="store_true")

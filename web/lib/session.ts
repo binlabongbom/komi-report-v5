@@ -12,7 +12,7 @@ function signature(issuedAt: number, expiresAt: number): string {
   const authEpoch = process.env.KOMI_WEB_AUTH_EPOCH ?? "";
   const secret = process.env.KOMI_WEB_SESSION_SECRET ?? "";
   return createHmac("sha256", secret)
-    .update(`v1:${issuedAt}:${expiresAt}:${authEpoch}:${credentialHash}`)
+    .update(`komi-v53:v1:${issuedAt}:${expiresAt}:${authEpoch}:${credentialHash}`)
     .digest("base64url");
 }
 

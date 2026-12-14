@@ -1,5 +1,6 @@
 """Information about persistent joining; no approval action is required."""
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QDialogButtonBox
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+
 from i18n import tr
 
 

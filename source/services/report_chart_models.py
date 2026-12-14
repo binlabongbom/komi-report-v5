@@ -43,6 +43,10 @@ def _in_period(record, period) -> bool:
                               and str(record.period_end) >= period[0])
 
 
+def _uses_estimated_average(record) -> bool:
+    return any('ค่าเฉลี่ยประมาณการ' in note for note in getattr(record, 'remarks', ()))
+
+
 def build_paper_mix(records, *, cancelled=None) -> ChartModel:
     totals = [0.0] * 9
     fields = tuple(f'{operation}_{paper}_{color}' for operation in ('print', 'copy')
@@ -66,26 +70,30 @@ def build_paper_mix(records, *, cancelled=None) -> ChartModel:
 
 def build_overview_timeline(records, *, period=None, identity=None, cancelled=None) -> ChartModel:
     grouped = defaultdict(lambda: [0.0] * 4)
+    estimated_days = set()
     for position, record in enumerate(records):
         cooperate(cancelled, position)
         if not _in_period(record, period) or (identity and _record_identity(record) != identity):
             continue
         day = str(record.period_start)[:10]
+        if _uses_estimated_average(record):
+            estimated_days.add(day)
         for index, (operation, paper) in enumerate((('print', 'a4'), ('print', 'a3'), ('copy', 'a4'), ('copy', 'a3'))):
             grouped[day][index] += sum(_combined(record, f'{operation}_{paper}_{color}') for color in ('color', 'bw'))
     days = sorted(grouped)[-14:]
-    categories = tuple(f'{day[8:10]}/{day[5:7]} {operation}' for day in days for operation in ('P', 'C'))
+    labels = tuple(f"{day[8:10]}/{day[5:7]}{'*' if day in estimated_days else ''}" for day in days)
+    categories = tuple(f'{label} {operation}' for label in labels for operation in ('P', 'C'))
     series = []
     for index, (operation, paper) in enumerate((('print', 'a4'), ('print', 'a3'), ('copy', 'a4'), ('copy', 'a3'))):
         values = tuple(grouped[day][index] if position % 2 == index // 2 else 0.0
                        for day in days for position in range(2))
         series.append(ChartSeries(f'{operation.title()} {paper.upper()}', values, operation, paper == 'a3'))
-    return ChartModel(categories, tuple(series), tuple(f'{day[8:10]}/{day[5:7]}' for day in days))
+    return ChartModel(categories, tuple(series), labels, estimated=not estimated_days.isdisjoint(days))
 
 
 def build_printer_timeline(records, slots, devices, *, period=None, cancelled=None) -> ChartModel:
     daily = defaultdict(lambda: [0.0, 0.0])
-    estimated = False
+    estimated_days = set()
     for position, record in enumerate(records):
         cooperate(cancelled, position)
         if not _in_period(record, period):
@@ -94,7 +102,8 @@ def build_printer_timeline(records, slots, devices, *, period=None, cancelled=No
         for index, color in enumerate(('color', 'bw')):
             daily[(day, slot)][index] += sum(_combined(record, f'{operation}_{paper}_{color}')
                                             for operation in ('print', 'copy') for paper in ('a3', 'a4'))
-        estimated |= any('ค่าเฉลี่ยประมาณการ' in note for note in getattr(record, 'remarks', ()))
+        if _uses_estimated_average(record):
+            estimated_days.add(day)
     dates = sorted({day for day, _slot in daily})[-14:]
     devices_by_slot = {int(device.slot): device for device in devices}
     series = []
@@ -103,7 +112,8 @@ def build_printer_timeline(records, slots, devices, *, period=None, cancelled=No
         for shade, label in enumerate(('Color', 'B&W')):
             series.append(ChartSeries(f'{name} · {label}', tuple(daily[(day, slot)][shade] for day in dates),
                                       'device', bool(shade), index))
-    return ChartModel(tuple(f'{day[8:10]}/{day[5:7]}' for day in dates), tuple(series), estimated=estimated)
+    return ChartModel(tuple(f'{day[8:10]}/{day[5:7]}' for day in dates), tuple(series),
+                      estimated=not estimated_days.isdisjoint(dates))
 
 
 def build_report_chart_models(index, records, chart_daily_records, devices, printer_rows, *, period, cancelled=None):

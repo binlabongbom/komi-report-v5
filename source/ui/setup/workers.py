@@ -1,32 +1,34 @@
 """Workers UI; owns its widgets and their lifecycle."""
 from __future__ import annotations
 
-import ipaddress
 import hashlib
+import ipaddress
 import json
 import socket
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from concurrent.futures import wait as wait_futures
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from threading import Event
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
 from komi_snmp_profiler.connectors import (
-    AuthenticatedWebConnectionCounterConnector,
-    LegacyAuthenticatedWebConnectionCounterConnector,
-    LegacyWebConnectionCounterConnector,
     TlsPolicy,
     WebConnectionAuthenticationError,
     WebConnectionCertificateError,
-    WebConnectionCounterConnector,
     WebConnectionSessionBusyError,
     server_certificate_fingerprint,
 )
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS, AdminCredential, SessionCredentialStore
-from komi_snmp_profiler.device_profiles import resolve_device_meter_profile
+from komi_snmp_profiler.credential_store import (
+    AdminCredential,
+    CredentialStore,
+    CredentialStoreError,
+    SessionCredentialStore,
+)
+from komi_snmp_profiler.device_profiles import WebMeterProtocol, resolve_device_meter_profile
 from komi_snmp_profiler.meter import MeterReader
+from komi_snmp_profiler.models import WebAuthState
 from services.device_config import DeviceConfig
 from services.pipeline_log import pipeline_log
 from services.secondary_setup import SecondaryPeerCandidate, SecondaryPeerClient
@@ -36,8 +38,18 @@ from services.snmp_probe import SnmpTotalProbe
 
 def device_test_key(device: DeviceConfig) -> str:
     """Bind a test to its connection settings without retaining plaintext secrets."""
-    values = (device.host, device.username, device.password, device.tls_mode, device.tls_fingerprint, device.web_protocol)
+    values = (device.host, device.serial, device.username, device.password, device.tls_mode,
+              device.tls_fingerprint, device.web_protocol)
     return hashlib.sha256(json.dumps(values).encode("utf-8")).hexdigest()
+
+
+def setup_account_ref(host: str, serial: str, policy: TlsPolicy) -> str:
+    """Stable, local vault key independent of the database and printer slot."""
+    serial = (serial or "").strip().upper()
+    if not host or serial in {"", "—", "-", "UNKNOWN", "N/A"} or policy.mode not in {"system", "fingerprint"}:
+        return ""
+    identity = (host.strip().lower(), serial, policy.mode, policy.fingerprint_sha256)
+    return "komi-v53:setup:" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,7 @@ class DeviceTestResult:
     slot: int
     payload: dict
     connection_key: str = ""
+    restored_account: AdminCredential | None = field(default=None, repr=False, compare=False)
 
 
 class DeviceTestWorker(QObject):
@@ -63,6 +76,8 @@ class DeviceTestWorker(QObject):
         web_port: int = 443,
         endpoint_ports: dict[str, tuple[int, int]] | None = None,
         generation: int = 0,
+        restore_account: Callable[[], CredentialStore] | None = None,
+        restore_hosts: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__()
         self.devices = devices
@@ -70,6 +85,30 @@ class DeviceTestWorker(QObject):
         self.web_port = web_port
         self.endpoint_ports = endpoint_ports or {}
         self.generation = generation
+        self.restore_account = restore_account
+        self.restore_hosts = restore_hosts
+        self._restored = SessionCredentialStore()
+
+    def _remembered_account(self, device, probe_result, policy, profile) -> AdminCredential | None:
+        if (self.restore_account is None or device.host not in self.restore_hosts
+                or profile.web_scheme != "https" or profile.web_protocol == WebMeterProtocol.LEGACY_XML_PUBLIC
+                or probe_result is None or not probe_result.serial
+                or (device.serial and device.serial.strip() != probe_result.serial.strip())):
+            return None
+        reference = setup_account_ref(device.host, probe_result.serial, policy)
+        if not reference:
+            return None
+        try:
+            account = self.restore_account().load(reference)
+        except CredentialStoreError:
+            return None
+        if account and policy.mode == "fingerprint":
+            actual = server_certificate_fingerprint(device.host, tls_policy=policy)
+            if actual != policy.fingerprint_sha256:
+                error = WebConnectionCertificateError("ใบรับรองของเครื่องพิมพ์เปลี่ยนไป")
+                error.diagnostic_code = "certificate_pin"
+                raise error
+        return account
 
     def _test(self, device: DeviceConfig) -> dict:
         snmp_port, web_port = self.endpoint_ports.get(
@@ -82,7 +121,8 @@ class DeviceTestWorker(QObject):
         tls_fingerprint = device.tls_fingerprint
         credential_required = False
         session_busy = False
-        credential_default_index: int | None = None
+        public_only = False
+        identity_changed = False
         pipeline_log.append(
             stage="POLICY",
             action="Setup Test All",
@@ -129,12 +169,7 @@ class DeviceTestWorker(QObject):
             )
         try:
             web_host = device.host if web_port == 443 else f"{device.host}:{web_port}"
-            store = SessionCredentialStore()
-            if device.password:
-                store.save(
-                    web_host,
-                    AdminCredential(username=device.username, password=device.password),
-                )
+            self._restored.delete(device.host)
             pipeline_log.append(
                 stage="WEB",
                 action="Setup Web read request",
@@ -153,38 +188,34 @@ class DeviceTestWorker(QObject):
                 )
             meter_model = (probe_result.model if probe_result is not None else "") or device.model
             profile = resolve_device_meter_profile(meter_model, web_protocol=device.web_protocol)
+            public_only = profile.web_scheme != "https" or profile.web_protocol == WebMeterProtocol.LEGACY_XML_PUBLIC
+            if (device.password and device.serial and probe_result is not None and probe_result.serial
+                    and device.serial.strip() != probe_result.serial.strip()):
+                identity_changed = True
+                raise ValueError("Serial ของเครื่องพิมพ์เปลี่ยนไป กรุณายืนยันเครื่องอีกครั้งก่อนใช้บัญชี")
 
             def read_with_policy(policy: TlsPolicy):
-                effective_policy = replace(
-                    policy,
-                    compatibility=profile.tls_compatibility,
-                )
+                store = SessionCredentialStore()
+                restored = None
+                if device.password and not public_only:
+                    store.save(web_host, AdminCredential(username=device.username, password=device.password))
+                elif web_port == 443 and snmp_port == 161:
+                    # Never reuse the system-trust credential on a certificate fallback.
+                    restored = self._remembered_account(device, probe_result, policy, profile)
+                    if restored:
+                        store.save(web_host, restored)
                 reader = MeterReader(
                     store,
-                    public_connector=WebConnectionCounterConnector(
-                        tls_policy=effective_policy,
-                        scheme=profile.web_scheme,
-                    ),
-                    admin_connector=AuthenticatedWebConnectionCounterConnector(
-                        tls_policy=effective_policy,
-                        scheme=profile.web_scheme,
-                    ),
-                    legacy_public_connector=LegacyWebConnectionCounterConnector(
-                        tls_policy=effective_policy,
-                        scheme=profile.web_scheme,
-                    ),
-                    legacy_admin_connector=LegacyAuthenticatedWebConnectionCounterConnector(
-                        tls_policy=effective_policy,
-                        scheme=profile.web_scheme,
-                    ),
+                    tls_policy=policy,
                     allow_implicit_name_export=True,
+                    allow_subject_export_fallback=True,
                 )
                 try:
-                    if device.web_protocol != "auto":
-                        return reader.read(web_host, model=meter_model, web_protocol=device.web_protocol)
-                    if profile.profile_id == "generic":
-                        return reader.read(web_host)
-                    return reader.read(web_host, model=meter_model)
+                    result = reader.read(web_host, model=meter_model, web_protocol=device.web_protocol,
+                                         serial=probe_result.serial if probe_result is not None else "")
+                    if restored and result.auth_state == WebAuthState.ADMIN:
+                        self._restored.save(device.host, restored)
+                    return result
                 except Exception as error:
                     error.diagnostic_profile = profile.profile_id
                     error.diagnostic_protocol = profile.web_protocol.value
@@ -270,15 +301,6 @@ class DeviceTestWorker(QObject):
                 value=exc,
                 status="error",
             )
-        if reading is not None and not device.password:
-            used_credential = store.load(web_host)
-            if used_credential is not None:
-                try:
-                    credential_default_index = PUBLIC_FACTORY_ADMIN_PASSWORDS.index(
-                        used_credential.password
-                    )
-                except ValueError:
-                    credential_default_index = None
         from komi_snmp_profiler.models import PUBLIC_USER_DISABLED_MARKER
         from services.support_diagnostics import safe_text
 
@@ -288,6 +310,7 @@ class DeviceTestWorker(QObject):
         )
         return {
             "online": probe_result is not None or reading is not None,
+            "snmp_ok": probe_result is not None,
             "model": probe_result.model if probe_result else "",
             "serial": probe_result.serial if probe_result else "",
             "total": probe_result.total if probe_result else None,
@@ -297,21 +320,25 @@ class DeviceTestWorker(QObject):
             "tls_mode": tls_mode,
             "tls_fingerprint": tls_fingerprint,
             "web_auth_state": reading.auth_state.value if reading is not None else "",
+            "public_only": public_only,
+            "identity_changed": identity_changed,
             "web_warnings": web_warnings,
             "credential_required": credential_required,
             "session_busy": session_busy,
-            "credential_default_index": credential_default_index,
         }
 
     @pyqtSlot()
     def run(self) -> None:
         with ThreadPoolExecutor(max_workers=3) as executor:
             futures = {executor.submit(self._test, device): device for device in self.devices}
-            for future, device in list(futures.items()):
+            for future in as_completed(futures):
+                device = futures[future]
                 try:
                     payload = future.result()
                 except Exception as exc:
                     payload = {"online": False, "model": "", "serial": "", "total": None, "web_ok": False, "error": str(exc)}
+                restored = self._restored.load(device.host) if payload.get("web_ok") else None
+                self._restored.delete(device.host)
                 self.result.emit(
                     DeviceTestResult(
                         generation=self.generation,
@@ -319,6 +346,7 @@ class DeviceTestWorker(QObject):
                         slot=device.slot,
                         payload=payload,
                         connection_key=device_test_key(device),
+                        restored_account=restored,
                     )
                 )
         self.finished.emit()
@@ -437,7 +465,7 @@ class SecondaryPeerDiscoveryWorker(QObject):
 
     finished = pyqtSignal(object, str)
 
-    def __init__(self, hosts: list[str] | None = None, *, port: int = 3000) -> None:
+    def __init__(self, hosts: list[str] | None = None, *, port: int = 3083) -> None:
         super().__init__()
         self.hosts = hosts
         self.port = port

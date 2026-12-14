@@ -2,19 +2,19 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import platform
 import subprocess
 import sys
+from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
-from ui.quit_confirmation import confirm_meter_collection_exit
 from database import get_db_path
 from i18n import tr
 from services.application_identity import load_application_icon
+from ui.quit_confirmation import confirm_meter_collection_exit
 
 
 def launch_desktop() -> None:
@@ -23,7 +23,7 @@ def launch_desktop() -> None:
     if not getattr(sys, "frozen", False):
         command.append(str(root / "app.py"))
     environment = os.environ.copy()
-    environment["KOMI_DB_PATH"] = str(Path(get_db_path()).resolve())
+    environment["KOMI_V53_DB_PATH"] = str(Path(get_db_path()).resolve())
     subprocess.Popen(
         command, cwd=str(root), env=environment,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

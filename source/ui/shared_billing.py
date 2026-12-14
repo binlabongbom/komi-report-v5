@@ -1,17 +1,28 @@
 """Review new shared-history postings without changing already issued accounts."""
-from ui.resource_cleanup import close_executor_with
-from concurrent.futures import ThreadPoolExecutor
 import socket
+from concurrent.futures import ThreadPoolExecutor
+
 from PyQt6.QtCore import QDate, QTimer
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
-    QTableWidget, QTableWidgetItem, QDialogButtonBox, QAbstractItemView, QHeaderView)
-from ui.numeric_inputs import NumericDateEdit
-from ui.counter_review import plain
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
 from i18n import tr
-from widgets import btn
 from services.device_config import DeviceConfigRepository
 from services.shared_billing import SharedBillingService
-
+from ui.counter_review import plain
+from ui.numeric_inputs import NumericDateEdit
+from ui.resource_cleanup import close_executor_with
+from widgets import btn
 
 REASONS = {
     'day_not_closed': ('ยังไม่สิ้นวัน', 'Day is not closed'),

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from math import isfinite
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
@@ -18,10 +19,13 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +55,7 @@ class MeterReviewDevice:
     requires_confirmation: bool = False
     error: str = ""
     raw_reading: MeterReading | None = None
+    baseline_operation: str = ""
 
 
 def _device_counters(reading: MeterReading | None) -> tuple[WebCounterValue, ...]:
@@ -84,6 +89,18 @@ def _label(text: str = "") -> QLabel:
     return widget
 
 
+def _read_time(reading: MeterReading | None) -> str:
+    if reading is None:
+        return "—"
+    try:
+        stamp = datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00"))
+        if stamp.utcoffset() is None:
+            return "—"
+        return stamp.astimezone(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M:%S") + " (UTC+07:00)"
+    except (ValueError, TypeError):
+        return "—"
+
+
 class MeterStep(QWidget):
     """All selected slots are visible; only new baselines require consent."""
 
@@ -105,10 +122,42 @@ class MeterStep(QWidget):
         self.device_combo = WizardComboBox()
         style_wizard_combo(self.device_combo, self.palette())
         chooser.addWidget(self.device_combo, 1)
+        self.device_combo.hide()  # Retained selection API; the ordinary view lists every required printer.
         layout.addLayout(chooser)
+        self.device_list = QListWidget()
+        self.device_list.setMaximumHeight(105)
+        self.device_list.currentItemChanged.connect(self._list_selected)
+        layout.addWidget(self.device_list)
+        self.existing_toggle = QToolButton()
+        self.existing_toggle.setCheckable(True)
+        self.existing_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.existing_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        layout.addWidget(self.existing_toggle)
+        self.existing_list = QListWidget()
+        self.existing_list.setMaximumHeight(105)
+        self.existing_list.hide()
+        self.existing_list.currentItemChanged.connect(self._list_selected)
+        self.existing_toggle.toggled.connect(self.existing_list.setVisible)
+        self.existing_toggle.toggled.connect(lambda checked: self.existing_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow))
+        layout.addWidget(self.existing_list)
+        values = QHBoxLayout()
+        left, right = QVBoxLayout(), QVBoxLayout()
+        self.device_total_title, self.program_total_title = _label(), _label()
+        self.device_total_value, self.program_total_value = _label(), _label()
+        for title, value, column in ((self.device_total_title, self.device_total_value, left),
+                                     (self.program_total_title, self.program_total_value, right)):
+            value.setStyleSheet(setup_styles.METER_TOTAL_VALUE_STYLE)
+            column.addWidget(title)
+            column.addWidget(value)
+            values.addLayout(column, 1)
+        layout.addLayout(values)
+        self.read_time_label = _label()
+        self.auth_status_label = _label()
+        layout.addWidget(self.read_time_label)
+        layout.addWidget(self.auth_status_label)
         self.identity_label = _label()
         self.identity_label.setStyleSheet(text_styles.label(C_TEXT2))
-        layout.addWidget(self.identity_label)
         self.baseline_label = _label()
         layout.addWidget(self.baseline_label)
         self.empty_label = _label()
@@ -125,17 +174,32 @@ class MeterStep(QWidget):
         self.parser_table.cellClicked.connect(self._show_source)
         self.parser_table.cellActivated.connect(self._show_source)
         self.views.currentChanged.connect(self._fit_rows)
-        layout.addWidget(self.views, 1)
 
         self.view_hint = _label()
         self.view_hint.setStyleSheet(text_styles.label(C_TEXT2))
-        layout.addWidget(self.view_hint)
         self.confirmation = QCheckBox()
         self.confirmation.toggled.connect(self._set_confirmed)
         layout.addWidget(self.confirmation)
         self.next_hint = _label()
         self.next_hint.setStyleSheet(text_styles.label(C_TEXT2))
         layout.addWidget(self.next_hint)
+        self.technical_toggle = QToolButton()
+        self.technical_toggle.setCheckable(True)
+        self.technical_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.technical_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        layout.addWidget(self.technical_toggle)
+        self.technical_panel = QWidget()
+        technical_layout = QVBoxLayout(self.technical_panel)
+        technical_layout.setContentsMargins(0, 0, 0, 0)
+        technical_layout.addWidget(self.identity_label)
+        technical_layout.addWidget(self.views, 1)
+        technical_layout.addWidget(self.view_hint)
+        self.technical_panel.hide()
+        self.technical_toggle.toggled.connect(self.technical_panel.setVisible)
+        self.technical_toggle.toggled.connect(lambda checked: self.technical_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow))
+        layout.addWidget(self.technical_panel, 1)
+        layout.addStretch()
         self.device_combo.currentIndexChanged.connect(self._select_device)
         self.retranslate()
 
@@ -197,9 +261,31 @@ class MeterStep(QWidget):
             lines.append(f"{prefix} · {state}")
         return lines
 
+    def initial_review_lines(self) -> list[str]:
+        """Fresh-database presentation, using only the supplied classification."""
+        lines = []
+        for item in self.devices:
+            value = _total(item.raw_reading or item.reading)
+            total = "—" if value is None else f"{value:,}"
+            valid = item.baseline_operation == "initial" and self._can_confirm(item)
+            usage = tr("0 หน้า", "0 pages") if valid else tr("ยังยืนยันไม่ได้", "Not confirmed")
+            lines.append(tr(
+                "{name} · ยอดสะสมจากเครื่อง {total} หน้า · ยอดเริ่มใช้งานใหม่ {usage}",
+                "{name} · Printer cumulative meter {total} pages · Starting usage {usage}",
+            ).format(name=item.device.name, total=total, usage=usage))
+            lines.append(tr("เวลาอ่าน: ", "Read at: ") + _read_time(item.raw_reading or item.reading))
+            if not valid:
+                lines.append(item.device.name + ": " + tr(
+                    "ค่าที่อ่านยังใช้ตั้งต้นไม่ได้ · กลับไปตรวจสอบเครื่องพิมพ์",
+                    "The reading cannot be used as a starting value. Return to printer verification."))
+        return lines
+
     def retranslate(self) -> None:
         """Refresh UI captions without translating printer or counter data."""
         self.chooser_label.setText(tr("เลือกเครื่องพิมพ์", "Select printer"))
+        self.device_total_title.setText(tr("ยอดสะสมจากเครื่อง", "Printer cumulative meter"))
+        self.program_total_title.setText(tr("ยอดเริ่มนับในโปรแกรม", "Starting usage in KOMI"))
+        self.technical_toggle.setText(tr("รายละเอียดทางเทคนิค", "Technical details"))
         self.device_combo.setAccessibleName(self.chooser_label.text())
         self.views.setAccessibleName(tr("มุมมองมิเตอร์เริ่มต้น", "Initial meter views"))
         self.raw_table.setHorizontalHeaderLabels((
@@ -239,6 +325,45 @@ class MeterStep(QWidget):
         self.device_combo.blockSignals(False)
         self._select_device(self.device_combo.currentIndex())
 
+    def _list_selected(self, item, _previous) -> None:
+        if item is not None:
+            self.device_combo.setCurrentIndex(self.device_combo.findData(item.data(Qt.ItemDataRole.UserRole)))
+
+    def _refresh_lists(self) -> None:
+        selected = self.device_combo.currentData()
+        desired = {self.device_list: [], self.existing_list: []}
+        for item in self.devices:
+            if not item.requires_confirmation:
+                state, listing = tr("ใช้ฐานเดิม", "Keep existing baseline"), self.existing_list
+            else:
+                state = (tr("ยืนยันแล้ว", "Confirmed") if item.device.slot in self.confirmed_slots else
+                         tr("รอยืนยัน", "Awaiting confirmation") if self._can_confirm(item) else
+                         tr("ยังอ่านข้อมูลไม่ครบ", "Reading incomplete"))
+                listing = self.device_list
+            desired[listing].append((f"{item.device.name} · {state}", item.device.slot))
+        for listing in (self.device_list, self.existing_list):
+            listing.blockSignals(True)
+            present = [(listing.item(i).text(), listing.item(i).data(Qt.ItemDataRole.UserRole))
+                       for i in range(listing.count())]
+            # Arrow-key navigation must not replace the item emitting its
+            # currentItemChanged signal. Rebuild only when row content changes.
+            if present != desired[listing]:
+                listing.clear()
+                for text, slot in desired[listing]:
+                    row = QListWidgetItem(text)
+                    row.setData(Qt.ItemDataRole.UserRole, slot)
+                    listing.addItem(row)
+            current = next((i for i in range(listing.count())
+                            if listing.item(i).data(Qt.ItemDataRole.UserRole) == selected), -1)
+            listing.setCurrentRow(current)
+            listing.setFixedHeight(min(105, max(30, sum(listing.sizeHintForRow(i) for i in range(listing.count()))
+                                                + 2 * listing.frameWidth() + 4)))
+            listing.blockSignals(False)
+        self.device_list.setVisible(bool(self.device_list.count()))
+        self.existing_toggle.setVisible(bool(self.existing_list.count()))
+        self.existing_toggle.setText(tr("เครื่องที่ไม่ต้องยืนยัน", "Printers not requiring confirmation")
+                                     + f" ({self.existing_list.count()})")
+
     def _table(self, columns: int) -> QTableWidget:
         result = QTableWidget(0, columns)
         result.setObjectName("setup_device_table")
@@ -270,6 +395,10 @@ class MeterStep(QWidget):
             self.baseline_label.clear()
             self.empty_label.setText(tr("ยังไม่ได้เลือกเครื่องพิมพ์", "No printers selected"))
             self.empty_label.show()
+            self.device_total_value.setText("—")
+            self.program_total_value.setText("—")
+            self.read_time_label.clear()
+            self.auth_status_label.clear()
             self._update_next_hint()
             return
         item = self.devices[index]
@@ -278,13 +407,22 @@ class MeterStep(QWidget):
         total = _total(baseline)
         total_text = "—" if total is None else f"{total:,}"
         collected = baseline.collected_at if baseline else "—"
+        self.device_total_value.setText(total_text + tr(" หน้า", " pages") if total is not None else "—")
+        initial = item.requires_confirmation and item.baseline_operation == "initial" and self._can_confirm(item)
+        self.program_total_value.setText(tr("0 หน้า", "0 pages") if initial else
+            tr("คงยอดเดิม", "Retain previous usage") if not item.requires_confirmation or item.baseline_operation == "replacement" else "—")
+        self.read_time_label.setText(tr("เวลาอ่าน (กรุงเทพฯ): ", "Read at (Bangkok): ") + _read_time(baseline))
+        self.auth_status_label.setText(tr(
+            "อ่านมิเตอร์ได้ · ผลอ่านนี้ยังไม่ระบุสถานะ User Authentication / Account Track",
+            "Meter read received. User Authentication / Account Track status is not provided in this reading.",
+        ) if self._can_confirm(item) else "")
         self.identity_label.setText(
             f"IP {device.host} · Serial {device.serial or '—'} · Total Meter {total_text} · "
             + tr("เวลาอ่าน", "Read at") + f" {collected}"
         )
         self.baseline_label.setText(tr(
-            "ฐานใหม่ · ใช้ค่าที่อ่านได้เป็นจุดเริ่มนับ ยอดใช้งานเริ่มต้น 0 หน้า · Scan แยกจาก Total Meter",
-            "New baseline: usage starts at 0 pages from this reading. Scan is separate from Total Meter.",
+            "เมื่อยืนยันและบันทึก จะเริ่มนับการใช้งานจากค่านี้ · ไม่เปลี่ยนมิเตอร์จริงที่เครื่อง",
+            "After confirmation and saving, usage starts from this reading. The printer's physical meter is unchanged.",
         ) if item.requires_confirmation else tr(
             "ใช้ฐานเดิม · แสดงค่าเพื่อดูข้อมูล ไม่เปลี่ยนฐานมิเตอร์หรือประวัติของเครื่องนี้",
             "Existing baseline: values are for review only; this printer's baseline and history are unchanged.",
@@ -361,6 +499,7 @@ class MeterStep(QWidget):
         self.readiness_changed.emit(self.ready)
 
     def _update_next_hint(self) -> None:
+        self._refresh_lists()
         required = sum(item.requires_confirmation for item in self.devices)
         if not required:
             self.next_hint.setText(tr("เครื่องเดิมใช้ฐานเดิมทั้งหมด · ไม่ต้องยืนยันฐานใหม่",
@@ -371,7 +510,8 @@ class MeterStep(QWidget):
         else:
             self.next_hint.setText(tr("ยืนยันฐานใหม่แล้ว", "New baselines confirmed")
                                    + f" {len(self.confirmed_slots)}/{required} · "
-                                   + tr("เลือกตรวจและยืนยันทุกเครื่องที่ใช้ฐานใหม่", "Review and confirm each new baseline"))
+                                   + tr(f"เหลืออีก {required - len(self.confirmed_slots)} เครื่องก่อนไปหน้าราคา",
+                                        f"Confirm {required - len(self.confirmed_slots)} more before pricing"))
 
     def _show_source(self, row: int, column: int) -> None:
         if column != 2 or row not in self._source_rows:

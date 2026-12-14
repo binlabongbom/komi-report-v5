@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Literal
 
 from database import _open, get_billing_day, get_waste_paper_pct
+from services.billing_ledger import recorded_meter_charge
 from services.billing_periods import billing_month_range
 from services.daily_cache import DailyCacheStore
 from services.pricing import (
@@ -14,6 +15,25 @@ from services.pricing import (
     provisional_quantity_cost,
 )
 from services.usage import default_usage_groups
+
+
+@dataclass(frozen=True)
+class HeldUsageEvidence:
+    day: date
+    reason: str
+    observed_total: int | None
+
+
+def _observed_total(delta_json: str) -> int | None:
+    """Use only the explicit meter total, never infer it from partial counters."""
+    try:
+        deltas = json.loads(delta_json)
+    except (TypeError, ValueError):
+        return None
+    total = deltas.get("counter.total.total") if isinstance(deltas, dict) else None
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        return None
+    return total
 
 
 @dataclass(frozen=True)
@@ -76,6 +96,8 @@ class MonthlyUsage:
     print_available: bool = False
     copy_available: bool = False
     remarks: tuple[str, ...] = ()
+    held_evidence: tuple[HeldUsageEvidence, ...] = ()
+    recorded_category_cents: tuple[tuple[str, int, int], ...] = ()
 
 
 HistoryGranularity = Literal["daily", "weekly", "monthly", "quarterly", "yearly"]
@@ -254,6 +276,12 @@ def _date_bounds_sql(start, end, *, column="record_date"):
 def _load_ledger_days(slots: list[int], *, period_start=None, period_end=None) -> dict[int, _LedgerDay]:
     if not slots:
         return {}
+    with _open(commit=False) as conn:
+        rows = _ledger_rows(conn, slots, period_start, period_end)
+    return _summarize_ledger(rows, period_start, period_end)
+
+
+def _ledger_rows(conn, slots, period_start, period_end):
     placeholders = ",".join("?" for _ in slots)
     scope, parameters = "", list(slots)
     if period_start is not None or period_end is not None:
@@ -264,17 +292,19 @@ def _load_ledger_days(slots: list[int], *, period_start=None, period_end=None) -
             SELECT source_daily_record_id FROM billing_ledger
             WHERE device_slot IN ({placeholders}) {bounds})"""
         parameters.extend([*slots, *dates])
-    with _open(commit=False) as conn:
-        rows = conn.execute(
-            f"""SELECT id,entry_kind,source_daily_record_id,device_slot,record_date,
-                       period_start,period_end,billing_day,
-                       delta_json,gross_cents,net_cents,device_identity,device_name_snapshot,
-                       device_serial_snapshot,hold_reason,attestation_json
-                FROM billing_ledger
-                WHERE device_slot IN ({placeholders}) AND source_daily_record_id IS NOT NULL {scope}
-                ORDER BY id""",
-            parameters,
-        ).fetchall()
+    return conn.execute(
+        f"""SELECT id,entry_kind,source_daily_record_id,device_slot,record_date,
+                   period_start,period_end,billing_day,
+                   delta_json,gross_cents,net_cents,device_identity,device_name_snapshot,
+                   device_serial_snapshot,hold_reason,attestation_json
+            FROM billing_ledger
+            WHERE device_slot IN ({placeholders}) AND source_daily_record_id IS NOT NULL {scope}
+            ORDER BY id""",
+        parameters,
+    ).fetchall()
+
+
+def _summarize_ledger(rows, period_start, period_end) -> dict[int, _LedgerDay]:
     accumulated: dict[int, dict] = {}
     for (
         _entry_id,
@@ -377,28 +407,31 @@ def load_usage_history(
     billing_day = get_billing_day()
     buckets: dict[tuple[int, str, date, date], dict] = {}
     finalized: set[tuple[int, date]] = set()
-    ledger_days = _load_ledger_days(slots, period_start=period_start, period_end=period_end)
     posted_values = {}
 
     if slots:
         placeholders = ",".join("?" for _ in slots)
         bounds, dates = _date_bounds_sql(period_start, period_end, column="d.record_date")
         parameters = [*slots, *dates]
-        ledger_guard = ""
-        if bounded:
-            # A moved operational row remains represented by its frozen ledger
-            # day, even when that day lies outside this selection.
-            ledger_guard = f""" AND d.id NOT IN (SELECT source_daily_record_id FROM billing_ledger
-                WHERE source_daily_record_id IS NOT NULL AND device_slot IN ({placeholders}))"""
-            parameters.extend(slots)
+        # Skip ledger-backed payloads in SQLite, including unbounded reports.
+        # Their source_json can contain years of redundant counter snapshots.
+        ledger_guard = f""" AND d.id NOT IN (SELECT source_daily_record_id FROM billing_ledger
+            WHERE source_daily_record_id IS NOT NULL AND device_slot IN ({placeholders}))"""
+        parameters.extend(slots)
         with _open(commit=False) as conn:
+            # One SQLite snapshot prevents a concurrent posting falling
+            # between the ledger read and the daily-record exclusion.
+            conn.execute("BEGIN")
+            ledger_rows = _ledger_rows(conn, slots, period_start, period_end)
             rows = conn.execute(
-                f"""SELECT id,device_slot,record_date,incomplete,source_json
+                f"""SELECT id,device_slot,record_date,incomplete,source_json,delta_json
                     FROM daily_meter_records d WHERE device_slot IN ({placeholders}) {bounds} {ledger_guard}
                     ORDER BY record_date""",
                 parameters,
             ).fetchall()
+        ledger_days = _summarize_ledger(ledger_rows, period_start, period_end)
     else:
+        ledger_days = {}
         rows = []
 
     def bucket_for(
@@ -422,31 +455,39 @@ def load_usage_history(
                 "days": 0,
                 "incomplete": 0,
                 "held": 0,
+                "held_evidence": [],
                 "remarks": set(),
+                "recorded_category_cents": (),
                 "device_name_snapshot": device_name,
                 "device_serial_snapshot": device_serial,
             },
         )
 
-    def add_day(slot: int, day: date, deltas: dict, incomplete: bool, ledger: _LedgerDay) -> None:
-        start, end = _ledger_period_range(day, ledger, granularity)
-        bucket = bucket_for(
-            slot,
-            (
-                ledger.device_identity,
-                ledger.device_name_snapshot,
-                ledger.device_serial_snapshot,
-            ),
-            start,
-            end,
-        )
+    def add_usage(bucket: dict, deltas: dict, gross_cents: int, net_cents: int) -> None:
         for key, value in deltas.items():
             bucket["counters"][key] = bucket["counters"].get(key, 0.0) + max(0.0, float(value))
-        bucket["gross_cents"] += ledger.gross_cents
-        bucket["net_cents"] += ledger.net_cents
+        bucket["gross_cents"] += gross_cents
+        bucket["net_cents"] += net_cents
         bucket["days"] += 1
+
+    def add_day(slot: int, day: date, deltas: dict, incomplete: bool, ledger: _LedgerDay) -> None:
+        start, end = _ledger_period_range(day, ledger, granularity)
+        bucket = bucket_for(slot, (ledger.device_identity, ledger.device_name_snapshot,
+                                   ledger.device_serial_snapshot), start, end)
+        add_usage(bucket, deltas, ledger.gross_cents, ledger.net_cents)
         bucket["incomplete"] += int(incomplete)
         bucket["remarks"].update(ledger.remarks)
+
+    def add_recorded(slot: int, day: date, deltas: dict, identity: tuple, charge: dict) -> None:
+        start, end = history_period_range(day, charge["billing_day"], granularity)
+        bucket = bucket_for(slot, identity, start, end)
+        add_usage(bucket, deltas, charge["gross_cents"], charge["net_cents"])
+        if granularity == "daily":
+            audit = charge["quantity_pricing"]
+            bucket["recorded_category_cents"] = tuple(
+                (category, int(quantity) * charge["price_cents"][category], audit["category_net_cents"][category])
+                for category, quantity in audit["raw_category_pages"].items()
+            )
 
     def add_provisional(
         slot: int,
@@ -476,6 +517,8 @@ def load_usage_history(
         ledger: _LedgerDay | None = None,
         *,
         source_json: str = "{}",
+        delta_json: str = "{}",
+        reason: str = "not_posted",
         identity: tuple[str, str, str] | None = None,
     ) -> None:
         start, end = (
@@ -493,8 +536,13 @@ def load_usage_history(
             else identity or _source_identity(source_json, slot)
         )
         bucket = bucket_for(slot, snapshot, start, end)
-        bucket["held"] += 1
+        bucket["held"] += int(reason != "pending_rollover")
         bucket["incomplete"] += int(incomplete)
+        # Reversals are intentional removals, not unposted usage to display.
+        evidence = ledger.delta_json if ledger is not None and ledger.latest_kind == "hold" else delta_json
+        bucket["held_evidence"].append(
+            HeldUsageEvidence(day, (ledger.hold_reason if ledger else None) or reason, _observed_total(evidence))
+        )
 
     # Ledger is the canonical reporting source.  A posted/replaced day remains
     # reportable even if its mutable operational daily row is later changed or
@@ -510,20 +558,20 @@ def load_usage_history(
                     raise TypeError("ledger delta is not an object")
                 deltas = {key: float(value) for key, value in raw_deltas.items()}
             except (TypeError, ValueError, json.JSONDecodeError):
-                hold_day(slot, day, incomplete, ledger)
+                hold_day(slot, day, incomplete, ledger, reason="invalid_ledger_delta")
             else:
                 add_day(slot, day, deltas, incomplete, ledger)
                 for field, amount in deltas.items():
                     posted_values[slot, day, field] = posted_values.get((slot, day, field), 0.0) + amount
         else:
-            hold_day(slot, day, incomplete, ledger)
+            hold_day(slot, day, incomplete, ledger, reason=ledger.latest_kind)
         finalized.add((slot, day))
 
-    for record_id, slot, record_date, incomplete, source_json in rows:
+    for record_id, slot, record_date, incomplete, source_json, delta_json in rows:
         if int(record_id) in ledger_days:
             continue
         day = date.fromisoformat(record_date)
-        hold_day(slot, day, bool(incomplete), source_json=source_json)
+        hold_day(slot, day, bool(incomplete), source_json=source_json, delta_json=delta_json)
         finalized.add((slot, day))
 
     closed_days = _closed_usage_days(slots) if bounded else set(finalized)
@@ -547,9 +595,10 @@ def load_usage_history(
                 # Keep the overlap boundary but do not price or display an
                 # out-of-range provisional cache day.
                 continue
-            # Safe current-day evidence is visible as provisional usage/cost,
-            # but remains outside the append-only Billing Ledger until rollover.
-            if _cache_meter_is_safe(state):
+            charge = recorded_meter_charge(state)
+            if charge is not None:
+                add_recorded(slot, current, state["delta"], _identity_snapshot(state, slot), charge)
+            elif _cache_meter_is_safe(state):
                 add_provisional(
                     slot,
                     current,
@@ -561,6 +610,8 @@ def load_usage_history(
                     slot,
                     current,
                     False,
+                    delta_json=json.dumps(state["delta"]),
+                    reason="unverified_current_read",
                     identity=_identity_snapshot(state, slot),
                 )
 
@@ -568,6 +619,7 @@ def load_usage_history(
     # collected locally. It remains explicitly provisional until accounting
     # reconciliation creates an original/reviewed ledger entry. A gap spanning
     # an existing closed day cannot add a second allocation on an empty day.
+    from services.shared_billing import recorded_shared_meter_charge
     from services.shared_report_history import load_shared_counter_days
     from services.web_evidence_report import review_labels
     with _open(commit=False) as conn:
@@ -583,11 +635,15 @@ def load_usage_history(
                 bucket['remarks'].add('พบหลักฐาน Web เพิ่มในช่วงรายงานที่ปิดแล้ว กรุณาตรวจฉบับแก้ไขก่อนเปลี่ยนยอดเดิม')
             continue
         shared_days.setdefault((row.slot, row.epoch_id, row.day), []).append(row)
-    for (slot, epoch, day), values in shared_days.items():
+    for (slot, _epoch, day), values in shared_days.items():
         if not any(r.delta for r in values):
             continue  # An absolute opening meter is a reference, not a usage row.
         first = values[0]
         deltas = {r.field: float(r.delta) for r in values}
+        charge = recorded_shared_meter_charge(cache_store.load(slot, day) or {}, values, day)
+        if charge is not None:
+            add_recorded(slot, day, deltas, (f"serial:{first.serial}", first.metadata["printer_name"], first.serial), charge)
+            continue
         flags = {flag for r in values for flag in r.issues}
         if not all(r.billing_safe for r in values):
             flags.add('shared_evidence_not_reconciled')
@@ -612,10 +668,50 @@ def load_usage_history(
         if any(r.estimated for r in values):
             bucket['remarks'].add('ค่าเฉลี่ยประมาณการเฉพาะวันที่ไม่มีข้อมูล Web')
 
+    # Historical cache evidence is read-only and kept outside all totals/exports.
+    # Limit the exact date lookup so callbacks never scan an arbitrary cache tree.
+    if not graph and isinstance(cache_store, DailyCacheStore) and slots and cache_store.root.is_dir():
+        oldest = max(period_start or date.min, current - timedelta(days=31))
+        newest = min(period_end or date.max, current - timedelta(days=1))
+        if oldest <= newest:
+            placeholders = ", ".join("?" for _ in slots)
+            with _open(commit=False) as conn:
+                identities = {
+                    int(slot): {"serial": serial}
+                    for slot, serial in conn.execute(
+                        f"SELECT slot,serial FROM devices WHERE slot IN ({placeholders})", slots)
+                    if serial
+                }
+                # Exclude mutable local days even if a frozen ledger has moved.
+                local_closed = {
+                    (int(slot), date.fromisoformat(day)) for slot, day in conn.execute(
+                        f"SELECT device_slot,record_date FROM daily_meter_records "
+                        f"WHERE device_slot IN ({placeholders}) AND record_date BETWEEN ? AND ?",
+                        (*slots, oldest.isoformat(), newest.isoformat()),
+                    )
+                }
+                shared_covered = {(row.slot, day) for row in shared for day in row.covered_days}
+                occupied = finalized | local_closed | shared_covered
+                for slot, identity in identities.items():
+                    for offset in range((newest - oldest).days + 1):
+                        day = oldest + timedelta(days=offset)
+                        if (slot, day) in occupied:
+                            continue
+                        state = cache_store.read_pending_review(slot, day, identity=identity)
+                        if not state or not _cache_meter_is_safe(state):
+                            continue
+                        if state.get("finalization_conflict") or group_epoch_covers_day(conn, slot, day):
+                            continue
+                        total = state["delta"].get("counter.total.total")
+                        if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+                            continue
+                        hold_day(slot, day, False, identity=_identity_snapshot(state, slot),
+                                 delta_json=json.dumps({"counter.total.total": total}), reason="pending_rollover")
+
     result: list[MonthlyUsage] = []
     for (slot, device_identity, start, end), bucket in buckets.items():
-        groups = default_usage_groups(bucket["counters"])
-        provisional_groups = default_usage_groups(bucket["provisional_counters"])
+        groups = default_usage_groups(bucket["counters"]) if bucket["counters"] else {}
+        provisional_groups = default_usage_groups(bucket["provisional_counters"]) if bucket["provisional_counters"] else {}
         print_labels = (
             "A3 Color (Print)", "A4 Color (Print)",
             "A3 B&W (Print)", "A4 B&W (Print)", "Other size (Print)",
@@ -698,6 +794,8 @@ def load_usage_history(
                 day_count=bucket["days"],
                 incomplete_days=bucket["incomplete"],
                 held_days=bucket["held"],
+                held_evidence=tuple(bucket["held_evidence"]),
+                recorded_category_cents=bucket["recorded_category_cents"],
                 remarks=tuple(sorted(bucket["remarks"])),
                 device_identity=device_identity,
                 device_name_snapshot=bucket["device_name_snapshot"],

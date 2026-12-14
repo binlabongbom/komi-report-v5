@@ -15,18 +15,20 @@
 #   PARSER_REGISTRY             — list ของ parser ทั้งหมด (เพิ่มได้ในอนาคต)
 # ═══════════════════════════════════════════════════════════
 
+import json as _json
+import re as _re
+from pathlib import Path as _Path
+
 from parser_profiles import (
     COLS_ACCOUNT,
     COLS_PRODUCTION,
     COLS_SUMMARY,
     COLS_SUMMARY_COMPACT,
-    PARSER_REGISTRY as PARSER_REGISTRY,
     find_matching_profile,
 )
-
-import json as _json
-import re as _re
-from pathlib import Path as _Path
+from parser_profiles import (
+    PARSER_REGISTRY as PARSER_REGISTRY,
+)
 
 _USER_PROFILES_JSON = _Path.home() / "konica_parser_user_profiles.json"
 
@@ -162,7 +164,8 @@ def _parse_from_user_profile(lines: list, machine: str, serial: str,
                 "print_a3_bw":    _sum_cols(r, col_map.get("print_a3_bw",    COLS_ACCOUNT.get("print_a3_bw"))),
             })
 
-        s = lambda k: sum(a.get(k, 0) for a in accs)
+        def s(k):
+            return sum(a.get(k, 0) for a in accs)
         s_copy_c   = s("copy_color")    + s("copy_a3_color")
         s_copy_bw  = s("copy_bw")       + s("copy_a3_bw")
         s_print_c  = s("print_color")   + s("print_a3_color")
@@ -452,7 +455,8 @@ def _parse_summary(lines: list, machine: str, serial: str, date_s: str) -> dict:
     if not dr:
         raise ValueError("ไม่พบแถวข้อมูลใน Summary mode")
 
-    g = lambda i: _gi(dr, i)
+    def g(i):
+        return _gi(dr, i)
     num_cols = len(dr)
 
     # ─── Press compact format (25-35 cols) ─────────────────────────────
@@ -617,7 +621,8 @@ def _parse_production(lines: list, machine: str, serial: str, date_s: str) -> di
     if not dr:
         raise ValueError("ไม่พบแถวข้อมูลใน Production mode")
 
-    g = lambda i: _gi(dr, i)
+    def g(i):
+        return _gi(dr, i)
     num_cols = len(dr)
     c = COLS_PRODUCTION
 
@@ -825,7 +830,8 @@ def _parse_account(lines: list, machine: str, serial: str, date_s: str) -> dict:
         "bw_a3":    _gi(r, c["bw_a3"])    if len(r) > c["bw_a3"]    else 0,
     } for r in drs]
 
-    s = lambda k: sum(a.get(k, 0) for a in accs)
+    def s(k):
+        return sum(a.get(k, 0) for a in accs)
 
     return {
         "mode":          "account",

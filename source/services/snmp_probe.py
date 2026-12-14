@@ -77,6 +77,9 @@ class SnmpTotalProbe:
     INPUT_NAME_ROOT = "1.3.6.1.2.1.43.8.2.1.13"
     ALERT_DESCRIPTION_ROOT = "1.3.6.1.2.1.43.18.1.1.8"
     PRIMARY_TOTAL_OID = f"{MARKER_LIFE_ROOT}.1.1"
+    _PAPER_EMPTY_ALERTS = ("paper empty", "out of paper", "no paper", "paper out", "tray empty")
+    _PAPER_LOW_ALERTS = ("low paper", "paper low", "paper near empty")
+    _PAPER_ALERT_TRAY = re.compile(r"\b(?:(bypass)(?:\s*tray)?|(?:tray|cassette|drawer)\s*(\d{1,3}))\b", re.I)
     MODEL_OID = f"{MODEL_ROOT}.1"
     SERIAL_OID = f"{SERIAL_ROOT}.1"
     PRIVATE_TOTAL_OIDS = tuple(
@@ -218,15 +221,63 @@ class SnmpTotalProbe:
             )
         return tuple(trays)
 
-    @staticmethod
+    @classmethod
+    def cached_paper_trays(cls, paper: object) -> tuple[PaperTrayStatus, ...]:
+        """Restore raw Printer-MIB tray readings from a status snapshot."""
+        if not isinstance(paper, list):
+            return ()
+        return tuple(
+            PaperTrayStatus(
+                str(item.get("name") or "Tray"),
+                cls._integer(item.get("level")),
+                cls._integer(item.get("capacity")),
+                cls._integer(item.get("status")),
+                cls._integer(item.get("input_index")),
+            )
+            for item in paper if isinstance(item, dict)
+        )
+
+    @classmethod
+    def paper_tray_name(cls, description: str) -> str | None:
+        match = cls._PAPER_ALERT_TRAY.search(description)
+        if match is None:
+            return None
+        return "Bypass Tray" if match[1] else f"Tray {int(match[2])}"
+
+    @classmethod
+    def paper_tray_issues(
+        cls, trays: tuple[PaperTrayStatus, ...], alerts: tuple[str, ...] = (),
+    ) -> tuple[tuple[str, str], ...]:
+        """Identify trays from measured levels and named printer alerts."""
+        issues: dict[str, str] = {}
+        for tray in trays:
+            name = cls.paper_tray_name(tray.name) or tray.name
+            if tray.level == 0 and (tray.capacity is None or tray.capacity > 0):
+                issues[name] = "empty"
+            elif tray.level is not None and tray.capacity is not None and 0 < tray.level * 10 <= tray.capacity:
+                issues[name] = "low"
+            elif tray.status == 6:
+                issues[name] = "unavailable"
+        for alert in alerts:
+            name = cls.paper_tray_name(alert)
+            if name is None:
+                continue
+            message = alert.casefold()
+            if any(token in message for token in cls._PAPER_EMPTY_ALERTS):
+                issues[name] = "empty"
+            elif issues.get(name) != "empty" and any(token in message for token in cls._PAPER_LOW_ALERTS):
+                issues[name] = "low"
+        return tuple(issues.items())
+
+    @classmethod
     def summarize_paper(
-        trays: tuple[PaperTrayStatus, ...], alerts: tuple[str, ...] = ()
+        cls, trays: tuple[PaperTrayStatus, ...], alerts: tuple[str, ...] = ()
     ) -> PaperAvailability:
         """Return a fail-safe state for the card without guessing device-specific alerts."""
         explicit_alerts = tuple(
             alert
             for alert in alerts
-            if any(token in alert.casefold() for token in ("paper empty", "out of paper", "no paper", "paper out", "tray empty"))
+            if any(token in alert.casefold() for token in cls._PAPER_EMPTY_ALERTS)
         )
         empty = tuple(
             tray.name

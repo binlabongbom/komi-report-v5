@@ -1,15 +1,26 @@
 """Counter review UI, separate from the settings/report monolith."""
-from ui.styles import text as text_styles
-from ui.review_components import field_label
-
-from datetime import datetime
-import sqlite3
 import socket
+import sqlite3
+from datetime import datetime
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QFormLayout, QLabel,
-                            QComboBox, QLineEdit, QCheckBox, QDialogButtonBox, QPushButton)
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
 from i18n import tr
+from ui.review_components import field_label
+from ui.styles import text as text_styles
+from ui.styles.reports import LEGACY_FILTER_INPUTS
+from widgets import ChevronComboBox, btn
 
 
 def plain(text):
@@ -109,22 +120,29 @@ class CounterReviewPanel(QWidget):
         self._dialog = None
         layout = QVBoxLayout(self)
         layout.addWidget(plain(tr("ตรวจสอบมิเตอร์ที่ลดลงก่อนเริ่มนับต่อ", "Review falling counters before resuming usage")))
-        self.items = QComboBox()
+        controls = QHBoxLayout()
+        self.items = ChevronComboBox()
+        self.items.setStyleSheet(LEGACY_FILTER_INPUTS)
+        self.items.setPlaceholderText(tr("ไม่มีรายการรอตรวจสอบ", "No pending reviews"))
         self.items.setAccessibleName(tr("รายการมิเตอร์รอตรวจสอบ", "Counters awaiting review"))
-        layout.addWidget(self.items)
-        self.open_button = QPushButton(tr("ตรวจสอบและยืนยัน", "Review and confirm"))
+        controls.addWidget(self.items, 1)
+        self.open_button = btn(tr("ตรวจสอบและยืนยัน", "Review and confirm"), "primary")
         self.open_button.clicked.connect(self.open_review)
-        layout.addWidget(self.open_button)
-        refresh = QPushButton(tr("รีเฟรช", "Refresh"))
+        controls.addWidget(self.open_button)
+        refresh = btn(tr("รีเฟรช", "Refresh"), "outline")
         refresh.clicked.connect(self.refresh)
-        layout.addWidget(refresh)
-        self.evidence_button = QPushButton(tr("ประวัติ Web และช่วงขาดการอ่าน", "Web history and missing intervals"))
+        controls.addWidget(refresh)
+        layout.addLayout(controls)
+        evidence_actions = QHBoxLayout()
+        self.evidence_button = btn(tr("ประวัติ Web และช่วงขาดการอ่าน", "Web history and missing intervals"), "outline")
         self.evidence_button.clicked.connect(self.open_evidence)
-        layout.addWidget(self.evidence_button)
+        evidence_actions.addWidget(self.evidence_button)
         self._evidence_dialog = None
-        self.slot_baseline_button = QPushButton(tr("ตรวจฐานมิเตอร์ของ Slot", "Review slot meter baseline"))
+        self.slot_baseline_button = btn(tr("ตรวจฐานมิเตอร์ของ Slot", "Review slot meter baseline"), "outline")
         self.slot_baseline_button.clicked.connect(self.open_slot_baseline)
-        layout.addWidget(self.slot_baseline_button)
+        evidence_actions.addWidget(self.slot_baseline_button)
+        evidence_actions.addStretch()
+        layout.addLayout(evidence_actions)
         self._slot_baseline_dialog = None
         self.message = plain("")
         layout.addWidget(self.message)
@@ -181,6 +199,7 @@ class CounterReviewPanel(QWidget):
         if index >= 0:
             self.items.setCurrentIndex(index)
         self.open_button.setEnabled(self.items.count() > 0)
+        self.items.setEnabled(self.items.count() > 0)
         self.message.setText("" if self.items.count() else tr("ไม่มีรายการรอตรวจสอบในข้อมูลวันนี้", "No pending reviews in today's data"))
 
     def open_review(self):

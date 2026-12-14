@@ -53,11 +53,12 @@ def load_or_create_installation_identity(
     installation_id: str,
     *,
     create_if_missing: bool = True,
+    key_reference: str | None = None,
 ) -> InstallationIdentity:
     candidate = installation_id.strip()
     if not candidate:
         raise ValueError("installation_id is required")
-    reference = installation_private_key_reference(candidate)
+    reference = key_reference or installation_private_key_reference(candidate)
     stored = vault.load(reference)
     if stored:
         try:

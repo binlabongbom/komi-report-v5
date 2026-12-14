@@ -1,17 +1,25 @@
 """Explicit review before creating local immutable Web allocation corrections."""
-from ui.review_components import field_label
-
-from ui.resource_cleanup import close_executor_with
-from concurrent.futures import ThreadPoolExecutor
 import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QPushButton, QLineEdit, QTableWidget,
-                            QTableWidgetItem, QAbstractItemView, QDialogButtonBox)
-from services.billing_web_amendment import BillingWebAmendmentService
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
 from i18n import tr
+from services.billing_web_amendment import BillingWebAmendmentService
 from ui.counter_review import plain
+from ui.resource_cleanup import close_executor_with
+from ui.review_components import field_label
 
 
 class BillingWebAmendmentDialog(QDialog):

@@ -7,14 +7,14 @@ Each authority process uses a fresh boot ID; monotonic leases never survive a
 restart. Partitioned authorities can both read; immutable Web evidence converges
 later by the counter rules, not by summing their observations.
 """
-from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass
-from datetime import datetime, UTC
 import json
 import math
 import sqlite3
-from time import monotonic
 import uuid
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from time import monotonic
 
 from database import get_db_path
 

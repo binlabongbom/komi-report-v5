@@ -4,16 +4,18 @@ import json
 import os
 import uuid
 from collections import namedtuple
-from functools import lru_cache
 from dataclasses import dataclass, fields
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 from database import _open, get_billing_day, get_cfg, get_db_path
 from komi_snmp_profiler.models import MeterReading, WebCounterValue
 from komi_snmp_profiler.subject_identity import prefer_subject_name, subject_name_is_placeholder
 from services.billing_periods import billing_month_range
+from services.counter_evidence import require_consistent_counters
 from services.daily_cache import DailyCacheStore
+from services.observation_time import compare_observation_time, observation_stamp
 
 
 def _timestamp(value: str) -> float:
@@ -134,6 +136,7 @@ class SubjectPeriodUsage:
     device_name_snapshot: str = ""
     device_serial_snapshot: str = ""
     name_observed_on: date | None = None
+    observed_days: tuple[date, ...] | None = None
 
     @property
     def needs_review(self) -> bool:
@@ -153,7 +156,7 @@ def _number(value: int | float) -> float:
 def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
     """Return exact User/Account total counters without estimating size or color."""
 
-    grouped: dict[tuple[str, str, str], list[WebCounterValue]] = {}
+    grouped: dict[tuple[str, str], list[WebCounterValue]] = {}
     for counter in reading.counters:
         subject_type = (counter.subject_type or "").strip().lower()
         if subject_type not in {"user", "track", "account"}:
@@ -164,10 +167,10 @@ def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
         raw_id = (counter.subject_id or "").strip()
         name = str(counter.subject_name or "").strip() or raw_id or "Unknown"
         subject_id = raw_id or f"name:{name.casefold()}"
-        grouped.setdefault((subject_type, subject_id, name), []).append(counter)
+        grouped.setdefault((subject_type, subject_id), []).append(counter)
 
     result: list[SubjectCounter] = []
-    for (subject_type, subject_id, name), counters in sorted(grouped.items()):
+    for (subject_type, subject_id), counters in sorted(grouped.items()):
         values = {_number(counter.count) for counter in counters}
         warnings: list[str] = []
         if subject_id.startswith("name:"):
@@ -175,6 +178,11 @@ def extract_subject_totals(reading: MeterReading) -> tuple[SubjectCounter, ...]:
         if len(values) > 1:
             warnings.append("conflicting_total_fields")
         selected = counters[-1]
+        name = ""
+        # Keep the prior preference for genuine names over numeric aliases,
+        # with the same sorted-name tie order used by the old grouped loop.
+        for candidate in sorted({str(item.subject_name or "").strip() or subject_id for item in counters}):
+            name = prefer_subject_name(subject_id, name, candidate)
         result.append(
             SubjectCounter(
                 subject_type=subject_type,
@@ -205,16 +213,16 @@ class SubjectDailyCacheStore:
         return json.loads(path.read_text(encoding="utf-8"))
 
     @staticmethod
-    def _previous_total(slot: int, subject_type: str, subject_id: str, day: date) -> tuple[float | None, dict, dict | None]:
+    def _previous_total(slot: int, subject_type: str, subject_id: str, day: date) -> tuple[float | None, dict, dict | None, date | None]:
         with _open(commit=False) as conn:
             row = conn.execute(
-                """SELECT closing_total,source_json FROM daily_subject_records
+                """SELECT closing_total,source_json,record_date FROM daily_subject_records
                    WHERE device_slot=? AND subject_type=? AND subject_id=? AND record_date<?
                    ORDER BY record_date DESC LIMIT 1""",
                 (slot, subject_type, subject_id, day.isoformat()),
             ).fetchone()
         if row is None:
-            return None, {}, None
+            return None, {}, None, None
         try:
             source = json.loads(row[1])
         except (TypeError, json.JSONDecodeError):
@@ -223,9 +231,10 @@ class SubjectDailyCacheStore:
         review = source.get("counter_review") if isinstance(source, dict) else None
         if isinstance(source, dict) and not review and source.get("resets") and not source.get("counter_resolutions"):
             review = {**source["resets"][-1], "reason": "legacy_reset_requires_review"}
-        return float(row[0]), identity if isinstance(identity, dict) else {}, review
+        return float(row[0]), identity if isinstance(identity, dict) else {}, review, date.fromisoformat(row[2])
 
     def update_reading(self, slot: int, reading: MeterReading, *, at: datetime | None = None) -> dict:
+        require_consistent_counters(reading)
         stamp = at or datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00")).astimezone()
         with DailyCacheStore._path_lock(self.path(slot, stamp.date())):
             return self._update_reading(slot, reading, at=stamp)
@@ -269,13 +278,11 @@ class SubjectDailyCacheStore:
                 item["counter_review"] = {**item["resets"][-1], "reason": "legacy_reset_requires_review"}
                 item["warnings"] = sorted(set(item.get("warnings", ())) | {"counter_baseline_review"})
         counters = extract_subject_totals(reading)
-        incoming_stamp = stamp.isoformat(timespec="seconds")
+        incoming_stamp = observation_stamp(stamp)
         previous_stamp = state.get("last_success")
         if loaded is not None and previous_stamp:
             try:
-                ordering = (_timestamp(incoming_stamp) > _timestamp(previous_stamp)) - (
-                    _timestamp(incoming_stamp) < _timestamp(previous_stamp)
-                )
+                ordering = compare_observation_time(stamp, previous_stamp)
             except (TypeError, ValueError):
                 ordering = -1
             same_values = all(
@@ -305,7 +312,7 @@ class SubjectDailyCacheStore:
         for counter in counters:
             item = subjects.get(counter.identity_key)
             if item is None:
-                previous_total, previous_identity, previous_review = self._previous_total(
+                previous_total, previous_identity, previous_review, previous_day = self._previous_total(
                     slot, counter.subject_type, counter.subject_id, day
                 )
                 has_baseline = previous_total is not None and _identity_matches(previous_identity, current_identity)
@@ -331,6 +338,9 @@ class SubjectDailyCacheStore:
                     "source": reading.source,
                     "warnings": warnings,
                 }
+                if has_baseline and previous_day and (day - previous_day).days > 1:
+                    item["opening_before_gap"] = previous_day.isoformat()
+                    warnings.append("unobserved_interval")
                 subjects[counter.identity_key] = item
                 if has_baseline and previous_review:
                     item["counter_review"] = previous_review
@@ -392,7 +402,7 @@ class SubjectDailyCacheStore:
                 int(item.get("sample_count", 0)),
                 item.get("first_success"),
                 item.get("last_success"),
-                int(incomplete),
+                int(bool(incomplete or item.get("opening_before_gap"))),
                 tuple(item.get("warnings", ())),
             )
             for item in state.get("subjects", {}).values()
@@ -441,13 +451,14 @@ class SubjectDailyCacheStore:
                         int(item.get("sample_count", 0)),
                         item.get("first_success"),
                         item.get("last_success"),
-                        int(incomplete),
+                        int(bool(incomplete or item.get("opening_before_gap"))),
                         json.dumps(warnings, ensure_ascii=False),
                         json.dumps(
                             {
                                 "canonical_field": item.get("canonical_field"),
                                 "source_path": item.get("source_path"),
                                 "source": item.get("source"),
+                                "opening_before_gap": item.get("opening_before_gap"),
                                 "device_identity": state.get("device_identity", {}),
                                 "resets": item.get("resets", []),
                                 "counter_review": item.get("counter_review"),
@@ -522,11 +533,12 @@ class SubjectDailyCacheStore:
             self._atomic_write(self.path(slot, day), state)
             return resolution
 
-    def finalize_before(self, today: date) -> tuple[SubjectDailyRecord, ...]:
+    def finalize_before(self, today: date, *, only_slot: int | None = None) -> tuple[SubjectDailyRecord, ...]:
         records: list[SubjectDailyRecord] = []
         if not self.root.exists():
             return ()
-        for path in self.root.glob("device-*/*.json"):
+        pattern = "device-*/*.json" if only_slot is None else f"device-{only_slot + 1}/*.json"
+        for path in sorted(self.root.glob(pattern)):
             try:
                 state = json.loads(path.read_text(encoding="utf-8"))
                 day = date.fromisoformat(state["record_date"])
@@ -578,7 +590,7 @@ def _daily_record_from_cache(
         sample_count=int(item.get("sample_count", 0)),
         first_success=item.get("first_success"),
         last_success=item.get("last_success"),
-        incomplete=incomplete,
+        incomplete=bool(incomplete or item.get("opening_before_gap")),
         warnings=tuple(item.get("warnings", ())),
         device_identity=device_identity,
         device_name_snapshot=device_name,
@@ -669,18 +681,24 @@ def load_subject_history(
             archived = ()
             if period_start is None and period_end is None:
                 archived_buckets = archive.subject_summaries(conn, slots, only_period=only_period, only_periods=only_periods)
-            else:
+            # Older summaries lack daily attribution. Recover those dates from
+            # their original records, applying the same revisions as a custom range.
+            read_archive_details = period_start is not None or period_end is not None or any(
+                "observed_days" not in bucket for bucket in archived_buckets.values()
+            )
+            if read_archive_details:
+                archived_buckets = {}
                 archived = archive.details(conn, "subject", slots, start=source_start, end=source_end)
             from services.report_detail_amendment import iter_effective_rows
             if incremental:
                 from services.report_day_projection import iter_projected_days
                 projected = iter_projected_days(conn, 'subject', query, arguments, SUBJECT_COLUMNS,
                     _subject_day_from_row, archived, slots, start=source_start, end=source_end,
-                    include_revisions=period_start is not None or period_end is not None)
+                    include_revisions=read_archive_details)
             else:
                 effective_rows = iter_effective_rows(conn, 'subject', conn.execute(query, arguments),
                     SUBJECT_COLUMNS, archived, slots, start=source_start, end=source_end,
-                    include_revisions=period_start is not None or period_end is not None)
+                    include_revisions=read_archive_details)
                 projected = ((_subject_day_from_row(row), period) for row, period in effective_rows)
             for record, archived_period in projected:
                 period = frozen_periods.get((record.device_slot, record.record_date))
@@ -850,7 +868,10 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
                 "latest_at": record.last_success,
                 "warnings": set(),
                 "latest_date": record.record_date,
+                "observed_days": [],
             }
+        if "observed_days" in bucket:
+            bucket["observed_days"].append(record.record_date.isoformat())
         bucket["period_usage"] += record.delta_total
         bucket["reset_count"] += record.reset_count
         bucket["missing_baseline_days"] += int(record.missing_baseline)
@@ -886,6 +907,8 @@ def subject_period_results(buckets):
             sample_count=bucket["sample_count"],
             latest_at=bucket["latest_at"],
             warnings=tuple(sorted(bucket["warnings"])),
+            observed_days=(tuple(date.fromisoformat(day) for day in sorted(set(bucket["observed_days"])))
+                           if "observed_days" in bucket else None),
             device_identity=device_identity,
             device_name_snapshot=bucket["device_name_snapshot"],
             device_serial_snapshot=bucket["device_serial_snapshot"],

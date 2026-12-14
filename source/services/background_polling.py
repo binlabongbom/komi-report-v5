@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import logging
+import sqlite3
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import date, datetime, time, timedelta
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 from time import monotonic
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
@@ -14,19 +17,22 @@ from komi_snmp_profiler.connectors import (
     WebConnectionUnsupportedError,
 )
 from komi_snmp_profiler.meter import MeterReader
+from services import collector_activation
+from services.activity_timeline import record_event
+from services.computer_names import local_computer_name
 from services.daily_cache import DailyCacheStore
 from services.device_config import DatabaseCredentialStore, DeviceConfig, DeviceConfigRepository
 from services.live_meter_service import meter_reading_to_report
+from services.observation_time import compare_observation_time, observation_stamp
 from services.parser_mapping import apply_parser_mapping_overrides
 from services.pipeline_log import pipeline_log
-from services.computer_names import local_computer_name
-from services.polling import DevicePollState, PollingPolicy, PollingStateMachine
+from services.polling import DevicePollState, PollingStateMachine
 from services.raw_counter_history import RawCounterHistoryStore
 from services.reconciliation import reconcile_web_counters
 from services.runtime_snapshots import runtime_snapshots
 from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import SubjectDailyCacheStore
-from services.sync_schedule import load_schedule_windows
+from services.sync_schedule import schedule_policy
 from services.web_observations import WebObservationStore
 
 log = logging.getLogger(__name__)
@@ -59,6 +65,7 @@ class BackgroundPollingCoordinator(QObject):
         self.reader = reader or MeterReader(
             DatabaseCredentialStore(self.repository),
             allow_implicit_name_export=True,
+            allow_subject_export_fallback=True,
         )
         self.cache = cache or DailyCacheStore()
         self.subject_cache = subject_cache or SubjectDailyCacheStore()
@@ -76,6 +83,7 @@ class BackgroundPollingCoordinator(QObject):
         self.executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="komi-meter")
         self.states: dict[int, DevicePollState] = {}
         self._poll_scopes = {}
+        self._slot_days: dict[int, date] = {}
         self.last_poll: dict[int, datetime] = {}
         self.active: set[int] = set()
         self._futures: dict[int, Future] = {}
@@ -104,6 +112,9 @@ class BackgroundPollingCoordinator(QObject):
         from services.report_scope import report_slots
         for slot in report_slots():
             self.device_updated.emit(slot)
+        with self._lock:
+            if self._scheduler_initialized and not self._stopped:
+                self.executor.submit(self._post_verified_meter_gaps)
 
     def _archive_busy(self):
         with self._lock:
@@ -115,6 +126,8 @@ class BackgroundPollingCoordinator(QObject):
 
     def bind_verified_settings(self, *, authorize, authorize_epoch):
         """Called on the Qt owner thread by the verified membership adapter."""
+        if not collector_activation.collection_permitted():
+            raise RuntimeError(collector_activation.HOLD_REASON)
         from services.peer_settings_runtime import PeerSettingsRuntime
         if self.peer_settings is not None:
             self.peer_settings.stop()
@@ -130,7 +143,10 @@ class BackgroundPollingCoordinator(QObject):
         bind leaves the local collector intact and does not attach half a set
         of sessions. Desktop and Agent both use this same owner boundary.
         """
+        if not collector_activation.collection_permitted():
+            raise RuntimeError(collector_activation.HOLD_REASON)
         from pathlib import Path
+
         from services.peer_network import PeerNetworkNode
         if not isinstance(node, PeerNetworkNode):
             raise TypeError('An authenticated peer network is required')
@@ -162,14 +178,19 @@ class BackgroundPollingCoordinator(QObject):
         return bound
 
     def start(self) -> None:
+        if not collector_activation.desktop_collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         if self._stopped:
             raise RuntimeError("background polling cannot start after shutdown")
         if self._started:
             return
         self._started = True
-        self.peer_history.start()
-        self.peer_network_runtime.start()
-        self.archive_maintenance.start()
+        if collector_activation.desktop_scope is None:
+            if collector_activation.collection_permitted():
+                self.peer_history.start()
+                self.peer_network_runtime.start()
+            self.archive_maintenance.start()
         if self.is_paused:
             log.info("background polling start deferred while paused: %s", self._paused_reason)
             return
@@ -177,9 +198,12 @@ class BackgroundPollingCoordinator(QObject):
 
     def _activate_scheduler(self) -> None:
         """Initialize once, then start scheduling after start or resume."""
+        if not collector_activation.desktop_collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         self.reload_policy()
         if not self._scheduler_initialized:
-            repaired = self.cache.repair_pending_ledger()
+            repaired = self.cache.repair_pending_ledger() if collector_activation.desktop_scope is None else 0
             if repaired:
                 pipeline_log.append(
                     stage="DB",
@@ -189,7 +213,8 @@ class BackgroundPollingCoordinator(QObject):
                     detail="startup idempotency repair",
                     status="ok",
                 )
-            self._finalize_before(date.today())
+            # Use the same business-day clock at restart and on subsequent ticks.
+            self._finalize_before(self.clock().date())
             pipeline_log.append(
                 stage="POLICY",
                 action="Background started",
@@ -202,10 +227,10 @@ class BackgroundPollingCoordinator(QObject):
                 status="ok",
             )
             self._scheduler_initialized = True
-        for device in self.repository.list(enabled_only=True):
-            self.states.setdefault(
-                device.slot, DevicePollState(last_snmp_total=device.last_total)
-            )
+            self._gap_posting_start = self.clock().date()
+            self.executor.submit(self._post_verified_meter_gaps)
+        for device in self.collectable_devices():
+            self.states.setdefault(device.slot, self._initial_state(device))
         self.timer.start()
         QTimer.singleShot(250, self.tick)
 
@@ -238,6 +263,9 @@ class BackgroundPollingCoordinator(QObject):
 
     def resume(self) -> None:
         """Resume an already-started scheduler after a temporary pause."""
+        if not collector_activation.desktop_collection_permitted():
+            self.pause(collector_activation.HOLD_REASON)
+            return
         if self._stopped:
             raise RuntimeError("background polling cannot resume after shutdown")
         with self._lock:
@@ -284,45 +312,49 @@ class BackgroundPollingCoordinator(QObject):
         return remaining
 
     def network_recovered(self):
+        if not collector_activation.collection_permitted():
+            return
         self.peer_network_runtime.network_recovered()
         self.peer_history.network_recovered()
 
     def tick(self) -> None:
-        if self._stopped or self.is_paused:
+        if not collector_activation.desktop_collection_permitted() or self._stopped or self.is_paused:
             return
         now = self.clock()
         self._finalize_before(now.date())
         interval = self.machine.policy.snmp_interval_at(now, self.snmp_interval)
         if interval is None:
             return
-        for device in self.repository.list(enabled_only=True):
+        for device in self.collectable_devices():
             last = self.last_poll.get(device.slot)
-            if last is None or now - last >= interval:
+            scope = self._poll_scopes.get(device.slot)
+            replaced = scope is not None and scope[:2] != (device.host, device.serial)
+            if replaced or last is None or now - last >= interval:
                 self._submit(device, force_web=False)
 
     def reload_policy(self) -> None:
-        def parse_clock(value: str, fallback: time) -> time:
-            try:
-                hour, minute = (int(part) for part in value.split(":", 1))
-                return time(hour, minute)
-            except (TypeError, ValueError):
-                return fallback
-
         self.snmp_interval = timedelta(minutes=max(1, int(get_cfg("snmp_interval_minutes", "5") or 5)))
-        self.machine = PollingStateMachine(
-            PollingPolicy(
-                web_interval=timedelta(minutes=max(1, int(get_cfg("web_interval_minutes", "15") or 15))),
-                peak_web_interval=timedelta(minutes=max(1, int(get_cfg("peak_web_interval_minutes", "5") or 5))),
-                work_start=parse_clock(get_cfg("work_start", "08:00"), time(8, 0)),
-                work_end=parse_clock(get_cfg("work_end", "17:00"), time(17, 0)),
-                schedule_windows=load_schedule_windows(get_cfg("sync_schedule_windows", "")),
-            )
-        )
+        self.machine = PollingStateMachine(schedule_policy(get_cfg))
+
+    def collectable_devices(self):
+        devices = self.repository.list(enabled_only=True)
+        scope = collector_activation.desktop_scope
+        return devices if scope is None else [device for device in devices if scope.matches(device)]
+
+    def _desktop_scope_matches(self, device) -> bool:
+        current = self.repository.get(device.slot)
+        if (current is None or not current.enabled
+                or (current.host, current.serial) != (device.host, device.serial)):
+            return False
+        scope = collector_activation.desktop_scope
+        if scope is None:
+            return not collector_activation.desktop_exclusive_requested
+        return scope.active() and scope.matches(device) and scope.matches(current)
 
     def poll_now(self, slot: int | None = None) -> None:
-        if self._stopped or self.is_paused:
+        if not collector_activation.desktop_collection_permitted() or self._stopped or self.is_paused:
             return
-        for device in self.repository.list(enabled_only=True):
+        for device in self.collectable_devices():
             if slot is None or device.slot == slot:
                 self._submit(device, force_web=True)
 
@@ -407,14 +439,29 @@ class BackgroundPollingCoordinator(QObject):
         with self._rollover_lock:
             self._finalize_before_locked(today)
 
+    def _begin_poll_day(self, slot: int, day: date) -> None:
+        # One worker owns this slot. A manual/queued read may reach the new
+        # date before the next scheduler tick, or complete Web after midnight.
+        if self._slot_days.get(slot) != day:
+            with self._rollover_lock:
+                self.cache.finalize_before(day, only_slot=slot)
+                self.subject_cache.finalize_before(day, only_slot=slot)
+                self._slot_days[slot] = day
+
     def _finalize_before_locked(self, today: date) -> None:
         # A worker can start shortly before midnight and still be writing the
         # previous day's cache when the first next-day timer fires. Never seal
         # that slot until its in-flight poll has completed.
         with self._lock:
             active_slots = frozenset(self.active)
+        scope = collector_activation.desktop_scope
+        slots = (None,) if scope is None else tuple(device.slot for device in self.collectable_devices())
+        for slot in slots:
+            self._finalize_slot_rollups(today, active_slots, slot)
+
+    def _finalize_slot_rollups(self, today: date, active_slots: frozenset[int], slot: int | None) -> None:
         try:
-            records = self.cache.finalize_before(today, exclude_slots=active_slots)
+            records = self.cache.finalize_before(today, exclude_slots=active_slots, only_slot=slot)
         except Exception as exc:
             log.exception("daily cache rollover failed; evidence left in cache")
             pipeline_log.append(
@@ -439,7 +486,7 @@ class BackgroundPollingCoordinator(QObject):
         if active_slots:
             return
         try:
-            subject_records = self.subject_cache.finalize_before(today)
+            subject_records = self.subject_cache.finalize_before(today, only_slot=slot)
         except Exception as exc:
             log.exception("subject cache rollover failed; evidence left in cache")
             pipeline_log.append(
@@ -447,7 +494,7 @@ class BackgroundPollingCoordinator(QObject):
                 action="User/Account daily rollup failed",
                 target=today.isoformat(),
                 value=type(exc).__name__,
-                detail="เก็บ RAM cache เดิมไว้และจะลองใหม่รอบถัดไป",
+                detail="เก็บไฟล์ cache เดิมไว้และจะลองใหม่รอบถัดไป",
                 status="error",
             )
             return
@@ -462,6 +509,10 @@ class BackgroundPollingCoordinator(QObject):
             )
 
     def _submit(self, device: DeviceConfig, *, force_web: bool) -> None:
+        if not collector_activation.desktop_collection_permitted():
+            return
+        if collector_activation.desktop_scope is not None and not self._desktop_scope_matches(device):
+            return
         with self._rollover_lock:
             with self._lock:
                 if self._stopped or self._paused_reason:
@@ -546,11 +597,30 @@ class BackgroundPollingCoordinator(QObject):
         self.device_updated.emit(slot)
         self.activity_changed.emit()
         if saved:
+            self._post_verified_meter_gaps()
             self.reading_saved.emit(slot)
         elif retry_manual:
             device = self.repository.get(slot)
             if device is not None and device.enabled:
                 self._submit(device, force_web=True)
+
+    def _post_verified_meter_gaps(self):
+        if self._stopped or self.is_paused or not collector_activation.desktop_collection_permitted():
+            return
+        from services.shared_billing import SharedBillingService
+        try:
+            service = SharedBillingService()
+            today = self.clock().date()
+            service.enable_automatic_gaps(getattr(self, '_gap_posting_start', today))
+            scope = collector_activation.desktop_scope
+            posted = service.post_verified_gaps(today, allowed=scope.identities if scope else None)
+        except Exception:
+            log.exception("Automatic meter gap posting failed; the next read will retry")
+            return
+        for slot, day, ledger_id in posted:
+            pipeline_log.append(stage="DB", action="บันทึกยอดมิเตอร์ข้ามวันอัตโนมัติ",
+                                device_slot=slot, target=day, value=f"Ledger #{ledger_id}", status="ok")
+            self.device_updated.emit(slot)
 
     def _snmp_round(self, device, state, now, preferred_oid):
         snmp_error = ""
@@ -574,7 +644,14 @@ class BackgroundPollingCoordinator(QObject):
                 if isinstance(self.probe, SnmpTotalProbe)
                 else self.probe.read(device.host)
             )
+            scope = collector_activation.desktop_scope
+            # Settings can replace or disable a slot while the network call is in flight.
+            if not self._desktop_scope_matches(device):
+                return None, "", None
+            if scope is not None and str(probe.serial or "").strip().casefold() != device.serial.casefold():
+                raise ValueError("Exclusive collector could not verify the approved printer")
             probe_result = probe
+            record_event("snmp", device, at=self.clock(), amount=probe.total)
             decision = self.machine.snmp_success(state, probe.total, now)
             self.repository.update_runtime(
                 device.slot,
@@ -675,6 +752,8 @@ class BackgroundPollingCoordinator(QObject):
                     )
         except Exception as exc:
             from services.support_diagnostics import diagnostic_report
+            if probe_result is None:
+                record_event("snmp_error", device, at=self.clock())
             snmp_error = diagnostic_report(exc, stage='SNMP / Probe', target=device.host, device=device.name)
             decision = self.machine.snmp_failure(state, now)
             pipeline_log.append(
@@ -691,7 +770,13 @@ class BackgroundPollingCoordinator(QObject):
 
         return decision, snmp_error, probe_result
 
-    def _align_poll_scope(self, device):
+    @staticmethod
+    def _initial_state(device):
+        # An SNMP total can have been stored before a failed or interrupted Web read.
+        return DevicePollState(last_snmp_total=device.last_total,
+                               pending_detail=bool(device.last_error) or not device.last_success_at)
+
+    def _align_poll_scope(self, device, *, manual=True):
         from services.slot_runtime import polling_scope
         scope = polling_scope(device)
         with self._lock:
@@ -699,15 +784,68 @@ class BackgroundPollingCoordinator(QObject):
             self._poll_scopes[device.slot] = scope
             if previous != scope:
                 self.states[device.slot] = DevicePollState()
-                self.last_poll.pop(device.slot, None)
+                if manual:
+                    self.last_poll.pop(device.slot, None)
                 runtime_snapshots.clear(device.slot)
+
+    def _newer_recorded_web_success(self, device, serial, epoch_id, observed_at):
+        """Read bounded scope proof after restart; a slot's scalar time is insufficient.
+
+        Never reconstruct a Web reading from normalized cache/ledger counters.
+        An existing actual cache or frozen source can protect its success time.
+        """
+        if not serial or device.serial != serial or not device.last_success_at:
+            return None
+        try:
+            prior = datetime.fromisoformat(device.last_success_at.replace('Z', '+00:00'))
+            day = prior.astimezone(observed_at.tzinfo).date()
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+        def matches(source):
+            identity = source.get('device_identity')
+            if not isinstance(identity, dict) or identity.get('serial') != serial:
+                return False
+            captured = source.get('slot_epoch')
+            if isinstance(captured, dict):
+                keys = [captured[name] for name in ('id', 'epoch_id') if name in captured]
+                if not keys or any(not isinstance(value, str) or value != keys[0] for value in keys):
+                    return False
+                captured = keys[0]
+            return captured == epoch_id
+
+        candidates = []
+        read_cache = getattr(self.cache, 'read_pending_review', None)
+        if read_cache is not None:
+            cached = read_cache(device.slot, day, identity={'serial': serial})
+            if cached and cached.get('sample_count') and matches(cached):
+                candidates.append(cached.get('last_success'))
+        try:
+            from database import _open
+            with _open(commit=False) as connection:
+                row = connection.execute('''SELECT source_json,last_success FROM daily_meter_records
+                    WHERE device_slot=? AND record_date=?''', (device.slot, day.isoformat())).fetchone()
+            if row:
+                source = json.loads(row[0])
+                if isinstance(source, dict) and matches(source):
+                    candidates.append(row[1])
+        except (OSError, TypeError, ValueError, sqlite3.Error):
+            pass  # An unreadable source is not scope proof.
+        newer = []
+        for text in candidates:
+            try:
+                if compare_observation_time(observed_at, text) < 0:
+                    newer.append((datetime.fromisoformat(text.replace('Z', '+00:00')).astimezone(), text))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return max(newer)[1] if newer else None
 
     def _poll_device(self, device: DeviceConfig, force_web: bool) -> bool:
         # A future queued before deactivation may start after pause() raced
         # with ThreadPoolExecutor. Do not let it issue its first SNMP/Web read.
-        if self.is_paused:
+        if self.is_paused or not self._desktop_scope_matches(device):
             return False
-        self._align_poll_scope(device)
+        self._align_poll_scope(device, manual=force_web)
         prepared = None
         if self.shared_reads is not None:
             import uuid
@@ -718,17 +856,30 @@ class BackgroundPollingCoordinator(QObject):
         now = self.clock()
         manual_round = force_web
         round_started_at = now
-        state = self.states.setdefault(device.slot, DevicePollState(last_snmp_total=device.last_total))
+        self._begin_poll_day(device.slot, now.date())
+        state = self.states.setdefault(device.slot, self._initial_state(device))
         snmp_error = ""
         probe_result = None
         preferred_oid = self._preferred_total_oid(device)
-        calibration_needed = not preferred_oid
         if prepared is not None and not prepared.job["can_read"]:
             from services.polling import PollDecision
             decision = PollDecision(True, "waiting", "รับผลจากงานอ่านที่เริ่มก่อน")
         else:
             decision, snmp_error, probe_result = self._snmp_round(device, state, now, preferred_oid)
+            if decision is None:
+                return False
+            if probe_result is not None and probe_result.serial and probe_result.serial != device.serial:
+                device = replace(device, serial=probe_result.serial)
+                self._align_poll_scope(device, manual=force_web)
+                state = self.states[device.slot]
+                decision = self.machine.snmp_success(state, probe_result.total, now)
 
+        if collector_activation.desktop_scope is not None and probe_result is None:
+            return False
+        if (probe_result is None or collector_activation.desktop_scope is not None) and not self._desktop_scope_matches(device):
+            return False
+
+        calibration_needed = not preferred_oid and probe_result is not None and state.web_retry_due(now)
         scheduled_read = not manual_round and (decision.request_web or calibration_needed)
         if prepared is not None and not prepared.job["can_read"]:
             scheduled_read = scheduled_read and self.machine.scheduled_web_due(state, now)
@@ -772,6 +923,11 @@ class BackgroundPollingCoordinator(QObject):
                 )
             return False
 
+        # On-change schedules only expect Web when the real policy asks for it.
+        if scheduled_read and (prepared is None or prepared.job["can_read"]):
+            record_event("web_due", device, at=round_started_at)
+        web_received = False
+        saving_web = False
         try:
             with self._lock:
                 self._web_attempted.add(device.slot)
@@ -797,6 +953,7 @@ class BackgroundPollingCoordinator(QObject):
                 return self.reader.read(
                     device.host,
                     model=(probe_result.model if probe_result is not None else "") or device.model,
+                    serial=(probe_result.serial if probe_result is not None else "") or "",
                 ) if isinstance(self.reader, MeterReader) else self.reader.read(device.host)
             shared_result = None
             if self.shared_reads is not None:
@@ -812,12 +969,25 @@ class BackgroundPollingCoordinator(QObject):
                 reading = shared_result.reading
             else:
                 reading = read_printer()
+            if not self._desktop_scope_matches(device):
+                return False
             # Report the actual Web observation time, including a read that
             # crosses midnight. Scheduling retains its separate round anchor.
             observed_at = datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00"))
             if observed_at.tzinfo is None:
                 raise ValueError("Web observation requires an explicit timezone")
             now = observed_at.astimezone(round_started_at.tzinfo)
+            web_received = True
+            if shared_result is None:
+                # Record the read independently of the subsequent database write.
+                web_count = sum(c.subject_type is None for c in reading.counters)
+                users = {(c.subject_type, c.subject_id or c.subject_name)
+                         for c in reading.counters if c.subject_type}
+                if web_count:
+                    record_event("web", device, at=now, amount=web_count)
+                if users:
+                    record_event("user", device, at=now, amount=len(users))
+            self._begin_poll_day(device.slot, now.date())
             from komi_snmp_profiler.models import PUBLIC_USER_DISABLED_MARKER
             from services.support_diagnostics import safe_text
 
@@ -870,17 +1040,27 @@ class BackgroundPollingCoordinator(QObject):
             observed_serial = (probe_result.serial if probe_result is not None else "") or device.serial
             saved_event = shared_result.event if shared_result is not None else None
             if observed_serial and shared_result is None:
+                saving_web = True
                 saved_event = self.observations.record(device.slot, reading, serial=observed_serial,
                     printer_name=device.name,
                     epoch_id=read_epoch_id,
                     at=datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00")))
+                saving_web = False
             elif not observed_serial:
+                record_event("db_error", device, at=self.clock())
                 pipeline_log.append(stage="DB", action="Web observation identity unavailable",
                     device_slot=device.slot, device_name=device.name, host=device.host,
                     target="web_observations", value="Missing printer Serial",
                     detail="Local report only; no shareable Web observation queued", status="warning", at=now)
-            ram_snapshot = runtime_snapshots.update(device.slot, reading, serial=observed_serial,
-                epoch_id=read_epoch_id, event_id=saved_event['id'] if saved_event else '')
+            saved_success = self._newer_recorded_web_success(device, observed_serial, read_epoch_id, now)
+            if saved_success is not None:
+                ram_snapshot = runtime_snapshots.get(device.slot)
+                if ram_snapshot is not None and (ram_snapshot.serial, ram_snapshot.epoch_id) != (observed_serial, read_epoch_id or ''):
+                    runtime_snapshots.clear(device.slot)
+                    ram_snapshot = None
+            else:
+                ram_snapshot = runtime_snapshots.update(device.slot, reading, serial=observed_serial,
+                    epoch_id=read_epoch_id, event_id=saved_event['id'] if saved_event else '')
             subject_state = self.subject_cache.update_reading(device.slot, reading, at=now)
             try:
                 raw_counter_count = self.raw_counter_history.update_reading(
@@ -910,9 +1090,9 @@ class BackgroundPollingCoordinator(QObject):
                 device_name=device.name,
                 host=device.host,
                 target="runtime_snapshots",
-                value=f"Web={len(ram_snapshot.web_rows)} · User/Track={len(ram_snapshot.subject_rows)}",
+                value=f"Web={len(ram_snapshot.web_rows) if ram_snapshot else 0} · User/Track={len(ram_snapshot.subject_rows) if ram_snapshot else 0}",
                 detail=(
-                    f"source={ram_snapshot.source} · collected_at={ram_snapshot.collected_at} · "
+                    f"source={reading.source} · collected_at={ram_snapshot.collected_at if ram_snapshot else 'newer saved observation retained'} · "
                     f"subject daily cache={len(subject_state.get('subjects', {}))} · "
                     f"raw counters={raw_counter_count}"
                 ),
@@ -1045,17 +1225,25 @@ class BackgroundPollingCoordinator(QObject):
             )
             report = meter_reading_to_report(reading, machine_name=device.name)
             total = int(report.get("total_counter", state.last_snmp_total or 0))
-            state.last_snmp_total = max(state.last_snmp_total or 0, total)
-            self.machine.web_success(state, now, scheduled=scheduled_read, scheduled_at=round_started_at)
+            stale_view = saved_success is not None or (
+                ram_snapshot is not None and datetime.fromisoformat(ram_snapshot.collected_at.replace('Z', '+00:00')) > now)
+            if not stale_view:
+                state.last_snmp_total = max(state.last_snmp_total or 0, total)
+            success_at = saved_success or observation_stamp(now)
+            accepted_at = datetime.fromisoformat(success_at.replace('Z', '+00:00')).astimezone(now.tzinfo)
+            self.machine.web_success(state, accepted_at, scheduled=scheduled_read, scheduled_at=round_started_at)
             self.repository.update_runtime(
                 device.slot,
                 status="online",
-                checked_at=now.isoformat(timespec="seconds"),
-                success_at=now.isoformat(timespec="seconds"),
+                checked_at=max(round_started_at, now).isoformat(timespec="seconds"),
+                success_at=success_at,
                 total=state.last_snmp_total,
             )
             return True
         except (WebConnectionSessionBusyError, WebConnectionUnsupportedError) as exc:
+            if not self._desktop_scope_matches(device):
+                return False
+            record_event("web_error", device, at=self.clock())
             from services.support_diagnostics import diagnostic_report
             failure_report = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name)
             state.next_web_retry_at = now + self.machine.policy.retry_interval
@@ -1085,6 +1273,10 @@ class BackgroundPollingCoordinator(QObject):
             )
             return False
         except Exception as exc:
+            if not self._desktop_scope_matches(device):
+                return False
+            if saving_web or not web_received:
+                record_event("db_error" if saving_web else "web_error", device, at=self.clock())
             web_decision = self.machine.web_failure(state, now)
             from services.support_diagnostics import diagnostic_report
             message = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name)

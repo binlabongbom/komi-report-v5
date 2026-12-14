@@ -24,15 +24,15 @@ from PyQt6.QtNetwork import QAbstractSocket, QNetworkInterface
 
 from config import PACKAGE_VERSION
 from database import get_cfg
+from services.billing_periods import effective_billing_day
 from services.device_config import DeviceConfigRepository
 from services.peer_sync_authorization import new_claim_token
 from services.pricing import PriceList, PricingRepository
-from services.web_port import validate_web_port
 from services.sync_schedule import dump_schedule_windows, load_schedule_windows
-from services.billing_periods import effective_billing_day
+from services.web_port import validate_web_port
 
-SECONDARY_SETUP_CONTRACT = "komi-secondary-setup/v1"
-DEFAULT_WEB_PORT = 3000
+SECONDARY_SETUP_CONTRACT = "komi-secondary-setup/5.3/v1"
+DEFAULT_WEB_PORT = 3083
 MAX_RESPONSE_BYTES = 128 * 1024
 PEER_SYNC_TOKEN_HEADER = "X-KOMI-Peer-Sync-Token"
 MAX_AUTO_DISCOVERY_HOSTS = 4096
@@ -165,7 +165,7 @@ def setup_snapshot_from_connection(connection) -> dict[str, object]:
     """
     settings = dict(connection.execute("SELECT key,value FROM settings"))
     columns = ("slot", "name", "host", "model", "serial", "tls_mode", "tls_fingerprint")
-    devices = [SimpleNamespace(**dict(zip(columns, row))) for row in connection.execute(
+    devices = [SimpleNamespace(**dict(zip(columns, row, strict=True))) for row in connection.execute(
         "SELECT slot,name,host,model,serial,tls_mode,tls_fingerprint "
         "FROM devices WHERE enabled=1 ORDER BY slot"
     )]
@@ -461,7 +461,7 @@ class SecondaryPeerClient:
         return validate_setup_snapshot(self._fetch_authorized(candidate, "/api/v1/peer/setup-snapshot"))
 
     def prepare_enrollment(self, candidate, *, cancelled=lambda: False):
-        from services.peer_enrollment import prepare_enrollment, ROUTE, MAX_BYTES
+        from services.peer_enrollment import MAX_BYTES, ROUTE, prepare_enrollment
         token = self._claim_authorization(candidate)
         host, port = self._peer_endpoint(candidate)
         binding = None
@@ -516,7 +516,7 @@ class SecondaryPeerClient:
 
     def finish_pending_enrollment(self, candidate, access, *, contact):
         """Resume a locally committed join using the persistent source policy."""
-        from services.peer_enrollment import ROUTE, MAX_BYTES
+        from services.peer_enrollment import MAX_BYTES, ROUTE
         token = self._claim_authorization(candidate)
         host, port = self._peer_endpoint(candidate)
         def send(operation, data):
@@ -536,7 +536,8 @@ class SecondaryPeerClient:
         if receipt != {'member_id':access.member_id, 'committed':True}:
             raise SecondarySetupError('ต้นทางยังไม่ยืนยันสมาชิก')
         from pathlib import Path
-        from database import get_db_path, config_write_transaction
+
+        from database import config_write_transaction, get_db_path
         if Path(get_db_path()).resolve() != access.path:
             raise SecondarySetupError('ฐานข้อมูลเปลี่ยนระหว่างยืนยันสมาชิก กรุณาลองใหม่')
         with config_write_transaction() as conn:

@@ -4,10 +4,10 @@ This repository never discovers or authenticates a member. Its caller must use
 the identity of an already authenticated member, not an arbitrary broadcast IP.
 No network polling or automatic membership is introduced here.
 """
-from datetime import UTC, datetime
-from contextlib import closing
 import math
 import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
 
 from database import get_db_path
 

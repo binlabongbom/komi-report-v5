@@ -100,7 +100,9 @@ F_2XL = _platform_value(28, windows=24)
 
 F_NUM = _platform_value(40, windows=34)
 
-UI_FONT_FAMILY = _platform_value(
+UI_FONT_FAMILY = "Prompt"
+
+SYSTEM_UI_FONT_FAMILY = _platform_value(
     "Thonburi",
     windows="Segoe UI",
     macos=".AppleSystemUIFont",
@@ -109,7 +111,7 @@ UI_FONT_FAMILY = _platform_value(
 
 MONO_FONT_FAMILY = _platform_value("Menlo", windows="Consolas", linux="DejaVu Sans Mono")
 
-QSS_FONT_FAMILY = _platform_value(
+QSS_FONT_FAMILY = "'Prompt', " + _platform_value(
     "'Thonburi'",
     windows="'Segoe UI', 'Leelawadee UI', 'Noto Sans Thai', sans-serif",
     macos="'.AppleSystemUIFont'",

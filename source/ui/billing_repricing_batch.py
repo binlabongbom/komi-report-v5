@@ -1,19 +1,31 @@
 """Review every changed posting before an atomic date-range price correction."""
 
-from ui.resource_cleanup import close_executor_with
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date
 import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 from PyQt6.QtCore import QDate, QTimer
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QDateEdit, QComboBox,
-    QPushButton, QLineEdit, QTableWidget, QTableWidgetItem, QAbstractItemView, QDialogButtonBox, QCheckBox)
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
-from services.billing_repricing_batch import BatchRepricingService
 from i18n import tr
+from services.billing_repricing_batch import BatchRepricingService
 from ui.counter_review import plain
-from ui.review_components import labeled_control, field_label
+from ui.numeric_inputs import NumericDateEdit
+from ui.resource_cleanup import close_executor_with
+from ui.review_components import field_label, labeled_control
 
 
 class BatchRepricingDialog(QDialog):
@@ -32,11 +44,10 @@ class BatchRepricingDialog(QDialog):
         layout.addWidget(plain("ใช้ราคาตามวันบังคับใช้ เลือกใช้ส่วนลดและวันตัดรอบปัจจุบันได้ ตรวจรายการก่อนยืนยัน ระบบสร้างรายการแก้ไขพร้อมประวัติบนคอมนี้ โดยเก็บรายการเดิมไว้"))
         controls = QHBoxLayout()
         now = today or date.today()
-        self.start = QDateEdit(QDate(now.replace(day=1)))
-        self.end = QDateEdit(QDate(now))
+        self.start = NumericDateEdit(QDate(now.replace(day=1)))
+        self.end = NumericDateEdit(QDate(now))
         for picker, thai, english in ((self.start, "วันที่เริ่มต้น", "Start date"), (self.end, "วันที่สิ้นสุด", "End date")):
             picker.setCalendarPopup(True)
-            picker.setDisplayFormat("dd/MM/yyyy")
             controls.addWidget(labeled_control(picker, thai, english))
         self.slots = QComboBox()
         self.slots.setProperty("i18n_items", True)

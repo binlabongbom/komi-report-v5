@@ -1,10 +1,10 @@
 """Display-only names from accepted contacts; never use names for authorization."""
-from collections import Counter
-from contextlib import closing
 import json
-from pathlib import Path
 import socket
 import sqlite3
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from cryptography import x509

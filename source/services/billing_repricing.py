@@ -1,13 +1,20 @@
 """Reviewed repricing of safe postings, without rewriting issued ledger evidence."""
-from datetime import date, datetime
 import json
+from datetime import date, datetime
 
-from database import _open
 from config import DEFAULT_WASTE_PCT
-from services.billing_ledger import AUTOMATIC_FORMULA_VERSIONS, _basis_points, _cents, _source_hash, _load_correction_source, _ensure_reversal
-from services.pricing import CostCategory, quantity_first_amounts
+from database import _open
+from services.billing_ledger import (
+    AUTOMATIC_FORMULA_VERSIONS,
+    _basis_points,
+    _cents,
+    _ensure_reversal,
+    _load_correction_source,
+    _source_hash,
+)
 from services.billing_periods import billing_month_range, effective_billing_day
 from services.peer_change_events import notify_local_change
+from services.pricing import CostCategory, quantity_first_amounts
 
 REPRICE_VERSION = "komi.billing.reprice.quantity-first.v2"
 
@@ -46,7 +53,7 @@ def _preview(conn, ledger_id, *, apply_current_discount=False, apply_current_per
         WHERE device_slot=? AND effective_date<=? ORDER BY effective_date DESC LIMIT 1""", (source[1], source[5])).fetchone()
     if prices is None:
         raise ValueError("No dated price applies to this usage day")
-    cents = dict(zip(("a3_color", "a3_bw", "a4_color", "a4_bw"), (_cents(value) for value in prices[1:])))
+    cents = dict(zip(("a3_color", "a3_bw", "a4_color", "a4_bw"), (_cents(value) for value in prices[1:]), strict=True))
     cents["no_charge"] = 0
     deltas, categories = json.loads(source[10]), json.loads(source[11])
     if not isinstance(deltas, dict) or not isinstance(categories, dict):

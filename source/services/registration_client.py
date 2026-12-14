@@ -15,7 +15,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from services.host_tls import create_host_tls_context
-
 from services.registration_envelope import (
     validate_heartbeat_envelope,
     validate_registration_envelope,

@@ -83,10 +83,9 @@ def test_virtual_printer_answers_real_snmp_and_web_connection_clients():
     assert tested["model"] == profile.model
 
 
-def test_setup_lab_uses_standard_windows_ports_and_unprivileged_local_ports_elsewhere():
-    assert lab_network("win32").snmp_port == 161
-    assert lab_network("win32").web_port == 443
-    assert lab_network("win32").discovery_hosts is None
-    assert lab_network("darwin").snmp_port == 1161
-    assert lab_network("darwin").web_port == 8443
-    assert lab_network("darwin").discovery_hosts == ["127.0.0.1"]
+def test_setup_lab_keeps_virtual_devices_local():
+    endpoint = lab_network()
+    assert endpoint.bind_host == "127.0.0.1"
+    assert endpoint.discovery_hosts == ["127.0.0.1"]
+    assert endpoint.snmp_port == 1161
+    assert endpoint.web_port == 8443

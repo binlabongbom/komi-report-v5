@@ -1,5 +1,6 @@
 """Use the existing asynchronous review flow for one detail counter."""
 from PyQt6.QtWidgets import QTableWidgetItem
+
 from services.report_detail_amendment import ReportDetailAmendment
 from ui.billing_web_amendment import BillingWebAmendmentDialog
 

@@ -1,6 +1,8 @@
 """Page UI; owns its widgets and their lifecycle."""
 from __future__ import annotations
 
+from functools import cached_property
+
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
@@ -9,12 +11,13 @@ from ui.components.notices import show_compact_information
 from ui.page_tabs import PageHeading
 from ui.page_tabs import PageTabs as QTabWidget
 from ui.pages.activity import PagePipelineLog
+from ui.settings.advanced import AdvancedTools
 from ui.settings.billing_audit import PageBillingAudit
 from ui.settings.fleet import PageFleetSettings
 from ui.styles import settings as settings_styles
-from ui.styles import surfaces as surfaces_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import F_2XL
+from ui.styles.typography import windows_settings_font_family
 from widgets import btn, fnt
 
 
@@ -25,65 +28,33 @@ class PageSettingsV5(QWidget):
 
     def __init__(
         self,
-        legacy_settings: QWidget,
+        legacy_settings,
         parent=None,
         *,
+        polling=None,
         registration_runtime=None,
+        release_checks=None,
+        read_action_available=None,
         offline_license_public_keys: dict[str, str] | None = None,
     ) -> None:
         super().__init__(parent)
+        if family := windows_settings_font_family():
+            self.setStyleSheet(settings_styles.settings_font(family))
         self.stack = QStackedWidget()
         self.fleet_content = PageFleetSettings(
+            defer_editors=True,
             registration_runtime=registration_runtime,
             offline_license_public_keys=offline_license_public_keys,
         )
-        self.activity = PagePipelineLog()
-        self.activity.page_title.hide()
-        self.activity.page_note.hide()
-        self.audit = PageBillingAudit(embedded=True)
-        self.legacy_content = legacy_settings
-        embed_mode = getattr(self.legacy_content, "set_v5_embed_mode", None)
-        if callable(embed_mode):
-            embed_mode()
-        self._activity_host = self.activity
-        self._audit_host = self._detail_page(
-            "ตรวจสอบรอบบิล",
-            "",
-            self.audit,
-        )
-        self.legacy = self.legacy_content
-        support_layout = self.fleet_content.support_task_editor.layout()
-
-        def hide_existing(item) -> None:
-            widget = item.widget()
-            if widget is not None:
-                widget.hide()
-            child_layout = item.layout()
-            if child_layout is not None:
-                for child_index in range(child_layout.count()):
-                    hide_existing(child_layout.itemAt(child_index))
-
-        for item_index in range(support_layout.count()):
-            hide_existing(support_layout.itemAt(item_index))
-
-        advanced_notice = QLabel(
-            "จัดการ Database, Backup, Log และ Parser Mapping · "
-            "รายการที่ลบหรือรีเซ็ตข้อมูลจะสำรองข้อมูลและขอยืนยันก่อนเสมอ"
-        )
-        advanced_notice.setWordWrap(True)
-        advanced_notice.setStyleSheet(
-            surfaces_styles.WARNING_NOTICE
-        )
-        support_layout.addWidget(advanced_notice)
-        # Auto-start is an everyday program preference, so keep it in General
-        # beside printer/registration/billing settings.  The registered command
-        # starts the lightweight background agent without constructing the GUI.
-        self.fleet_content.autostart_program_card.setParent(self.fleet_content)
-        self.fleet_content.layout().insertWidget(
-            3, self.fleet_content.autostart_program_card
-        )
-        self.legacy_content.setParent(self.fleet_content.support_task_editor)
-        support_layout.addWidget(self.legacy_content)
+        self._polling = polling
+        self._read_action_available = read_action_available
+        self._legacy_factory = legacy_settings
+        self._release_checks = release_checks
+        self._audit_host = None
+        general = self.fleet_content.layout()
+        general.insertWidget(general.indexOf(self.fleet_content.billing_editor.parentWidget()) + 1,
+                             self.fleet_content.autostart_program_card)
+        general.addWidget(self.fleet_content.registration_summary.parentWidget())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -92,14 +63,111 @@ class PageSettingsV5(QWidget):
         self.fleet_content.activity_requested.connect(self.show_activity)
         self.fleet_content.billing_audit_requested.connect(self.show_audit)
         self.fleet_content.advanced_tools_requested.connect(self.show_advanced)
-        self.activity.sync_requested.connect(self.sync_requested)
-        self.activity.settings_requested.connect(self.show_schedule)
-        if hasattr(self.legacy_content, "changed"):
-            self.legacy_content.changed.connect(self.changed)
-        if hasattr(self.legacy_content, "parser_read_requested"):
-            self.legacy_content.parser_read_requested.connect(self.parser_read_requested)
         self._build_section_tabs(layout)
-        self._logical_pages = [self.fleet, self.activity, self.audit, self.legacy]
+
+    @property
+    def loaded_activity(self):
+        return self.__dict__.get("activity")
+
+    @cached_property
+    def activity(self):
+        page = PagePipelineLog(read_action_available=self._read_action_available)
+        page.polling = self._polling
+        page.page_title.hide()
+        page.page_note.hide()
+        page.layout().setContentsMargins(12, 12, 12, 12)
+        page.sync_requested.connect(self.sync_requested)
+        page.settings_requested.connect(self.show_schedule)
+        timeline = page.timeline_scroll.takeWidget()
+        timeline.layout().setContentsMargins(0, 0, 0, 0)
+        self.schedule_page.widget().layout().insertWidget(0, timeline)
+        page.timeline_scroll.deleteLater()
+        self._mount(2, page)
+        return page
+
+    @cached_property
+    def reader_members(self):
+        from ui.reader_members import ReaderMembersPanel
+        panel = ReaderMembersPanel()
+        if self._polling is not None:
+            panel.bind_runtime(self._polling)
+        self.schedule_page.widget().layout().insertWidget(1, panel)
+        return panel
+
+    @cached_property
+    def audit(self):
+        panel = PageBillingAudit(embedded=True)
+        self._audit_host = self._detail_page("ตรวจสอบรอบบิล", "", panel)
+        self.stack.addWidget(self._audit_host)
+        return panel
+
+    @cached_property
+    def legacy_content(self):
+        factory = self._legacy_factory
+        legacy = factory() if callable(factory) else factory
+        legacy._read_action_available = self._read_action_available
+        if hasattr(legacy, "changed"):
+            legacy.changed.connect(self.changed)
+        if hasattr(legacy, "parser_read_requested"):
+            legacy.parser_read_requested.connect(self.parser_read_requested)
+        return legacy
+
+    @property
+    def legacy(self):
+        return self.legacy_content
+
+    @cached_property
+    def updates(self):
+        from ui.update_panel import UpdatePanel
+        panel = UpdatePanel(registration=self.fleet_content.registration_runtime, checks=self._release_checks)
+        panel.title.hide()
+        return panel
+
+    @cached_property
+    def archive_settings(self):
+        from ui.archive_settings import ArchiveSettingsPanel
+        panel = ArchiveSettingsPanel()
+        panel.title.hide()
+        return panel
+
+    @cached_property
+    def advanced_tools(self):
+        embed = getattr(self.legacy_content, "set_v5_embed_mode", None)
+        panels = embed() if callable(embed) else None
+        tools = AdvancedTools({
+            **(panels or {"database": self.legacy_content}),
+            "archive": self.archive_settings, "updates": self.updates,
+        })
+        if panels:
+            self.legacy_content.layout().addWidget(tools, 1)
+            tools.selector.currentIndexChanged.connect(self._refresh_advanced_history)
+        self._mount(4, self.legacy_content if panels else tools)
+        return tools
+
+    @cached_property
+    def error_list_page(self):
+        from ui.error_list import ErrorListPanel
+        panel = ErrorListPanel()
+        self._mount(5, panel)
+        return panel
+
+    def _mount(self, index, page):
+        self.section_tabs.widget(index).layout().addWidget(page)
+        page.show()
+
+    def _prepare_section(self, index):
+        # Materialize only the cached panels shown on this tab. The schedule
+        # preview and activity log share one data reader.
+        panels = {
+            1: ("activity", "reader_members"),
+            2: ("activity",),
+            4: ("advanced_tools",),
+            5: ("error_list_page",),
+        }
+        for name in panels.get(index, ()):
+            getattr(self, name)
+        if index in self._unmounted_sections:
+            self._mount(index, self._unmounted_sections.pop(index))
 
     def _build_section_tabs(self, layout: QVBoxLayout) -> None:
         """Reuse the existing forms and handlers inside one page-tab shell."""
@@ -121,32 +189,14 @@ class PageSettingsV5(QWidget):
 
         # Moving cards removes their old layout items without duplicating state.
         schedule_card = content.schedule_task_editor.parentWidget()
-        support_card = content.support_task_editor.parentWidget()
+        content.support_task_editor.parentWidget().hide()
         self.schedule_page = section(schedule_card)
         self.network_page = section(content.web_program_card)
-        self.advanced_page = section(support_card)
-        from ui.error_list import ErrorListPanel
-        self.error_list_page = ErrorListPanel()
-        from ui.archive_settings import ArchiveSettingsPanel
-        self.archive_settings = ArchiveSettingsPanel()
-        self.advanced_page.widget().layout().insertWidget(1, self.archive_settings)
-        self._legacy_host = self.advanced_page
         for key in ("billing", "schedule", "web", "support"):
             content._task_buttons[key].hide()
             editor = content._task_editors[key]
             editor.setStyleSheet(settings_styles.transparent_editor(editor.objectName()))
             editor.layout().setContentsMargins(0, 8, 0, 0)
-
-        # The plan and its editor now share Automation. Keep the other three
-        # activity tabs as status/history views, with no second Automation tab.
-        self.activity.tabs.removeTab(self.activity.tabs.indexOf(self.activity.timeline_scroll))
-        timeline = self.activity.timeline_scroll.takeWidget()
-        timeline.layout().setContentsMargins(0, 0, 0, 0)
-        self.schedule_page.widget().layout().insertWidget(0, timeline)
-        from ui.reader_members import ReaderMembersPanel
-        self.reader_members = ReaderMembersPanel()
-        self.schedule_page.widget().layout().insertWidget(0, self.reader_members)
-        self.activity.layout().setContentsMargins(12, 12, 12, 12)
 
         # Attach each subtree only after its final parent is known. Building
         # the legacy stack first polished all forms, then reparented/polished
@@ -155,8 +205,8 @@ class PageSettingsV5(QWidget):
         self._unmounted_sections = {}
         for index, (page, title) in enumerate((
             (self.fleet, "ทั่วไป"), (self.schedule_page, "การทำงานอัตโนมัติ"),
-            (self.activity, "สถานะและประวัติ"), (self.network_page, "การตั้งค่าเครือข่าย"),
-            (self.advanced_page, "ขั้นสูง"), (self.error_list_page, "Error list"),
+            (None, "สถานะและประวัติ"), (self.network_page, "การตั้งค่าเครือข่าย"),
+            (None, "ขั้นสูง"), (None, "รหัสข้อผิดพลาด"),
         )):
             if index == 0:
                 self.section_tabs.addTab(page, title)
@@ -166,13 +216,12 @@ class PageSettingsV5(QWidget):
             # polish/layout in the first General navigation callback.
             host = QWidget()
             QVBoxLayout(host).setContentsMargins(0, 0, 0, 0)
-            page.hide()
-            self.destroyed.connect(page.deleteLater)
-            self._unmounted_sections[index] = page
+            if page is not None:
+                page.hide()
+                self.destroyed.connect(page.deleteLater)
+                self._unmounted_sections[index] = page
             self.section_tabs.addTab(host, title)
-        self.activity.timeline_scroll.deleteLater()
         self.stack.addWidget(self.section_tabs)
-        self.stack.addWidget(self._audit_host)
         self.stack.setCurrentWidget(self.section_tabs)
 
         layout.setContentsMargins(22, 18, 22, 18)
@@ -182,8 +231,34 @@ class PageSettingsV5(QWidget):
         content._section_editor = "billing"
         content._set_active_editor("billing", force=True)
         self.section_tabs.currentChanged.connect(self._section_changed)
+        self.section_tabs.tabBarClicked.connect(self._section_clicked)
         content.changed.connect(self._refresh_schedule_preview)
         apply_language(self)
+
+    def _apply_i18n_visibility(self, _language):
+        if "updates" in self.__dict__:
+            self.updates._apply_i18n_visibility(_language)
+        content = self.fleet_content
+        content.autostart_section.apply_language()
+        if content.network_section is not None:
+            content.network_section.apply_language()
+        if getattr(self, "_summary_language", None) != _language:
+            self._summary_language = _language
+            content._refresh_device_summary()
+            content._refresh_task_summaries()
+            content._refresh_web_access_status()
+            if self._section_index == 1:
+                self.activity.refresh_timeline()
+        if content.schedule_section is not None:
+            content.schedule_section.refresh_summary()
+        content.registration_section.emergency_button.setProperty('i18n_data', True)
+        content.registration_section.emergency_button.setText(tr('ขอใช้โหมดฉุกเฉิน…', 'Request Emergency mode…'))
+        content.registration_section.emergency_button.setAccessibleName(tr('เปิดขั้นตอนขอใช้โหมดฉุกเฉิน', 'Open the Emergency mode request steps'))
+
+    def _section_clicked(self, index: int) -> None:
+        # currentChanged does not fire when re-clicking the active tab.
+        if index == 2 and self._section_index == index:
+            self.activity.show_audit_timeline()
 
     def _section_changed(self, index: int) -> None:
         content = self.fleet_content
@@ -200,16 +275,16 @@ class PageSettingsV5(QWidget):
             )
             return
         content._section_editor = target
-        page = self._unmounted_sections.pop(index, None)
-        if page is not None:
-            self.section_tabs.widget(index).layout().addWidget(page)
-            page.show()
+        content.prepare_editor(target, self._polling)
+        self._prepare_section(index)
         content._set_active_editor(target, force=True)
         self._section_index = index
         if index == 1:
             self.activity.refresh_timeline()
         elif index == 2:
-            self.activity.refresh()
+            self.activity.show_audit_timeline()
+        elif index == 4:
+            self._refresh_advanced_history()
         apply_language(self)
 
     def _select_section(self, index: int) -> bool:
@@ -218,6 +293,10 @@ class PageSettingsV5(QWidget):
             return False
         self.stack.setCurrentWidget(self.section_tabs)
         return True
+
+    def _refresh_advanced_history(self, *_):
+        if self.advanced_tools.selector.currentData() == "history":
+            self.legacy_content._refresh_log()
 
     def _refresh_schedule_preview(self) -> None:
         if self._section_index == 1:
@@ -297,14 +376,21 @@ class PageSettingsV5(QWidget):
         apply_language(self)
 
     def show_activity(self) -> None:
-        self._select_section(2)
+        already_active = self.section_tabs.currentIndex() == 2
+        if self._select_section(2) and already_active:
+            self.activity.show_audit_timeline()
 
     def show_audit(self) -> None:
         if not self._select_section(0):
             return
-        self.stack.setCurrentWidget(self._audit_host)
         self.audit.refresh()
+        self.stack.setCurrentWidget(self._audit_host)
         apply_language(self._audit_host)
+
+    def show_updates(self) -> None:
+        if not self._select_section(4):
+            return
+        self.advanced_tools.select("updates")
 
     def show_advanced(self) -> None:
         if not self._select_section(4):
@@ -317,9 +403,9 @@ class PageSettingsV5(QWidget):
 
     def refresh(self) -> None:
         current = self.currentWidget()
-        if current is self.activity:
+        if current is self.loaded_activity:
             self.activity.refresh()
-        elif current is self.audit:
+        elif current is self.__dict__.get("audit"):
             self.audit.refresh()
         else:
             self.fleet_content.refresh_from_config()
@@ -337,12 +423,12 @@ class PageSettingsV5(QWidget):
             show_protected(True)
 
     def setCurrentWidget(self, widget: QWidget) -> None:
-        if widget is self.legacy:
+        if widget is self.__dict__.get("legacy_content"):
             self.show_advanced()
             return
-        if widget is self.activity:
+        if widget is self.loaded_activity:
             self.show_activity()
-        elif widget is self.audit:
+        elif widget is self.__dict__.get("audit"):
             self.show_audit()
         else:
             self.show_main()
@@ -355,7 +441,7 @@ class PageSettingsV5(QWidget):
         return self.fleet
 
     def widget(self, index: int) -> QWidget:
-        return self._logical_pages[index]
+        return getattr(self, ("fleet", "activity", "audit", "legacy")[index])
 
     def count(self) -> int:
-        return len(self._logical_pages)
+        return 4

@@ -1,0 +1,206 @@
+{
+  "format": 1,
+  "application_source": "8bf8d776713e514112c1fca09371433435677d8a",
+  "acceptance_kit": "6a856c6d0be89c1f5315a4e31a8192cf786de3dc",
+  "checked_at": "2026-12-04 20:59:13 UTC",
+  "versions": {
+    "5.2.12": {
+      "source_ref": "2e4d1a51c23ec9656664b28e9352105aa3cdd2bd",
+      "source_commit_tree": "1bc5a2ad5d89ef40784149ded3a5a4b5a3fe68c3",
+      "online_source_ref": "9f678ec4c0dcb090644ece2edc3f3ea3565e384e",
+      "online_commit_tree": "dabb44cf14299124c048e96eb97eb559b7c7f785",
+      "expected_schema": 34,
+      "fixture_kind": "exact-source-generated; not installed",
+      "release": {
+        "id": 396430261,
+        "tag": "v5.2.12",
+        "name": "KOMI Report V5.2.12 — Windows Online/Offline + Mac handoff",
+        "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.12",
+        "immutable": true,
+        "prerelease": false,
+        "published_at": "2026-09-25T09:35:57Z",
+        "technical_status": "unsigned HOLD; production approval not established"
+      },
+      "installer_assets": [
+        {
+          "id": 587885219,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe",
+          "bytes": 111577265,
+          "digest": "sha256:c8ce15c8503ac2f4a95293ae56003980f16ea08ad32052a2ef530b83d1129543",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 587884787,
+          "name": "KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe",
+          "bytes": 111581886,
+          "digest": "sha256:fb017e422432914043ac3ed9ca03edb529f285cec0757cf47e32757b0a9f7fc4",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.12/KOMI_Report_V5_2_12_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
+      "selected_runtime_sources_equal_between_editions": true,
+      "selected_runtime_source_map_sha256": "65a8d82ae9259b7b3908478276a743bf9d80f84ccf97f30ed6f9c268abe3fb97",
+      "fixture_module_blobs": {
+        "database": "6e4ddd9da502687796f52ab265cebca2abd6a6b6",
+        "migrations": "8d175bf7252c0a79f712411fd032aaf958d291cf",
+        "komi_version": "1e3d1d4e717aa933ce40b9c584c3c9f1bacdd1ea",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "0d7eed023f6f27e6fae0c99b1733420ce2a2821f",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "2983d2c079764256f4c55232ce713f154a9fca1a",
+        "services.pricing": "60e0f59b96e350fc6fb4868c639d32bdec572ee5",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
+    },
+    "5.2.17": {
+      "source_ref": "af5c1f77d77a3d92454a04c26340a963e3e05835",
+      "source_commit_tree": "06455b30cf921aa7286441cf9a5c2087cdfb644a",
+      "online_source_ref": "ac0a144e8e706d9466053ad24db1f6e9c22d4a9e",
+      "online_commit_tree": "06455b30cf921aa7286441cf9a5c2087cdfb644a",
+      "expected_schema": 35,
+      "fixture_kind": "exact-source-generated; not installed",
+      "release": {
+        "id": 449714451,
+        "tag": "v5.2.17",
+        "name": "KOMI Report 5.2.17 — Online & Offline (Unsigned UAT)",
+        "url": "https://github.com/binlabongbom/komi-report-v5/releases/tag/v5.2.17",
+        "immutable": true,
+        "prerelease": true,
+        "published_at": "2026-11-18T08:46:57Z",
+        "technical_status": "unsigned HOLD; production approval not established"
+      },
+      "installer_assets": [
+        {
+          "id": 762617622,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe",
+          "bytes": 111807926,
+          "digest": "sha256:e1340af900eec8aecd39d956a27cf6bd39c13346e92ed3044f1256b31c5f280e",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Offline_Installer.exe"
+        },
+        {
+          "id": 762629529,
+          "name": "KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe",
+          "bytes": 111797031,
+          "digest": "sha256:3de78288613e458dadeec6c7cbb8e6ced2d6c0e791d3b3fc29ab580d7ccaa278",
+          "url": "https://github.com/binlabongbom/komi-report-v5/releases/download/v5.2.17/KOMI_Report_V5_2_17_Windows_x64_Online_Installer.exe"
+        }
+      ],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "metadata_gap": "Installer bytes and bundled Python/SQLite were not downloaded or executed; release metadata does not prove runtime equivalence.",
+      "selected_runtime_sources_equal_between_editions": true,
+      "selected_runtime_source_map_sha256": "b2fee0e40c06d989ad91036b8954ccf61fcc4407878732fc2d4cc956fd4a253e",
+      "fixture_module_blobs": {
+        "database": "e796e77d2482632e5abd31cf333964e0c9610fa1",
+        "migrations": "593e999bf022d471801e7a6faf23d2480b634791",
+        "komi_version": "beddf6f185eff3d711ec6161f72ef8c1c7e9ab3f",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "fa15a70b8c6e2565b69a94911c290fdc296d3201",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "b4c21d873e2842ac1d79d68f9f8321c7d11196d0",
+        "services.pricing": "a95b591f6a1b03190d1bc038f104eab36b682c86",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
+    },
+    "5.2.4": {
+      "source_ref": "6c8c3c35a14c0f95ba34572cc11925640ccfd91f",
+      "source_commit_tree": "422104230005ece5a43a351616efb96c26ba91eb",
+      "expected_schema": 19,
+      "fixture_kind": "exact-source-generated; not installed",
+      "provenance": {
+        "kind": "owner-repository build record and exact Git source; no named release/tag verified",
+        "record_commit": "24c1a501240618db0b836157f6dbc4f95f58985e",
+        "record_path": "work/01a03696-8cdf-7023-b5ce-58c090fd09f1/PROJECT.md",
+        "source_version_blob": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+        "prepared_commit": "aa8bda3a7d4e4d43ed61611d158d64ac8d43fed8",
+        "prepared_tree": "edad350638907fcd600160d1fe59ffb5e5f84352",
+        "critical_data_runtime_matches_prepared_source": true,
+        "critical_runtime_blobs": {
+          "source/komi_version.py": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+          "source/migrations.py": "40f26327a3d888e3aebc25470035098781cf8b29",
+          "source/database.py": "410de408ef7b5fb0180708225f8931025c89c755",
+          "source/config.py": "e803f324de3ed66898efac570ae264501d9ab3d4",
+          "source/services/daily_cache.py": "35f097f4ff42a5bd58680abbbf54a61df40f9251",
+          "source/services/subject_history.py": "704630a97861ae27bc575369d6efc9ec7714160b",
+          "source/services/raw_counter_history.py": "cefa1ea7eeff1668c862316d628dff1a124a829c",
+          "source/services/monthly_history.py": "aee944e652fa4a04c0c2ceec57d30203c1b66938",
+          "source/services/import_service.py": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e",
+          "source/services/pricing.py": "68ed2502c4b3f645372fdcbf3c1ae33e4a013948"
+        }
+      },
+      "documented_unsigned_artifact": {
+        "name": "KOMI_Report_V5_2_4_Windows_x64_Installer.exe",
+        "bytes": 112805058,
+        "sha256": "21267193c13c9bb88448b50000416a75a0d5c166bbf15f0df9be4ed260c9ed5d",
+        "authority": "historical build record only; artifact bytes not verified",
+        "build_environment_recorded": "windows-arm64-vm-preflight",
+        "production_go_recorded": false
+      },
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "installed_customer_build_matched": false,
+      "metadata_gap": "No 5.2.4 GitHub Release in inspected list; no actual installer, installed About/build, archive or bundled SQLite examined. Source identity is verified independently; installed equivalence is not established.",
+      "target_candidate": "af39a5c8e54e922fcfb3baf0e68bf1240331904a",
+      "fixture_module_blobs": {
+        "database": "410de408ef7b5fb0180708225f8931025c89c755",
+        "migrations": "40f26327a3d888e3aebc25470035098781cf8b29",
+        "komi_version": "fe064dfc20c05c1119427c497a040d2e3045f49d",
+        "config": "e803f324de3ed66898efac570ae264501d9ab3d4",
+        "services.daily_cache": "35f097f4ff42a5bd58680abbbf54a61df40f9251",
+        "services.subject_history": "704630a97861ae27bc575369d6efc9ec7714160b",
+        "services.raw_counter_history": "cefa1ea7eeff1668c862316d628dff1a124a829c",
+        "services.monthly_history": "aee944e652fa4a04c0c2ceec57d30203c1b66938",
+        "services.pricing": "68ed2502c4b3f645372fdcbf3c1ae33e4a013948",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
+    },
+    "5.2.16": {
+      "source_ref": "4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+      "source_commit_tree": "ec4f127ef5c6694c37fa2db8b697b0c62696a6c8",
+      "expected_schema": 35,
+      "fixture_kind": "exact-source-generated; not installed",
+      "provenance": {
+        "kind": "owner-repository exact version-change commit; no named release/tag verified",
+        "version_change_commit": "4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+        "source_version_blob": "1672562af2d65c28553abef13f796fceee7328e0",
+        "source_version": "5.2.16",
+        "source_migration_blob": "593e999bf022d471801e7a6faf23d2480b634791",
+        "source_commit_url": "https://github.com/binlabongbom/komi-report-v5/commit/4b13023d6dda3ec82386b5a3dd26b45b33f7944e",
+        "named_tag_verified": false,
+        "named_release_verified": false
+      },
+      "installer_assets": [],
+      "installer_bytes_downloaded": false,
+      "installer_executed": false,
+      "shipped_sqlite_build_verified": false,
+      "installed_customer_build_matched": false,
+      "metadata_gap": "Exact 5.2.16 source and schema are verified. No named release/tag, installer hash, package manifest or installed Online Registration build/source join is established. Source fixture admission is not installed provenance.",
+      "fixture_module_blobs": {
+        "database": "e796e77d2482632e5abd31cf333964e0c9610fa1",
+        "migrations": "593e999bf022d471801e7a6faf23d2480b634791",
+        "komi_version": "1672562af2d65c28553abef13f796fceee7328e0",
+        "config": "8f1f34eb0646debb854dbbcc006bafba6351a890",
+        "services.daily_cache": "fa15a70b8c6e2565b69a94911c290fdc296d3201",
+        "services.subject_history": "6aae172f1eb6301976ef6ec31e28a527d2c45acb",
+        "services.raw_counter_history": "4dd57e409ee9a553a95ec39a83d24281aead2dd1",
+        "services.monthly_history": "b4c21d873e2842ac1d79d68f9f8321c7d11196d0",
+        "services.pricing": "a95b591f6a1b03190d1bc038f104eab36b682c86",
+        "services.import_service": "851f92f74a41915a4a6dd0b83ff702cec5e14f8e"
+      }
+    }
+  },
+  "text_asset_fetch": {
+    "version": "5.2.12",
+    "asset_id": 587935068,
+    "asset": "RELEASE_CONTENTS.json",
+    "result": "Connector returned404 although asset is listed in release metadata; not retried",
+    "bytes_verified": false
+  }
+}

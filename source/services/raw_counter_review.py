@@ -1,8 +1,8 @@
 """Reviewed local baselines for exact Web counters, committed with their audit."""
-from datetime import date, datetime
 import hashlib
 import json
 import uuid
+from datetime import date, datetime
 
 from database import _open
 
@@ -28,7 +28,7 @@ class RawCounterReviewStore:
         values = cursor.fetchone()
         if values is None:
             raise ValueError("Missing Web observation")
-        row = dict(zip((column[0] for column in cursor.description), values))
+        row = dict(zip((column[0] for column in cursor.description), values, strict=True))
         device = conn.execute("SELECT name,serial,host FROM devices WHERE slot=?", (slot,)).fetchone()
         if (not device or not device[1] or row["device_serial_snapshot"] != device[1]
                 or not json.loads(row["counter_review_json"]) or not row["sample_count"]):
@@ -36,7 +36,7 @@ class RawCounterReviewStore:
         if conn.execute("SELECT 1 FROM daily_meter_records WHERE device_slot=? AND record_date=?",
                         (slot, day.isoformat())).fetchone():
             raise ValueError("Finalized days require an amended-report workflow")
-        return row, dict(zip(("name", "serial", "host"), device))
+        return row, dict(zip(("name", "serial", "host"), device, strict=True))
 
     def preview_counter_baseline(self, slot: int, day: date, key: str) -> dict:
         with _open(commit=False) as conn:

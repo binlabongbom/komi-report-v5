@@ -3,16 +3,16 @@
 Files are immutable bounded chunks inside year folders. Hot sequence/identity
 and delivery metadata stay in SQLite; only the large parsed payload moves.
 """
-from calendar import monthrange
-from contextlib import closing
-from datetime import date, datetime, UTC
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import uuid
 import zlib
+from calendar import monthrange
+from contextlib import closing
+from datetime import UTC, date, datetime
+from pathlib import Path
 from time import monotonic
 
 from database import get_db_path

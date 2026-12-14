@@ -5,18 +5,24 @@ does not infer an epoch for a legacy unbound event or automatically adopt a
 remote decision. Maxima are indexed during assignment, so a replacement preview
 does not scan years of Web payloads. The complete journal remains the audit trail.
 """
+import hashlib
+import json
+import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime
-import hashlib
-import json
 from pathlib import Path
-import sqlite3
 
 from database import get_db_path
 from services.slot_meter_continuity import (
-    EpochObservation, counter_values, project_epoch, reviewed_epoch, validate_epoch,
-    _encoded_number, _number, _json,
+    EpochObservation,
+    _encoded_number,
+    _json,
+    _number,
+    counter_values,
+    project_epoch,
+    reviewed_epoch,
+    validate_epoch,
 )
 from services.web_observations import WebObservationStore
 

@@ -33,10 +33,10 @@ class AutostartSection:
         self.autostart.setAccessibleName("เปิดโปรแกรมอัตโนมัติเมื่อเข้าสู่ระบบ")
         self.autostart_status = QLabel()
         self.autostart_status.setWordWrap(True)
-        autostart_title = QLabel("เปิดโปรแกรมอัตโนมัติ")
+        self.autostart_title = autostart_title = QLabel("เปิดโปรแกรมอัตโนมัติ")
         autostart_title.setFont(fnt(F_MD, True))
         autostart_title.setStyleSheet(text_styles.label("#102A43", border="none"))
-        autostart_note = QLabel("กำหนดให้ KOMI Report เริ่มทำงานเมื่อผู้ใช้เข้าสู่ระบบปฏิบัติการ")
+        self.autostart_note = autostart_note = QLabel("กำหนดให้ KOMI Report เริ่มทำงานเมื่อผู้ใช้เข้าสู่ระบบปฏิบัติการ")
         autostart_note.setWordWrap(True)
         autostart_note.setStyleSheet(text_styles.label("#52677D", border="none"))
         autostart_body.addWidget(autostart_title)
@@ -48,7 +48,7 @@ class AutostartSection:
             autostart_actions,
             self.autostart_save_button,
         ) = editor_actions(
-            "บันทึก Auto-start",
+            "บันทึกการเปิดโปรแกรม",
             on_save,
             on_cancel,
         )
@@ -57,27 +57,27 @@ class AutostartSection:
         self.autostart.toggled.connect(lambda _checked: on_dirty())
 
     def refresh_status(self, registered: bool | None) -> None:
+        self.registered = registered
+        self.apply_language()
+
+    def apply_language(self):
+        for widget in (self.autostart, self.autostart_title, self.autostart_note, self.autostart_status):
+            widget.setProperty('i18n_data', True)
+        self.autostart.setText(tr('เปิดเมื่อผู้ใช้เข้าสู่ระบบ', 'Start when a user signs in'))
+        self.autostart.setAccessibleName(self.autostart.text())
+        self.autostart_title.setText(tr('เปิดเมื่อเข้าสู่ระบบ', 'Start at sign-in'))
+        self.autostart_note.setText(tr('ตั้งให้ตัวอ่านเริ่มหลังเข้าสู่ Windows',
+            'Start the reader after signing in to Windows.'))
+        registered = getattr(self, 'registered', None)
         if registered is True:
-            self.autostart_status.setText(
-                tr(
-                    "พบ OS registration สำหรับเปิดอัตโนมัติแล้ว",
-                    "Automatic start is registered with the operating system",
-                )
-            )
-            self.autostart_status.setStyleSheet(settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS)
+            text = tr('เปิดการเริ่มเมื่อเข้าสู่ Windows แล้ว', 'Start at Windows sign-in is enabled.')
+            style = settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS
         elif registered is False:
-            self.autostart_status.setText(
-                tr(
-                    "ไม่พบ OS registration · เลือก checkbox แล้วกดบันทึกเพื่อเปิดใช้งาน",
-                    "No OS registration found. Select the checkbox and save to enable it.",
-                )
-            )
-            self.autostart_status.setStyleSheet(settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS_WARNING)
+            text = tr('ปิดการเริ่มเมื่อเข้าสู่ Windows', 'Start at Windows sign-in is disabled.')
+            style = settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS_INACTIVE
         else:
-            self.autostart_status.setText(
-                tr(
-                    "ตรวจ OS registration ไม่ได้ · checkbox แสดงค่าที่บันทึกไว้",
-                    "OS registration could not be checked. The checkbox shows the stored setting.",
-                )
-            )
-            self.autostart_status.setStyleSheet(settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS_INACTIVE)
+            text = tr('ยังตรวจรายการเปิดเมื่อเข้าสู่ระบบไม่ได้ · ช่องเลือกแสดงค่าที่บันทึกไว้',
+                      'The sign-in entry could not be checked. The option shows the stored setting.')
+            style = settings_styles.FLEET_SETTINGS_AUTOSTART_STATUS_INACTIVE
+        self.autostart_status.setText(text)
+        self.autostart_status.setStyleSheet(style)

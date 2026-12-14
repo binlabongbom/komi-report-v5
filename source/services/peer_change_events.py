@@ -3,8 +3,8 @@
 No background thread, network timer or cross-process singleton is created here.
 Lost wakeups after a crash are recovered from the durable queue at startup.
 """
-from functools import wraps
 import logging
+from functools import wraps
 from pathlib import Path
 from threading import RLock
 from weakref import WeakMethod

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 REGISTRATION_NOTICE_VERSION = "KOMI-REG-2026-08-25-V52"
 
-_THAI_NOTICE = f"""ประกาศข้อมูลการลงทะเบียนและ Total Meter ของ KOMI Report V5.2
-เวอร์ชัน {REGISTRATION_NOTICE_VERSION} · ใช้กับ KOMI Report V5.2
+_THAI_NOTICE = f"""ประกาศข้อมูลการลงทะเบียนและ Total Meter ของ KOMI Report V5.3
+เวอร์ชัน {REGISTRATION_NOTICE_VERSION} · ใช้กับ KOMI Report V5.3
 
 ข้อมูลชุดนี้ออกแบบให้เป็นข้อมูลของนิติบุคคล การติดตั้ง และอุปกรณ์ ไม่ใช่ข้อมูลส่วนบุคคล ผู้ใช้ต้องกรอกเฉพาะชื่อบริษัท/หน่วยงานและห้ามกรอกชื่อบุคคล
 
@@ -28,7 +28,7 @@ _THAI_NOTICE = f"""ประกาศข้อมูลการลงทะเ�
 ข้อมูลจะไม่ถูกขาย ไม่ใช้โฆษณาแบบเจาะจง และไม่ใช้วิเคราะห์ผู้ใช้หรือเนื้อหาเอกสาร
 
 4. เงื่อนไขการใช้งาน
-KOMI Report เป็นโปรแกรมที่ให้ใช้ร่วมกับเครื่อง Konica Minolta ตามสัญญาหลักของลูกค้า และต้องลงทะเบียน Online หรือใช้ Offline License ที่ถูกต้องก่อนเริ่มใช้งาน การลงทะเบียนไม่ใช่การขอสิทธิ์เข้าถึงข้อมูลงานพิมพ์หรือข้อมูลผู้ใช้งาน และไม่กระทบการคำนวณ Meter, Billing, Report หรือ Excel ภายในเครื่อง
+KOMI Report ใช้งานฟรี เมื่อบันทึกการตั้งค่า ระบบจะลงทะเบียนเพื่อเก็บสถิติการใช้งาน หากยังไม่สำเร็จ ระบบจะลองใหม่เบื้องหลังทุกครั้งที่เปิดโปรแกรม รวมถึงกรณีที่เคยเข้าโหมดฉุกเฉินด้วยเบอร์โทรบริษัท ระหว่างรอสามารถใช้งานในเครื่องได้ เบอร์โทรที่กรอกจะตรวจสอบในเครื่องเท่านั้น การลงทะเบียนไม่ใช่การขอสิทธิ์เข้าถึงข้อมูลงานพิมพ์หรือข้อมูลผู้ใช้งาน และไม่กระทบการคำนวณ Meter, Billing, Report หรือ Excel ภายในเครื่อง
 
 5. ผู้ที่เข้าถึงได้
 เฉพาะผู้ดูแล KOMI Report/Support ที่ได้รับสิทธิ์ และผู้ให้บริการ Hosting ตามหน้าที่ ระบบหลังบ้านต้องใช้ Login และกำหนดสิทธิ์ตามบทบาท ห้ามเปิดข้อมูล Registration เป็นสาธารณะ
@@ -46,8 +46,8 @@ KOMI Report เป็นโปรแกรมที่ให้ใช้ร่�
 
 ข้อมูลนี้ใช้เฉพาะการลงทะเบียนระบบ การติดตาม Aggregate Total Meter และงาน Support ตามขอบเขตข้างต้น"""
 
-_ENGLISH_NOTICE = f"""KOMI Report V5.2 Registration and Total Meter Data Notice
-Version {REGISTRATION_NOTICE_VERSION} · KOMI Report V5.2
+_ENGLISH_NOTICE = f"""KOMI Report V5.3 Registration and Total Meter Data Notice
+Version {REGISTRATION_NOTICE_VERSION} · KOMI Report V5.3
 
 This dataset is designed to contain organisation, installation, and device information—not personal data. Users must enter a company/organisation name only and must not enter a person's name.
 
@@ -70,7 +70,7 @@ An unchanged Total Meter is a warning to investigate, not proof that a printer i
 The data is not sold, used for targeted advertising, or used to profile users or document content.
 
 4. Conditions of use
-KOMI Report is supplied for use with Konica Minolta devices under the customer's master agreement and requires successful Online Registration or a valid Offline License before use. Registration does not grant access to print-job or user data and does not change local Meter, Billing, Report, or Excel calculations.
+KOMI Report is free to use. Saving setup starts registration for usage statistics. Pending registration retries in the background at every launch, including after emergency access by company phone number. Local work can continue while registration is pending. The phone number is checked locally only. Registration does not grant access to print-job or user data and does not change local Meter, Billing, Report, or Excel calculations.
 
 5. Access
 Access is limited to authorised KOMI Report administrators/Support and the Hosting provider as required to operate the service. The back office must require login and role-based access. Registration data must not be public.

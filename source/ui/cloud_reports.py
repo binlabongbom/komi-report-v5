@@ -19,25 +19,30 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLayout,
+    QMenu,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QStyle,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from i18n import ENGLISH, apply_language, get_language, tr, translate_text
+from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, apply_language, get_language, tr, translate_text
 from services.legacy_history_import import build_legacy_usage_intervals
+from services.legacy_readings import LatestReadings
 from services.report_chart_models import (
     build_overview_timeline,
     build_paper_mix,
     build_printer_timeline,
     slot_label,
 )
+from services.report_display import format_report_timestamp
 from services.report_models import (
     RawCell,
     _combined,
@@ -53,6 +58,7 @@ from services.report_period_policy import (
     validate_preview_period,
 )
 from services.report_public_users import build_public_user_rows
+from services.report_subject_names import reported_subject_ids
 from ui.chart_lifecycle import replace_chart
 from ui.components.metric_card import MetricCard
 from ui.flow_layout import FlowLabel, FlowLayout, FlowWidget
@@ -60,8 +66,8 @@ from ui.numeric_inputs import NumericDateEdit as QDateEdit
 from ui.page_tabs import PageHeading
 from ui.page_tabs import PageTabs as QTabWidget
 from ui.reports.charts import paper_legend_entries, render_chart
+from ui.reports.readings import LegacyReadingsPanel
 from ui.styles import reports as report_styles
-from ui.styles import surfaces as surfaces_styles
 from ui.styles import text as text_styles
 from ui.styles.reports import (
     BLUE,
@@ -70,7 +76,9 @@ from ui.styles.reports import (
     NAVY,
 )
 from ui.usage_table import PrinterUsageTable, UsageTable
-from widgets import FrozenLeftTable, VisibleCheckBox
+from widgets import ChevronComboBox, FrozenLeftTable, VisibleCheckBox
+
+TOTAL_CUMULATIVE_PRINT = "Total"
 
 USAGE_METRICS = (
     ("print_a3_color", "Print A3 Color", "print"),
@@ -172,7 +180,7 @@ def _record_identity(record) -> str:
 class _CloudOverviewMetricCard(MetricCard):
     """Overview summary card styled to match the operational Overview page."""
 
-    def __init__(self, title: str, *, accent: str, parent=None) -> None:
+    def __init__(self, title: str, *, accent: str, full_width_detail: bool = False, parent=None) -> None:
         super().__init__(
             title, object_prefix="cloud_overview_metric", accent=accent,
             transparent_value=True, parent=parent,
@@ -180,9 +188,11 @@ class _CloudOverviewMetricCard(MetricCard):
         self._full_title = title
         self._full_value = "—"
         self._full_detail = ""
+        self._full_width_detail = full_width_detail
         self._compact = None
         self._accent = accent
         self._value_pixel_size = None
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = QGridLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setHorizontalSpacing(6)
@@ -195,8 +205,13 @@ class _CloudOverviewMetricCard(MetricCard):
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.lbl_val.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.lbl_title, 0, 0)
-        layout.addWidget(self.lbl_detail, 1, 0)
-        layout.addWidget(self.lbl_val, 0, 1, 2, 1)
+        if full_width_detail:
+            self.lbl_detail.setWordWrap(True)
+            layout.addWidget(self.lbl_detail, 1, 0, 1, 2)
+            layout.addWidget(self.lbl_val, 0, 1)
+        else:
+            layout.addWidget(self.lbl_detail, 1, 0)
+            layout.addWidget(self.lbl_val, 0, 1, 2, 1)
         self.set_compact(False)
 
     def set_compact(self, compact: bool) -> None:
@@ -213,7 +228,7 @@ class _CloudOverviewMetricCard(MetricCard):
         )
         self.lbl_val.setFixedHeight(QFontMetrics(value_font).height())
         margins = self.layout().contentsMargins()
-        self.setFixedHeight(
+        self.setMinimumHeight(
             max(text_height, self.lbl_val.height())
             + margins.top() + margins.bottom() + 2
         )
@@ -265,6 +280,16 @@ class _CloudOverviewMetricCard(MetricCard):
         self.lbl_val.setText(self._full_value)
         full_detail = translate_text(self._full_detail) if get_language() == ENGLISH else self._full_detail
         self.lbl_detail.setToolTip(full_detail)
+        if self._full_width_detail:
+            self._set_detail(full_detail)
+            width = max(1, self.contentsRect().width() - margins.left() - margins.right())
+            detail_height = max(14, self.lbl_detail.heightForWidth(width))
+            self.lbl_detail.setFixedHeight(detail_height)
+            self.setMinimumHeight(
+                max(self.lbl_title.height(), self.lbl_val.height()) + detail_height
+                + self.layout().verticalSpacing() + margins.top() + margins.bottom() + 2
+            )
+            return
         detail = self.lbl_detail.fontMetrics().elidedText(
             full_detail, Qt.TextElideMode.ElideRight,
             max(1, self.lbl_detail.contentsRect().width()),
@@ -352,17 +377,23 @@ class CloudReportsWidget(QWidget):
     export_range_requested = pyqtSignal(object)
     period_changed = pyqtSignal(object)
     reading_status_requested = pyqtSignal()
+    history_preview_requested = pyqtSignal()
+    copy_import_requested = pyqtSignal()
 
     def __init__(self, parent=None, *, staged: bool = False) -> None:
         super().__init__(parent)
         self._staged = staged
         self._export_busy = False
         self._has_data = False
+        self._total_unverified = False
         self._data_tab: int | None = None
         self._prepared_models = {}
         self._rendered_tokens = {}
         self._snapshot_token = None
         self._loaded_tabs: set[int] = set()
+        self._context_pending: set[int] = set()
+        self._context_rendering: set[int] = set()
+        self._context_placeholders = {}
         self._data_revision = 0
         self._render_generation = 0
         self._pending_render_tail = None
@@ -371,13 +402,15 @@ class CloudReportsWidget(QWidget):
         self._render_tail_timer.timeout.connect(self._run_render_tail)
         self._row_revisions = {"users": -1, "printers": -1}
         self._loading = False
+        self._loading_message = ("กำลังโหลดรายงาน…", "Loading reports…")
+        self._report_language = None
         self._tab_loading: set[int] = set()
         self._built_tabs: set[int] = set()
         self._tab_hosts: dict[int, QWidget] = {}
         self._tab_placeholders: dict[int, QLabel] = {}
         self._usage_meter_baselines: tuple = ()
         self.users_page = self.printers_page = self.usage_page = None
-        self.legacy_raw_page = self.legacy_history_page = None
+        self.legacy_raw_page = None
         self._records: tuple = ()
         self._daily_records: tuple = ()
         self._usage_daily_records: tuple = ()
@@ -411,10 +444,9 @@ class CloudReportsWidget(QWidget):
 
     def _build(self) -> None:
         self.setObjectName("cloud_reports")
-        self.setStyleSheet(
-            report_styles.base_qss()
-        )
-        self._base_qss = self.styleSheet()
+        self._base_qss = report_styles.base_qss()
+        self._initial_compact = self.width() < 1144 or self.height() < 760
+        self.setStyleSheet(self._base_qss + report_styles.density_qss(self._initial_compact))
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
         root.setSpacing(12)
@@ -443,14 +475,32 @@ class CloudReportsWidget(QWidget):
         self.export_button.setAccessibleName("ส่งออกรายงานเป็นไฟล์ Excel")
         self.export_button.clicked.connect(self.export_requested.emit)
         heading.addWidget(self.export_button, 0, 2)
-        self.refresh_button = QPushButton("รีเฟรช")
+        self.refresh_button = QPushButton("โหลดรายงานอีกครั้ง")
         self.refresh_button.setObjectName("cloud_primary")
-        self.refresh_button.setAccessibleName("รีเฟรชข้อมูลรายงาน")
+        self.refresh_button.setAccessibleName(tr("โหลดรายงานจากข้อมูลที่บันทึกไว้", "Reload report from saved readings"))
+        self.refresh_button.setToolTip(self.refresh_button.accessibleName())
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         heading.addWidget(self.refresh_button, 0, 3)
+        self.report_tools_button = QToolButton()
+        self.report_tools_button.setText('⋯')
+        self.report_tools_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.report_tools_button.setProperty('i18n_data', True)
+        self.report_tools_button.setFixedWidth(40)
+        self.report_tools_button.setAccessibleName(tr('เพิ่มเติม', 'More'))
+        self.report_tools_button.setToolTip(tr('เพิ่มเติม', 'More'))
+        self.report_tools_menu = QMenu(self.report_tools_button)
+        self.history_preview_action = self.report_tools_menu.addAction(tr('ตรวจยอดจากสำเนาฐานข้อมูล', 'Review usage from a database copy'))
+        self.history_preview_action.triggered.connect(self.history_preview_requested.emit)
+        self.copy_import_action = self.report_tools_menu.addAction(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)'))
+        self.copy_import_action.triggered.connect(self.copy_import_requested.emit)
+        self.report_tools_menu.aboutToShow.connect(lambda: self.copy_import_action.setText(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)')))
+        self.report_tools_menu.aboutToShow.connect(lambda: self.history_preview_action.setText(tr('ตรวจยอดจากสำเนาฐานข้อมูล', 'Review usage from a database copy')))
+        self.report_tools_button.setMenu(self.report_tools_menu)
+        heading.addWidget(self.report_tools_button, 0, 4)
         root.addWidget(self.header)
 
         self.error_label = QLabel("")
+        self.error_label.setProperty("i18n_data", True)
         self.error_label.setObjectName("cloud_error")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
@@ -482,6 +532,7 @@ class CloudReportsWidget(QWidget):
         self.loading_indicator.setFixedSize(36, 8)
         self.loading_indicator.setAccessibleName(tr("กำลังโหลดรายงาน", "Loading reports"))
         self.loading_label = QLabel(tr("กำลังโหลดรายงาน…", "Loading reports…"))
+        self.loading_label.setProperty("i18n_data", True)
         self.loading_label.setObjectName("cloud_subtitle")
         self.loading_label.setWordWrap(True)
         self.loading_label.setMinimumWidth(0)
@@ -501,13 +552,23 @@ class CloudReportsWidget(QWidget):
         self._empty_header_status = QWidget()
         self.header_status.addWidget(self._empty_header_status)
         self.header_status.setCurrentWidget(self.updated_label)
-        heading.addWidget(self.header_status, 0, 1)
+        # Start narrow so Qt cannot enlarge a newly shown Windows widget before
+        # the first responsive-layout timer has run. Widen after measuring the
+        # actual control hints (font, locale and platform all affect them).
+        for widget in (self._header_title, self.header_status, self.export_button,
+                       self.refresh_button, self.report_tools_button):
+            heading.removeWidget(widget)
+        heading.addWidget(self._header_title, 0, 0, 1, 5)
+        for column, widget in enumerate((self.header_status, self.export_button,
+                                         self.refresh_button, self.report_tools_button), 1):
+            heading.addWidget(widget, 1, column)
+        self._compact_header = True
         self._slow_loading_timer = QTimer(self)
         self._slow_loading_timer.setSingleShot(True)
         self._slow_loading_timer.setInterval(5000)
         self._slow_loading_timer.timeout.connect(self._show_slow_loading)
 
-        self.tabs = QTabWidget()
+        self.tabs = QTabWidget(self)
         self.tabs.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
         self.tabs.setObjectName("cloud_report_tabs")
         self.tabs.setDocumentMode(False)
@@ -520,29 +581,28 @@ class CloudReportsWidget(QWidget):
         self.tab_scrolls: list[QScrollArea] = []
         self._built_tabs.add(0)
         if self._staged:
-            for index, title in enumerate(("Overview", "Users", "Printers", "Usage", "Legacy")):
-                host = QWidget()
+            for index, title in enumerate(("Overview", "Users", "Printers", "Usage", "Legacy · ค่าที่อ่านจากเครื่อง")):
+                host = QWidget(self.tabs)
                 layout = QVBoxLayout(host)
                 layout.setContentsMargins(0, 0, 0, 0)
                 self._tab_hosts[index] = host
+                self.tabs.addTab(host, title)
                 if index == 0:
-                    layout.addWidget(self._scrolling_tab(self.overview_page))
+                    layout.addWidget(self._scrolling_tab(self.overview_page, host))
                 else:
                     placeholder = QLabel("กำลังเตรียมรายงาน…")
                     placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     layout.addWidget(placeholder)
                     self._tab_placeholders[index] = placeholder
-                self.tabs.addTab(host, title)
         else:
             self.users_page = self._build_users()
             self.printers_page = self._build_printers()
             self.usage_page = self._build_usage()
             self.legacy_raw_page = self._build_legacy_raw()
-            self.legacy_history_page = self._build_legacy_history()
             for page, title in (
                 (self.overview_page, "Overview"), (self.users_page, "Users"),
                 (self.printers_page, "Printers"), (self.usage_page, "Usage"),
-                (self.legacy_raw_page, "Legacy"),
+                (self.legacy_raw_page, "Legacy · ค่าที่อ่านจากเครื่อง"),
             ):
                 self.tabs.addTab(self._scrolling_tab(page), title)
             self._built_tabs.update(range(5))
@@ -551,10 +611,31 @@ class CloudReportsWidget(QWidget):
 
     @property
     def has_data(self) -> bool:
-        return self._has_data and (self._data_tab is None or self.tabs.currentIndex() in self._loaded_tabs)
+        return (not self._total_unverified and self.tabs.currentIndex() not in (self._context_pending | self._context_rendering) and self._has_data
+                and (self._data_tab is None or self.tabs.currentIndex() in self._loaded_tabs))
+
+    def hide_previous_context(self, index: int) -> None:
+        """Keep date controls available while hiding quantities for another scope."""
+        self._context_pending.add(index)
+        self._context_rendering.discard(index)
+        self._cancel_render_tail()
+        self._update_context_visibility()
+        self._update_loading_visibility()
+
+    def _update_context_visibility(self) -> None:
+        hidden = self._context_pending | self._context_rendering
+        for index, name in enumerate(('overview_page', 'users_page', 'printers_page', 'usage_page', 'legacy_raw_page')):
+            page = getattr(self, name, None)
+            for scroll in self.tab_scrolls:
+                if scroll.widget() is page:
+                    scroll.setVisible(self._preview_blocked_period is None and index not in hidden)
+        for page, label in self._context_placeholders.items():
+            label.setVisible(self._preview_blocked_period is None and any(
+                getattr(self, name, None) is page and index in hidden
+                for index, name in enumerate(('overview_page', 'users_page', 'printers_page', 'usage_page', 'legacy_raw_page'))))
 
     def _can_render_tab(self, index: int) -> bool:
-        return (self._preview_blocked_period is None and index in self._built_tabs and self._has_data
+        return (index not in self._context_pending and self._preview_blocked_period is None and index in self._built_tabs and self._has_data
                 and (self._data_tab is None or self._data_tab == index))
 
     @property
@@ -571,13 +652,11 @@ class CloudReportsWidget(QWidget):
                         self._build_usage, self._build_legacy_raw)
             page = builders[index]()
             setattr(self, attributes[index], page)
-            if index == 4:
-                self.legacy_history_page = self._build_legacy_history()
             placeholder = self._tab_placeholders.pop(index)
             host = self._tab_hosts[index]
             host.layout().removeWidget(placeholder)
             placeholder.deleteLater()
-            host.layout().addWidget(self._scrolling_tab(page))
+            host.layout().addWidget(self._scrolling_tab(page, host))
             self._built_tabs.add(index)
             if self._period is not None:
                 self.set_periods((), self._period)
@@ -600,8 +679,10 @@ class CloudReportsWidget(QWidget):
             self.error_label.hide()
             if not was_loading:
                 self._slow_loading_timer.start()
-                self.loading_label.setText(tr("กำลังอัปเดตรายงาน…", "Updating reports…") if self.has_data
-                                           else tr("กำลังโหลดรายงาน…", "Loading reports…"))
+                if self.has_data:
+                    self._set_loading_message("กำลังอัปเดตรายงาน…", "Updating reports…")
+                else:
+                    self._set_loading_message("กำลังโหลดรายงาน…", "Loading reports…")
         else:
             self._slow_loading_timer.stop()
         self._update_loading_visibility()
@@ -620,19 +701,34 @@ class CloudReportsWidget(QWidget):
     def _update_loading_visibility(self) -> None:
         tail_busy = self._pending_render_tail is not None and self._pending_render_tail[2] == self.tabs.currentIndex()
         busy = self._loading or self.tabs.currentIndex() in self._tab_loading or tail_busy
+        for label in self._context_placeholders.values():
+            label.setText(tr('กำลังโหลดช่วงที่เลือก…\nยอดจะแสดงเมื่อข้อมูลพร้อม',
+                'Loading the selected period…\nTotals will appear when the data is ready') if busy else
+                tr('ยังแสดงยอดช่วงที่เลือกไม่ได้\nกดลองใหม่ หรือเลือกช่วงวันอื่น',
+                   'Totals for the selected period are unavailable\nRetry or choose another period'))
         self.header_status.setCurrentWidget(
             self.loading_panel if busy or not self.error_label.isHidden() else
             self._empty_header_status if self._preview_blocked_period is not None else self.updated_label)
         self.loading_indicator.setVisible(busy)
         if busy and not self._slow_loading_timer.isActive() and not self._loading:
-            self.loading_label.setText(tr("กำลังโหลดรายงาน…", "Loading reports…"))
+            self._set_loading_message("กำลังโหลดรายงาน…", "Loading reports…")
             self._slow_loading_timer.start()
         if not busy:
             self._slow_loading_timer.stop()
         self.retry_button.setVisible(not busy or not self._slow_loading_timer.isActive())
-        self.export_button.setEnabled(not self._export_busy and (
+        self.export_button.setEnabled(not self._total_unverified and not self._export_busy and (
             self.has_data or self._preview_blocked_period is not None or not self._staged))
-        self.preview_export_button.setEnabled(not self._export_busy)
+        self.preview_export_button.setEnabled(not self._total_unverified and not self._export_busy)
+        if hasattr(self, 'user_visualization'):
+            self.user_visualization.set_available(self._users_visual_ready())
+            if self.tabs.currentIndex() == 1 and self._user_table_mode == 'visual':
+                self.export_button.setEnabled(self._users_visual_ready()
+                                              and self.user_visualization.future is None
+                                              and bool(self.user_visualization.visible_rows()))
+                self.export_button.setToolTip(tr('บันทึกเฉพาะบัญชีที่แสดงในมุมมองทดลอง',
+                                                'Save only the accounts visible in the pilot view'))
+            else:
+                self.export_button.setToolTip(tr('ส่งออกรายงาน Excel', 'Export reports to Excel'))
 
     def set_export_busy(self, busy: bool) -> None:
         self._export_busy = busy
@@ -641,11 +737,126 @@ class CloudReportsWidget(QWidget):
 
     def _show_slow_loading(self) -> None:
         if self._loading or self.tabs.currentIndex() in self._tab_loading:
-            self.loading_label.setText(tr("ใช้เวลานานกว่าปกติ · ยังโหลดอยู่", "Taking longer · Still loading"))
+            self._set_loading_message("ใช้เวลานานกว่าปกติ · ยังโหลดอยู่", "Taking longer · Still loading")
             self.retry_button.show()
 
-    def _scrolling_tab(self, page: QWidget) -> QWidget:
-        wrapper = QWidget()
+    def _set_loading_message(self, thai: str, english: str) -> None:
+        self._loading_message = thai, english
+        self.loading_label.setText(tr(thai, english))
+
+    def _apply_i18n_visibility(self, language: str) -> None:
+        """Relabel a completed report in place, without reloading its evidence."""
+        if self._report_language == language:
+            return
+        self._report_language = language
+        self.tabs.setTabToolTip(4, tr("ค่าที่อ่านจากเครื่องและประวัติมิเตอร์", "Printer readings and meter history"))
+        if self._total_unverified:
+            from services.report_source_consistency import ReportSourceAmbiguity
+            self.error_label.setText(ReportSourceAmbiguity.message(language))
+        self.history_preview_action.setText(tr('ตรวจยอดจากสำเนาฐานข้อมูล', 'Review usage from a database copy'))
+        self.copy_import_action.setText(tr('นำเข้าจากสำเนา (ผู้ดูแล)', 'Import a copy (administrator)'))
+        self.report_tools_button.setAccessibleName(tr('เพิ่มเติม', 'More'))
+        self.report_tools_button.setToolTip(tr('เพิ่มเติม', 'More'))
+        self.loading_label.setText(tr(*self._loading_message))
+        self.loading_indicator.setAccessibleName(tr("กำลังโหลดรายงาน", "Loading reports"))
+        self.retry_button.setText(tr("ลองอีกครั้ง", "Retry"))
+        self.retry_button.setToolTip(tr("เริ่มโหลดรายงานอีกครั้ง", "Restart report loading"))
+        self.updated_label.setText(
+            tr("ข้อมูลล่าสุด", "Last update") + " " + format_report_timestamp(self._last_sync_at)
+            if self._last_sync_at else tr("ยังไม่มีเวลาซิงก์ล่าสุด", "No last sync yet"))
+        if hasattr(self, 'users_evidence_note'):
+            self.users_evidence_note.setText(self._users_evidence_text())
+            self._update_public_user_checkbox()
+        for _layout, controls in self._period_toolbars:
+            controls[0].setText(tr("ช่วงรายงาน · สูงสุด 12 เดือน", "Report period · up to 12 months"))
+        if hasattr(self, "usage_monthly_table"):
+            self.usage_waste_checkbox.setToolTip(self._waste_adjustment_help())
+            self.usage_filter_title.setText(tr("เครื่องพิมพ์ที่แสดง", "Displayed printers"))
+            table = self.usage_monthly_table
+            heading = {"D": tr("วัน", "Day"), "M": tr("เดือน", "Month"), "Y": tr("ปี", "Year")}[self.usage_granularity]
+            for item in (table.horizontalHeaderItem(0), table.groupedHeaderItem(0, 0)):
+                if item is not None:
+                    item.setText(heading)
+            column = 1
+            for label, span, _color in self._usage_group_headers():
+                if (item := table.groupedHeaderItem(0, column)) is not None:
+                    item.setText(label)
+                column += span
+            for column, label in enumerate(self._compact_usage_labels(), 1):
+                if (item := table.groupedHeaderItem(1, column)) is not None:
+                    item.setText(label)
+            table._fit_timer.start(0)
+            self._localize_matrix_headers(self.usage_printer_table, heading, include_total=False)
+        if hasattr(self, "users_table"):
+            self._localize_matrix_headers(self.users_table, "User / Account", include_total=True)
+            for index, row in enumerate(self._visible_user_rows()):
+                item = self.users_table.item(index, 0)
+                if item is not None and item.data(Qt.ItemDataRole.UserRole) == row['key']:
+                    self._annotate_user_quantity(item, row)
+            self.user_visual_button.setText(tr('กราฟ · ทดลอง', 'Chart · Pilot'))
+            if hasattr(self, 'user_visualization'):
+                self.user_visualization.apply_language()
+        if hasattr(self, "legacy_latest"):
+            self.legacy_latest.apply_language()
+            self.legacy_evidence.apply_language()
+            self._label_legacy_views()
+        for checkbox in self.usage_device_filters.values():
+            checkbox.setAccessibleName(tr("แสดงข้อมูล ", "Show data ") + checkbox.text())
+
+    def _localize_matrix_headers(self, table, period_label, *, include_total):
+        # Device labels are source data. Only operation headings/actions change.
+        for item in (table.horizontalHeaderItem(0), table.groupedHeaderItem(0, 0)):
+            if item is not None:
+                item.setText(period_label)
+        column_labels = list(getattr(table, 'leading_labels', ()))
+        combined = bool(table._printer_groups and table._printer_groups[0][0] == "all")
+        for index, label in enumerate(column_labels[1:], 2):
+            if combined:
+                localized = TOTAL_CUMULATIVE_PRINT
+            else:
+                printer = label.rsplit("\n", 1)[0]
+                localized = printer + "\n" + tr("Print สะสม", "Cumulative Print")
+            table.groupedHeaderItem(0, index).setText(localized)
+            table.horizontalHeaderItem(index).setText(localized)
+            column_labels[index - 1] = localized
+        for identity, source_name, expanded in table._printer_groups:
+            name = tr("ทุกเครื่อง", "All printers") if identity == "all" else source_name
+            start, _count = table.printer_columns[identity]
+            if (item := table.groupedHeaderItem(0, start)) is not None:
+                item.setText(name)
+            host = table._group_right.cellWidget(0, start - 1)
+            if host is not None:
+                label = host.findChild(QLabel)
+                label.setProperty("i18n_data", True)
+                label.setText(name)
+                label.setToolTip(name)
+            button = table.toggle_buttons.get(identity)
+            if button is not None:
+                button.setProperty("i18n_data", True)
+                action = tr("ยุบรายละเอียด", "Collapse details") if expanded else tr("ขยายรายละเอียด", "Expand details")
+                button.setToolTip(action + " " + name)
+                button.setAccessibleName(action + " " + name)
+            compact = ("Print", "Copy", "Scan") + ((tr("รวม", "Total"),) if include_total else ()) + (tr("ค่าใช้จ่าย", "Cost"),)
+            labels = self._compact_usage_labels() if include_total else self._compact_usage_labels()[:11] + (tr("บาท", "THB"),)
+            labels = tuple(label.replace(" ", "\n", 1) if label.startswith(("A3 ", "A4 ")) else label for label in labels) if expanded else compact
+            last_row = table._group_right.rowCount() - 1 if expanded else 1
+            for offset, label in enumerate(labels):
+                for item in (table.horizontalHeaderItem(start + offset), table.groupedHeaderItem(last_row, start + offset)):
+                    if item is not None:
+                        item.setText(label)
+            if expanded:
+                middle = start
+                groups = (("Print", 5), ("Copy", 5), ("Scan", 1)) + (((tr("รวม", "Total"), 1),) if include_total else ()) + ((tr("ค่าใช้จ่าย", "Cost"), 1),)
+                for label, span in groups:
+                    if (item := table.groupedHeaderItem(1, middle)) is not None:
+                        item.setText(label)
+                    middle += span
+            column_labels.extend(labels)
+        table._column_labels = tuple(column_labels)
+        table._fit_timer.start(0)
+
+    def _scrolling_tab(self, page: QWidget, parent=None) -> QWidget:
+        wrapper = QWidget(parent)
         wrapper.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = QVBoxLayout(wrapper)
         # Hidden tabs must not retain a minimum width from an earlier toolbar arrangement.
@@ -661,7 +872,9 @@ class CloudReportsWidget(QWidget):
         page.layout().setContentsMargins(0, 0, 0, 0)
         if page in (self.overview_page, self.printers_page):
             page.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
-        scroll = QScrollArea()
+        # Giving a parent before setVisible avoids a transient native window
+        # when a page is created or prewarmed in the background.
+        scroll = QScrollArea(wrapper)
         scroll.setObjectName("cloud_tab_scroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -673,6 +886,15 @@ class CloudReportsWidget(QWidget):
         scroll.setVisible(self._preview_blocked_period is None)
         self.tab_scrolls.append(scroll)
         layout.addWidget(scroll, 1)
+        pending = QLabel()
+        pending.setObjectName('cloud_context_pending')
+        pending.setProperty('i18n_data', True)
+        pending.setTextFormat(Qt.TextFormat.PlainText)
+        pending.setWordWrap(True)
+        pending.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pending.hide()
+        self._context_placeholders[page] = pending
+        layout.addWidget(pending, 1)
         return wrapper
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -701,10 +923,11 @@ class CloudReportsWidget(QWidget):
     def _set_density(self, compact: bool) -> None:
         if getattr(self, "_compact_density", None) == compact:
             return
+        already_styled = getattr(self, "_compact_density", self._initial_compact) == compact
         self._compact_density = compact
         self.tabs.set_compact(compact)
-        density_qss = report_styles.density_qss(compact)
-        self.setStyleSheet(self._base_qss + density_qss)
+        if not already_styled:
+            self.setStyleSheet(self._base_qss + report_styles.density_qss(compact))
         self._header_subtitle.setVisible(True)
         for card in self.overview_kpis.values():
             card.set_compact(compact)
@@ -715,18 +938,23 @@ class CloudReportsWidget(QWidget):
         margins = self.layout().contentsMargins()
         width = max(1, self.width() - margins.left() - margins.right())
         self._set_density(width < 1100 or self.height() < 760)
-        compact_header = width < 520
-        self.header_status.setFixedWidth(min(280, max(120, width - 216)))
+        controls = (self.export_button, self.refresh_button, self.report_tools_button)
+        wide_minimum = (max(self._header_title.minimumWidth(), self._header_title.minimumSizeHint().width())
+                        + 280 + sum(max(control.minimumWidth(), control.minimumSizeHint().width()) for control in controls)
+                        + 4 * self._header_grid.horizontalSpacing())
+        compact_header = width < max(800, wide_minimum)
+        self.header_status.setFixedWidth(min(280, max(120, width - 256)))
         if getattr(self, "_compact_header", None) != compact_header:
             grid = self._header_grid
-            widgets = (self._header_title, self.header_status, self.export_button, self.refresh_button)
+            widgets = (self._header_title, self.header_status, self.export_button, self.refresh_button, self.report_tools_button)
             for widget in widgets:
                 grid.removeWidget(widget)
             if compact_header:
-                grid.addWidget(self._header_title, 0, 0, 1, 4)
+                grid.addWidget(self._header_title, 0, 0, 1, 5)
                 grid.addWidget(self.header_status, 1, 1)
                 grid.addWidget(self.export_button, 1, 2)
                 grid.addWidget(self.refresh_button, 1, 3)
+                grid.addWidget(self.report_tools_button, 1, 4)
             else:
                 for column, widget in enumerate(widgets):
                     grid.addWidget(widget, 0, column)
@@ -783,8 +1011,12 @@ class CloudReportsWidget(QWidget):
             if widgets and isinstance(widgets[0], _CloudOverviewMetricCard):
                 columns = 3 if available >= 900 else (2 if available >= 560 else 1)
                 self._place_grid(grid, widgets, columns)
+                grid.activate()
                 for card in widgets:
                     card.refresh_elision()
+                # Reconcile a wrapped cost detail with its neighbours in
+                # this frame, before the first paint of the relocated cards.
+                grid.activate()
                 continue
             columns = max(1, min(maximum, (available + 12) // (minimum + 12)))
             self._place_grid(grid, widgets, columns)
@@ -799,6 +1031,10 @@ class CloudReportsWidget(QWidget):
                     widget.setMinimumHeight(max(heights) if columns > 1 else heights[index])
         if hasattr(self, "printers_table"):
             self._size_printers_table()
+        if hasattr(self, "legacy_controls"):
+            direction = QHBoxLayout.Direction.LeftToRight if width >= 780 else QHBoxLayout.Direction.TopToBottom
+            if self.legacy_controls.direction() != direction:
+                self.legacy_controls.setDirection(direction)
         for page in (self.overview_page, self.users_page, self.printers_page):
             # QScrollArea otherwise keeps the previous page height when a
             # nested flow layout changes its minimum after the initial show.
@@ -815,6 +1051,7 @@ class CloudReportsWidget(QWidget):
         self._add_period_toolbar(layout)
         self.overview_kpi_panel = QFrame()
         self.overview_kpi_panel.setObjectName("cloud_overview_kpi_panel")
+        self.overview_kpi_panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         kpis = QGridLayout(self.overview_kpi_panel)
         kpis.setContentsMargins(12, 12, 12, 12)
         kpis.setHorizontalSpacing(8)
@@ -826,7 +1063,7 @@ class CloudReportsWidget(QWidget):
             "color_copy": _CloudOverviewMetricCard("สำเนาสี", accent="#F25C05"),
             "bw_copy": _CloudOverviewMetricCard("สำเนาขาวดำ", accent="#56677A"),
             "total_cost": _CloudOverviewMetricCard(
-                "ค่าใช้จ่ายสุทธิ", accent="#00A651"
+                "ค่าใช้จ่ายสุทธิ", accent="#00A651", full_width_detail=True
             ),
         }
         cards = tuple(self.overview_kpis[key] for key in (
@@ -857,7 +1094,7 @@ class CloudReportsWidget(QWidget):
         grid.addWidget(mix, 0, 1)
         users, users_layout = _panel("Top users", "ยอดจาก User Authentication / Account Track")
         self.overview_users = _table(
-            ("User / Account", "ประเภท", "หน้า"), text_columns=(0, 1)
+            ("User / Account", "User ID / Account ID", "ประเภท", "หน้า"), text_columns=(0, 1, 2)
         )
         self.overview_users.setFixedHeight(190)
         users_layout.addWidget(self.overview_users)
@@ -883,8 +1120,11 @@ class CloudReportsWidget(QWidget):
         self._add_period_toolbar(layout)
         table_panel, table_layout = _panel(
             "Users",
-            "ค่าใช้จ่ายจัดสรรจากยอดรายวันของแต่ละเครื่อง · — หมายถึงข้อมูลยังไม่ครบสำหรับคำนวณ",
+            self._users_evidence_text(),
         )
+        self.users_evidence_note = table_panel.findChild(QLabel, 'cloud_panel_subtitle')
+        self.users_evidence_note.setProperty('i18n_data', True)
+        table_layout.setSpacing(4)
         table_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         table_layout.setAlignment(Qt.AlignmentFlag(0))
         heading = table_layout.itemAt(0).layout()
@@ -896,12 +1136,11 @@ class CloudReportsWidget(QWidget):
         self.user_recovery_button.setObjectName("cloud_reset")
         self.user_recovery_button.clicked.connect(self.reading_status_requested)
         title_row.addWidget(self.user_recovery_button)
-        self.public_user_checkbox = VisibleCheckBox("Public User")
+        self.public_user_checkbox = VisibleCheckBox()
+        self.public_user_checkbox.setProperty("i18n_data", True)
         self.public_user_checkbox.setChecked(self._show_public_users)
-        self.public_user_checkbox.setToolTip(tr(
-            "รวมยอดของเครื่องที่ไม่มีข้อมูลแยกผู้ใช้ในช่วงที่เลือกเป็น Public User แถวเดียว",
-            "Combine printer totals without per-user data in the selected period into one Public User row"))
         self.public_user_checkbox.toggled.connect(self._set_public_users_visible)
+        self._update_public_user_checkbox()
         title_row.addWidget(self.public_user_checkbox)
         self.user_overview_button = QPushButton(tr('ภาพรวม', 'Overview'))
         self.user_printers_button = QPushButton(tr('รายเครื่อง', 'By printer'))
@@ -915,26 +1154,27 @@ class CloudReportsWidget(QWidget):
         self.user_overview_button.setChecked(True)
         heading.insertLayout(0, title_row)
         self._expanded_user_printers = {'all'}
-        self.users_table = PrinterUsageTable(fit_content_height=False)
+        self.users_table = PrinterUsageTable(fit_content_height=False, shared_model=True, dark_header=True)
         self.users_table._row_h = 34
         self.users_table._frozen_min_width = 180
         self.users_table._frozen_max_width = 240
         self.users_table._cloud_text_columns = frozenset((0,))
         for table in (self.users_table._left, self.users_table._right):
-            table.verticalHeader().setDefaultSectionSize(34)
-            table.setAlternatingRowColors(False)
+            table.verticalHeader().setDefaultSectionSize(self.users_table._row_h)
             table.setWordWrap(False)
             table.setTextElideMode(Qt.TextElideMode.ElideNone)
             table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.users_table.setMinimumHeight(240)
         self.users_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.users_table._left.currentCellChanged.connect(
-            lambda row, column, _previous_row, _previous_column: self._select_user_row(
-                row, column
-            )
-        )
+        self.users_table._left.itemSelectionChanged.connect(self._select_user_row)
         self.users_table.printer_toggled.connect(self._toggle_user_printer)
+        self._users_table_layout = table_layout
+        self.user_visual_button = QPushButton(tr('กราฟ · ทดลอง', 'Chart · Pilot'))
+        self.user_visual_button.setCheckable(True)
+        self.user_visual_button.setObjectName('cloud_reset')
+        self.user_visual_button.clicked.connect(lambda: self._set_user_table_mode('visual'))
+        title_row.addWidget(self.user_visual_button)
         table_layout.addWidget(self.users_table, 1)
         layout.addWidget(table_panel, 1)
         return page
@@ -950,18 +1190,49 @@ class CloudReportsWidget(QWidget):
     def _visible_user_rows(self):
         if not self._show_public_users:
             return self._user_rows
-        cost_field = self._cost_field()
-        public_rows = tuple(dict(row, by_slot={
-            slot: dict(values, cost=values.get(cost_field, values['cost']))
-            for slot, values in row['by_slot'].items()
-        }) for row in self._public_user_rows)
-        return (*self._user_rows, *public_rows)
+        return (*self._public_user_rows, *self._user_rows)
+
+    def _update_public_user_checkbox(self) -> None:
+        checkbox = self.public_user_checkbox
+        checkbox.setText(tr("รวมยอดเป็น Public User", "Group as Public User"))
+        hint = tr("รวมยอดของเครื่องที่ไม่มีข้อมูลแยกผู้ใช้หรือบัญชีเป็น Public User แถวเดียว",
+                  "Combine usage without per-user or account data into one Public User row")
+        if not self._public_user_rows:
+            hint += "\n" + tr("ไม่มีเครื่องที่ต้องรวมยอดในช่วงวันที่เลือก",
+                              "No printers to include in the selected period")
+        checkbox.setToolTip(hint)
+        checkbox.setEnabled(bool(self._public_user_rows))
 
     def _set_user_table_mode(self, mode: str) -> None:
         self._user_table_mode = mode
         self.user_overview_button.setChecked(mode == 'overview')
         self.user_printers_button.setChecked(mode == 'printers')
+        self.user_visual_button.setChecked(mode == 'visual')
+        if mode == 'visual' and not hasattr(self, 'user_visualization'):
+            from ui.users_visualization import UsersVisualization
+            self.user_visualization = UsersVisualization(self._users_visual_ready, self)
+            self.user_visualization.detail_requested.connect(self._visual_user_details)
+            self.user_visualization.export_state_changed.connect(self._update_loading_visibility)
+            self._users_table_layout.addWidget(self.user_visualization, 1)
+        self.users_table.setVisible(mode != 'visual')
+        self.users_evidence_note.setVisible(mode != 'visual')
+        if hasattr(self, 'user_visualization'):
+            self.user_visualization.setVisible(mode == 'visual')
         self._render_users_table()
+        self._update_loading_visibility()
+
+    def _users_visual_ready(self) -> bool:
+        return (not self._total_unverified and self._user_table_mode == 'visual'
+                and self.tabs.currentIndex() == 1 and self._can_render_tab(1)
+                and 1 not in self._context_rendering and not self._loading
+                and 1 not in self._tab_loading and self.error_label.isHidden()
+                and self._period is not None and self._period == self.current_period()
+                and getattr(self, 'user_scope_current', lambda: False)())
+
+    def _visual_user_details(self, key: str) -> None:
+        if self._users_visual_ready():
+            self._selected_user = key
+            self._set_user_table_mode('printers')
 
     def _build_printers(self) -> QWidget:
         page = QWidget()
@@ -1029,15 +1300,12 @@ class CloudReportsWidget(QWidget):
         heading.setObjectName("cloud_panel_title")
         head.addWidget(heading)
         head.addStretch()
-        self.usage_waste_checkbox = VisibleCheckBox("หักส่วนลดกระดาษเสียจากค่าใช้จ่าย")
+        self.usage_waste_checkbox = VisibleCheckBox("คิดราคาตามจำนวนหน้าหลังหักกระดาษเสีย")
         self.usage_waste_checkbox.setChecked(True)
         self.usage_waste_checkbox.setAccessibleName(
-            "คิดค่าใช้จ่ายหลังรวมเปอร์เซ็นต์กระดาษเสีย"
+            "คิดราคาตามจำนวนหน้าหลังหักกระดาษเสีย"
         )
-        self.usage_waste_checkbox.setToolTip(
-            "เปิด: ใช้ยอดสุทธิหลังคิด % กระดาษเสียจาก Billing Ledger\n"
-            "ปิด: ใช้ยอดก่อนคิด % กระดาษเสีย โดยจำนวนหน้าไม่เปลี่ยน"
-        )
+        self.usage_waste_checkbox.setToolTip(self._waste_adjustment_help())
         self.usage_waste_checkbox.toggled.connect(self._set_waste_adjustment)
         head.addWidget(self.usage_waste_checkbox)
         view_label = QLabel("มุมมอง")
@@ -1073,7 +1341,7 @@ class CloudReportsWidget(QWidget):
         self.usage_monthly_table = UsageTable()
         self.usage_monthly_table.setColumnCount(1 + len(USAGE_METRICS))
         self.usage_monthly_table.setHorizontalHeaderLabels(
-            ("เดือน", *(label for _field, label, _availability in USAGE_METRICS))
+            (tr("เดือน", "Month"), *(label for _field, label, _availability in USAGE_METRICS))
         )
         self.usage_monthly_table._cloud_text_columns = frozenset((0,))
         for table in (
@@ -1090,8 +1358,8 @@ class CloudReportsWidget(QWidget):
                 column, 190 if availability == "cost" else 128
             )
         self.usage_monthly_table.setGroupedHeader(
-            "เดือน",
-            USAGE_GROUPS,
+            tr("เดือน", "Month"),
+            self._usage_group_headers(),
             self._compact_usage_labels(),
         )
         self.usage_monthly_table.setGroupSeparators(
@@ -1120,96 +1388,96 @@ class CloudReportsWidget(QWidget):
         return page
 
     @staticmethod
+    def _usage_group_headers():
+        # Only these authored operation groups are translated, never device data.
+        return tuple((translate_text(label), span, color) for label, span, color in USAGE_GROUPS)
+
+    @staticmethod
     def _compact_usage_labels():
         paper = (tr('A3 สี', 'A3 Color'), tr('A3 ข/ด', 'A3 B&W'),
                  tr('A4 สี', 'A4 Color'), tr('A4 ข/ด', 'A4 B&W'), tr('อื่น ๆ', 'Other'))
         return paper * 2 + (tr('หน้า', 'Pages'), tr('หน้า', 'Pages'), tr('บาท', 'THB'))
 
     def _build_legacy_raw(self) -> QWidget:
-        """Exact source counters with no paper/category mapping."""
+        """Review absolute source values, then inspect a selected period."""
 
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
         self._add_period_toolbar(layout)
-        note = QLabel(
-            "แสดงชื่อ Counter และค่าตามที่เครื่องส่งมาโดยตรง · ไม่ Map กระดาษ "
-            "ไม่เปลี่ยนชื่อ และไม่เดาค่าที่เครื่องไม่ได้ส่ง"
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet(
-            surfaces_styles.INFO_NOTICE
-        )
-        layout.addWidget(note)
-        self.legacy_raw_tabs = QTabWidget()
-        self.legacy_raw_tabs.setObjectName("cloud_usage_tabs")
+        self.legacy_period_toolbar = layout.itemAt(0).widget()
+
+        content = QWidget()
+        content.setStyleSheet(report_styles.LEGACY_FILTER_INPUTS)
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(10, 9, 10, 9)
+        content_layout.setSpacing(8)
+        self.legacy_controls = QHBoxLayout()
+        self.legacy_controls.setSpacing(8)
+        self.legacy_view = ChevronComboBox()
+        self.legacy_view.setProperty("i18n_data", True)
+        self.legacy_view.setSizeAdjustPolicy(ChevronComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.legacy_view.setMinimumContentsLength(13)
+        self.legacy_controls.addWidget(self.legacy_view, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.legacy_latest = LegacyReadingsPanel()
+        self.legacy_evidence = LegacyReadingsPanel(history=True)
+        self.legacy_filters = QStackedWidget()
+        self.legacy_filters.addWidget(self.legacy_latest.filter_bar)
+        self.legacy_filters.addWidget(self.legacy_evidence.filter_bar)
+        self.legacy_controls.addWidget(self.legacy_filters, 1)
+        content_layout.addLayout(self.legacy_controls)
+
+        self.legacy_pages = QStackedWidget()
         self.legacy_machine_table = self._raw_table()
         self.legacy_user_table = self._raw_table()
         self.legacy_daily_table = self._raw_table()
-        for title, table in (
-            ("รายเครื่อง", self.legacy_machine_table),
-            ("ผู้ใช้", self.legacy_user_table),
-            ("รายวัน", self.legacy_daily_table),
-        ):
-            host = QWidget()
-            host_layout = QVBoxLayout(host)
-            host_layout.setContentsMargins(0, 0, 0, 0)
-            host_layout.addWidget(table)
-            self.legacy_raw_tabs.addTab(host, title)
-        layout.addWidget(self.legacy_raw_tabs, 1)
+        for view in (self.legacy_latest, self.legacy_evidence, self.legacy_machine_table,
+                     self.legacy_user_table, self.legacy_daily_table):
+            self.legacy_pages.addWidget(view)
+        content_layout.addWidget(self.legacy_pages, 1)
+        layout.addWidget(content, 1)
+        self._legacy_summary_dirty = False
+        self._label_legacy_views()
+        self.legacy_view.currentIndexChanged.connect(self._select_legacy_view)
+        self._select_legacy_view(0)
         return page
+
+    def _label_legacy_views(self):
+        name = tr("มุมมองรายงาน", "Report view")
+        self.legacy_view.setAccessibleName(name)
+        self.legacy_view.setToolTip(name)
+        labels = (("ค่าที่อ่านล่าสุด", "Latest readings"), ("ประวัติ Counter", "Counter history"),
+                  ("สรุปรายเครื่อง", "Totals by printer"), ("สรุปรายผู้ใช้", "Totals by user"),
+                  ("สรุปรายวัน", "Daily totals"))
+        with QSignalBlocker(self.legacy_view):
+            self.legacy_view.clear()
+            self.legacy_view.addItems([tr(*label) for label in labels])
+            self.legacy_view.setCurrentIndex(self.legacy_pages.currentIndex())
+
+    def _select_legacy_view(self, index):
+        self.legacy_pages.setCurrentIndex(index)
+        self.legacy_period_toolbar.setVisible(index != 0)
+        self.legacy_filters.setVisible(index < 2)
+        if index < 2:
+            self.legacy_filters.setCurrentIndex(index)
+        self._render_legacy_summary()
 
     @staticmethod
     def _raw_table() -> QTableWidget:
         table = QTableWidget()
+        table.setStyleSheet(report_styles.LEGACY_READINGS_TABLE)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        table.setAlternatingRowColors(False)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setAlternatingRowColors(True)
         table.setWordWrap(False)
         table.setTextElideMode(Qt.TextElideMode.ElideRight)
         table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(34)
+        table.verticalHeader().setDefaultSectionSize(29)
         table.horizontalHeader().setMinimumSectionSize(110)
         table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         return table
-
-    def _build_legacy_history(self) -> QWidget:
-        """Show imported V4.6 snapshots without applying current V5 prices."""
-
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.setSpacing(12)
-        panel, panel_layout = _panel(
-            "ประวัติการใช้งานจาก V4.6",
-            "ข้อมูลย้อนหลังจาก Database ที่นำเข้า · แสดง Meter snapshot เท่านั้นและไม่คำนวณค่าใช้จ่าย",
-        )
-        notice = QLabel(
-            "ประวัติเชื่อมด้วย Slot ซึ่งแทนจุดติดตั้ง/แผนก · ชื่อเครื่องและ Serial เป็นหลักฐานของเครื่อง "
-            "ในช่วงเวลานั้น และระบบไม่คำนวณ Meter ข้ามจุดเปลี่ยนเครื่อง"
-        )
-        notice.setWordWrap(True)
-        notice.setStyleSheet(
-            surfaces_styles.INFO_NOTICE
-        )
-        panel_layout.addWidget(notice)
-        self.legacy_history_table = _table(
-            (
-                "วันที่",
-                "Slot / จุดติดตั้ง",
-                "เครื่องเดิม",
-                "Serial Number",
-                "Total Meter",
-                "Color",
-                "B/W",
-                "แหล่งข้อมูล",
-            ),
-            text_columns=(0, 1, 2, 3, 7),
-        )
-        panel_layout.addWidget(self.legacy_history_table, 1)
-        layout.addWidget(panel, 1)
-        return page
 
     def _add_period_toolbar(self, layout: QVBoxLayout) -> None:
         """Add synchronized start/end date fields inside a period-based tab."""
@@ -1353,8 +1621,7 @@ class CloudReportsWidget(QWidget):
             self._preview_blocked_period = None
         blocked = self._preview_blocked_period is not None
         self.preview_limit_panel.setVisible(blocked)
-        for scroll in self.tab_scrolls:
-            scroll.setVisible(not blocked)
+        self._update_context_visibility()
         self._update_loading_visibility()
         return not blocked
 
@@ -1389,15 +1656,24 @@ class CloudReportsWidget(QWidget):
         self.set_periods((), selected)
         self.period_changed.emit(selected)
 
+    def show_unverified_total(self, message: str) -> None:
+        self._total_unverified = True
+        self._context_pending.update(range(5))
+        self._context_rendering.clear()
+        self._cancel_render_tail()
+        self._update_context_visibility()
+        self.show_error(message)
+        self._set_loading_message('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified')
+
     def show_error(self, message: str) -> None:
         self._cancel_render_tail()
         self._tab_loading.clear()
         self.set_loading(False)
         self.error_label.setText(message)
         self.error_label.show()
-        self.loading_label.setText(tr("โหลดรายงานไม่สำเร็จ", "Report loading failed"))
+        self._set_loading_message("โหลดรายงานไม่สำเร็จ", "Report loading failed")
         if self._staged and self.has_data:
-            self.loading_label.setText(tr("โหลดไม่สำเร็จ · แสดงข้อมูลเดิม", "Load failed · Previous data shown"))
+            self._set_loading_message("โหลดไม่สำเร็จ · แสดงข้อมูลเดิม", "Load failed · Previous data shown")
         self._update_loading_visibility()
         if self._staged:
             return
@@ -1417,6 +1693,7 @@ class CloudReportsWidget(QWidget):
         legacy_history: Iterable | None = None,
         raw_counter_records: Iterable | None = None,
         category_costs: Iterable = (),
+        category_costs_gross: Iterable = (),
         period: tuple[str, str] | None,
         last_sync_at: str | None,
         usage_meter_baselines: Iterable | None = None,
@@ -1430,10 +1707,15 @@ class CloudReportsWidget(QWidget):
                 self.set_periods((), period)
         if tab_index is not None and tab_index not in range(5):
             raise ValueError("Report tab index must be between 0 and 4")
+        self._total_unverified = False
         self._data_tab = tab_index
         self._prepared_models = prepared_models or {}
         self._snapshot_token = (snapshot_token, get_language(), self.include_waste_adjustment()) if snapshot_token is not None else None
         loaded_index = self.tabs.currentIndex() if tab_index is None else tab_index
+        if loaded_index in self._context_pending:
+            self._context_rendering.add(loaded_index)
+        self._context_pending.discard(loaded_index)
+        self._update_context_visibility()
         self._loaded_tabs.add(loaded_index)
         self._tab_loading.discard(loaded_index)
         self.error_label.hide()
@@ -1453,13 +1735,17 @@ class CloudReportsWidget(QWidget):
         self._legacy_history = tuple(legacy_history or ())
         self._raw_counter_records = tuple(raw_counter_records or ())
         self._category_costs = tuple(category_costs)
+        self._category_costs_gross = tuple(category_costs_gross)
         self._usage_meter_baselines = tuple(usage_meter_baselines or ())
-        self._legacy_usage_records = build_legacy_usage_intervals(self._legacy_history)
+        self._legacy_usage_records = (
+            build_legacy_usage_intervals(self._legacy_history) if not self._staged or tab_index in (None, 3) else ()
+        )
         self._period = period
         self._last_sync_at = last_sync_at
         self._sync_usage_device_filters()
         self.updated_label.setText(
-            f"ข้อมูลล่าสุด {last_sync_at.replace('T', ' ')[:16]}" if last_sync_at else "ยังไม่มีเวลาซิงก์ล่าสุด"
+            f'{tr("ข้อมูลล่าสุด", "Last update")} {format_report_timestamp(last_sync_at)}'
+            if last_sync_at else tr("ยังไม่มีเวลาซิงก์ล่าสุด", "No last sync yet")
         )
         self._data_revision += 1
         if self._snapshot_token is not None and self._rendered_tokens.get(loaded_index) == self._snapshot_token:
@@ -1467,13 +1753,20 @@ class CloudReportsWidget(QWidget):
                 self._build_user_rows()
             if loaded_index in (0, 2):
                 self._build_printer_rows()
-            self._update_loading_visibility()
+            self._finish_context_render(loaded_index)
             return False
         if not self._staged:
             self._build_user_rows()
             self._build_printer_rows()
         self._render_selected_tab(self.tabs.currentIndex())
+        if self._pending_render_tail is None:
+            self._finish_context_render(loaded_index)
         return True
+
+    def _finish_context_render(self, index: int) -> None:
+        self._context_rendering.discard(index)
+        self._update_context_visibility()
+        self._update_loading_visibility()
 
     def _render_selected_tab(self, index: int) -> None:
         self._cancel_render_tail()
@@ -1497,7 +1790,7 @@ class CloudReportsWidget(QWidget):
             self._render_users,
             self._render_printers,
             self._render_usage,
-            lambda: (self._render_legacy_raw(), self._render_legacy_history()),
+            self._render_legacy_raw,
         )
         if 0 <= index < len(renderers):
             renderers[index]()
@@ -1521,7 +1814,7 @@ class CloudReportsWidget(QWidget):
             self._data_revision, self._render_generation, index, tables, charts,
         )
         self._update_loading_visibility()
-        self.loading_label.setText(tr("กำลังเตรียมตาราง…", "Preparing tables…"))
+        self._set_loading_message("กำลังเตรียมตาราง…", "Preparing tables…")
         self._render_tail_timer.start(0)
 
     def _run_render_tail(self) -> None:
@@ -1540,14 +1833,14 @@ class CloudReportsWidget(QWidget):
             if charts is not None:
                 # Let completed tables paint before chart construction.
                 self._pending_render_tail = (revision, generation, index, None, charts)
-                self.loading_label.setText(tr("กำลังวาดกราฟ…", "Drawing charts…"))
+                self._set_loading_message("กำลังวาดกราฟ…", "Drawing charts…")
                 self._render_tail_timer.start(0)
                 return
         elif charts is not None:
             charts()
         if self._snapshot_token is not None:
             self._rendered_tokens[index] = self._snapshot_token
-        self._update_loading_visibility()
+        self._finish_context_render(index)
         self._layout_timer.start(0)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -1580,7 +1873,8 @@ class CloudReportsWidget(QWidget):
             checkbox = self.usage_device_filters.get(slot)
             if checkbox is None:
                 checkbox = VisibleCheckBox(label)
-                checkbox.setAccessibleName(f"แสดงข้อมูล {label}")
+                checkbox.setProperty("i18n_data", True)
+                checkbox.setAccessibleName(tr("แสดงข้อมูล ", "Show data ") + label)
                 checkbox.setChecked(True)
                 checkbox.toggled.connect(
                     lambda checked, selected_slot=slot: self._set_usage_slot_selected(
@@ -1630,7 +1924,9 @@ class CloudReportsWidget(QWidget):
         *,
         empty: str,
         text_columns: tuple[int, ...] = (0,),
+        stretch_counter: bool = False,
     ) -> None:
+        table.clearSpans()
         table.clear()
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
@@ -1638,19 +1934,28 @@ class CloudReportsWidget(QWidget):
         header = table.horizontalHeader()
         if headers:
             header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            for column, title in enumerate(headers):
+                table.horizontalHeaderItem(column).setToolTip(title)
             for column in range(1, len(headers)):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-                table.setColumnWidth(column, 170)
+                table.setColumnWidth(column, 216 if stretch_counter else 245)
+            if stretch_counter and len(headers) > 1:
+                header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         if not rows:
             if headers:
-                table.setSpan(0, 0, 1, len(headers))
+                if len(headers) > 1:
+                    table.setSpan(0, 0, 1, len(headers))
                 item = QTableWidgetItem(empty)
+                item.setData(ITEM_TRANSLATABLE_ROLE, True)
+                item.setToolTip(translate_text(empty))
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(0, 0, item)
+                apply_language(table)
             return
         for row_no, row in enumerate(rows):
             for column, value in enumerate(row):
                 item = QTableWidgetItem(value)
+                item.setToolTip(value)
                 item.setTextAlignment(
                     (
                         Qt.AlignmentFlag.AlignLeft
@@ -1664,6 +1969,23 @@ class CloudReportsWidget(QWidget):
     def _render_legacy_raw(self) -> None:
         if self._staged and not self._can_render_tab(4):
             return
+        latest = self._prepared_models.get("legacy_latest", LatestReadings())
+        self.legacy_latest.set_readings(latest.values, self._devices, failed_sources=latest.failed_sources)
+        self.legacy_evidence.set_readings(self._raw_counter_records, self._devices, message=self._legacy_history_message())
+        self._legacy_summary_dirty = True
+        self._render_legacy_summary()
+
+    def _legacy_history_message(self) -> str:
+        if self._prepared_models.get("legacy_unverified"):
+            return tr("ข้อมูลช่วงนี้มีแหล่งที่ขัดกัน กรุณาเลือกช่วงอื่นเพื่อดูประวัติ",
+                      "Sources conflict in this period. Choose another period to review history.")
+        return ""
+
+    def _render_legacy_summary(self) -> None:
+        if not self._legacy_summary_dirty or self.legacy_pages.currentIndex() < 2:
+            return
+        self._legacy_summary_dirty = False
+        history_message = self._legacy_history_message()
         models = self._prepared_models.get("legacy_raw")
         if models is None:
             models = build_legacy_raw_tables(self._raw_counter_records, self._devices)
@@ -1671,92 +1993,32 @@ class CloudReportsWidget(QWidget):
             if value is None:
                 return "—"
             if isinstance(value, RawCell):
-                suffix = " · " + tr("รอตรวจสอบยอดมิเตอร์", "Meter usage needs review") if value.needs_review else ""
+                suffix = " · " + tr("รอตรวจสอบ", "Review") if value.needs_review else ""
                 return _number(value.total) + suffix
             return value
         for table, model, empty, text_columns in zip(
             (self.legacy_machine_table, self.legacy_user_table, self.legacy_daily_table), models,
             ("ยังไม่มี Raw Counter ในช่วงวันที่เลือก", "ยังไม่มี Raw Counter แยกผู้ใช้ / Account ในช่วงวันที่เลือก", "ยังไม่มี Raw Counter รายวันในช่วงวันที่เลือก"),
-            ((0, 1), (0,), (0,)),
+            ((0, 1), (0,), (0,)), strict=True,
         ):
             self._configure_raw_table(table, model.headers,
                 tuple(tuple(display(value) for value in row) for row in model.rows),
-                empty=empty, text_columns=text_columns)
-
-    def _render_legacy_history(self) -> None:
-        if self._staged and not self._can_render_tab(4):
-            return
-        rows = tuple(
-            sorted(
-                self._legacy_history,
-                key=lambda item: (
-                    int(getattr(item, "slot", 0)),
-                    str(getattr(item, "read_date", "")),
-                ),
-                reverse=True,
-            )
-        )
-        event_by_id: dict[int, str] = {}
-        previous_by_slot: dict[int, object] = {}
-        for record in sorted(
-            rows,
-            key=lambda item: (
-                int(getattr(item, "slot", 0)),
-                str(getattr(item, "read_date", "")),
-            ),
-        ):
-            slot = int(getattr(record, "slot", 0))
-            previous = previous_by_slot.get(slot)
-            previous_by_slot[slot] = record
-            if previous is None:
-                event_by_id[id(record)] = "V4.6 · จุดเริ่มประวัติ"
-                continue
-            old_serial = str(getattr(previous, "serial", "") or "").strip()
-            new_serial = str(getattr(record, "serial", "") or "").strip()
-            meter_dropped = float(getattr(record, "total", 0) or 0) < float(
-                getattr(previous, "total", 0) or 0
-            )
-            if (old_serial and new_serial and old_serial != new_serial) or meter_dropped:
-                event_by_id[id(record)] = "V4.6 · เปลี่ยนเครื่อง / Baseline ใหม่"
-            else:
-                event_by_id[id(record)] = "V4.6 Historical"
-        self.legacy_history_table.clearSpans()
-        self.legacy_history_table.clearContents()
-        self.legacy_history_table.setRowCount(max(1, len(rows)))
-        if not rows:
-            self.legacy_history_table.setSpan(0, 0, 1, 8)
-            empty = QTableWidgetItem("ยังไม่มีประวัติ V4.6 · นำเข้าได้จาก Setup Wizard")
-            empty.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.legacy_history_table.setItem(0, 0, empty)
-            return
-        for row_index, record in enumerate(rows):
-            values = (
-                str(getattr(record, "read_date", "") or "—"),
-                self._slot_label(
-                    int(getattr(record, "slot", 0)),
-                    {int(device.slot): device for device in self._devices},
-                    record,
-                ),
-                str(getattr(record, "machine_name", "") or f"MFP {int(getattr(record, 'slot', 0)) + 1}"),
-                str(getattr(record, "serial", "") or "—"),
-                _number(float(getattr(record, "total", 0) or 0)),
-                _number(float(getattr(record, "color", 0) or 0)),
-                _number(float(getattr(record, "bw", 0) or 0)),
-                event_by_id[id(record)],
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                alignment = (
-                    Qt.AlignmentFlag.AlignLeft
-                    if column in (0, 1, 2, 3, 7)
-                    else Qt.AlignmentFlag.AlignRight
-                )
-                item.setTextAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
-                self.legacy_history_table.setItem(row_index, column, item)
+                empty=history_message or empty, text_columns=text_columns,
+                stretch_counter=table is self.legacy_machine_table)
 
     def _build_user_rows(self) -> None:
-        prepared = self._prepared_models.get("users")
-        self._user_rows = list(prepared if prepared is not None else build_user_rows(self._subjects, self._raw_counter_records, category_costs=getattr(self, "_category_costs", ())))
+        net = self.include_waste_adjustment()
+        prepared = self._prepared_models.get("users" if net else "users_gross")
+        if not net and prepared is None and "users" in self._prepared_models:
+            # Older prepared payloads have no gross proof. Retain observed
+            # identities/pages, but do not relabel their net money as gross.
+            prepared = tuple(dict(row, by_slot={slot: dict(values, cost=0.0,
+                cost_available=values['total'] == 0 and values['cost_available'])
+                for slot, values in row['by_slot'].items()})
+                for row in self._prepared_models["users"])
+        costs = getattr(self, "_category_costs" if net else "_category_costs_gross", ())
+        self._user_rows = list(prepared if prepared is not None else build_user_rows(
+            self._subjects, self._raw_counter_records, category_costs=costs))
         public_rows = self._prepared_models.get("public_users")
         if public_rows is None:
             # A prepared user model may arrive without its source subjects.
@@ -1777,22 +2039,44 @@ class CloudReportsWidget(QWidget):
         field = self._cost_field()
         self._printer_rows = [dict(row, cost=row[field]) for row in prepared]
 
-    def _report_cost_detail(self):
-        provisional = any(int(getattr(record, "provisional_days", 0) or 0) for record in self._records)
-        return tr("รวมยอดประมาณการ · ยังไม่ลงบัญชีครบ", "Includes estimates · Partly unposted") if provisional else tr("ยอดลงบัญชี · ช่วงวันที่เลือก", "Posted · Selected period")
+    def _render_overview_totals(self, records) -> None:
+        recorded = any(record.day_count for record in records)
+        provisional = [record for record in records if record.provisional_days]
+        usage_incomplete = any(record.held_days or record.incomplete_days for record in records)
+        partial = tr("ยอดไม่ครบ · รอตรวจสอบ", "Partial total · Needs review")
+        pending = tr("รอตรวจสอบ", "Needs review")
+        pages = sum(row["total"] for row in self._printer_rows)
+        usage_available = recorded or bool(provisional)
+        usage_detail = tr("ช่วงรายงานที่เลือก", "Selected period")
+        if usage_incomplete:
+            usage_detail = partial if usage_available else pending
+        self.overview_kpis["total_usage"].set_metric(
+            _number(pages) if usage_available else "—", usage_detail,
+        )
+
+        field = self._cost_field()
+        recorded_cost = sum(getattr(record, field) for record in records)
+        estimated_cost = sum(getattr(record, f"provisional_{field}") for record in provisional)
+        # An aggregate can contain priced estimates as well as days with no price.
+        priced_estimates = bool(estimated_cost) or any(record.provisional_cost_available for record in provisional)
+        details = []
+        if recorded:
+            details.append(f"{tr('บันทึกแล้ว', 'Recorded')} ฿{_money(recorded_cost)}")
+        if priced_estimates:
+            details.append(f"{tr('ประมาณการ', 'Estimated')} ฿{_money(estimated_cost)}")
+        if usage_incomplete or any(not record.provisional_cost_available for record in provisional):
+            details.append(tr("ยอดไม่ครบ", "Partial total") if details else pending)
+        self.overview_kpis["total_cost"].set_metric(
+            f"฿{_money(recorded_cost + estimated_cost)}" if recorded or priced_estimates else "—",
+            " · ".join(details),
+        )
 
     def _render_overview(self) -> None:
         if self._staged and not self._can_render_tab(0):
             return
-        total_pages = sum(row["total"] for row in self._printer_rows)
         records = self._records
         print_available = any(bool(getattr(record, "print_available", False)) for record in records)
         copy_available = any(bool(getattr(record, "copy_available", False)) for record in records)
-        cost_available = bool(records) and all(
-            bool(getattr(record, "provisional_cost_available", True))
-            for record in records
-            if int(getattr(record, "provisional_days", 0) or 0)
-        )
 
         def counter_total(name: str) -> float:
             return sum(_combined(record, name) for record in records)
@@ -1820,15 +2104,9 @@ class CloudReportsWidget(QWidget):
             a3_a4_detail("copy_a3_bw", "copy_a4_bw"),
             available=copy_available,
         )
-        self.overview_kpis["total_usage"].set_metric(
-            _number(total_pages), "ช่วงรายงานที่เลือก"
-        )
-        self.overview_kpis["total_cost"].set_metric(
-            f"฿{_money(sum(row['cost'] for row in self._printer_rows))}",
-            self._report_cost_detail(),
-            available=cost_available,
-        )
-        if not records:
+        if records:
+            self._render_overview_totals(records)
+        else:
             for card in self.overview_kpis.values():
                 card.set_metric("—", tr("ไม่มีข้อมูลในช่วงนี้ · ลองเปลี่ยนวันที่", "No data in this period. Try another date."))
         self._schedule_render_tail(0, self._render_overview_tables, self._render_overview_charts)
@@ -1837,7 +2115,8 @@ class CloudReportsWidget(QWidget):
         self._fill_table(
             self.overview_users,
             [
-                (row["name"], "User" if row["type"] == "user" else "Account Track", _number(row["usage"]))
+                (row["name"], " / ".join(reported_subject_ids(s[3] for s in row.get("source_accounts", ()))) or "—",
+                 "User" if row["type"] == "user" else "Account Track", _number(row["usage"]))
                 for row in self._user_rows[:10]
             ],
             empty="ยังไม่มีข้อมูล User / Account ในช่วงนี้",
@@ -1862,7 +2141,10 @@ class CloudReportsWidget(QWidget):
         replace_chart(self.overview_trend, self._timeline_chart(None))
         self._set_legend(self.overview_trend_legend, self._paper_legend_entries())
         self._set_legend(self.overview_mix_legend, self._paper_legend_entries(scan=True))
-        apply_language(self)
+        # Staged pages are localised before the chart pass. Legend labels
+        # carry formatted data and require no second traversal of every tab.
+        if not self._staged:
+            apply_language(self)
 
     @staticmethod
     def _set_legend(host, entries):
@@ -1898,8 +2180,58 @@ class CloudReportsWidget(QWidget):
             return
         self._schedule_render_tail(1, self._render_users_table)
 
+    def refresh_synced_print(self) -> None:
+        self._rendered_tokens.pop(1, None)
+        if self.isVisible() and self.tabs.currentIndex() == 1:
+            self._render_users()
+
+    def _users_evidence_text(self) -> str:
+        cost = (tr('ค่าใช้จ่ายสุทธิ (บาท)', 'Net cost (THB)') if self.include_waste_adjustment()
+                else tr('ค่าใช้จ่ายก่อนหักกระดาษเสีย (บาท)', 'Cost before waste adjustment (THB)'))
+        notes = [
+            tr('หน้าใช้งาน ไม่ใช่หน้าคิดเงิน', 'Usage pages, not billable pages') + ' · ' + cost,
+            tr('ค่าใช้จ่ายจัดสรรตามยอดรายวัน · 0 = ยอดเป็นศูนย์ · — = ข้อมูลไม่พอ · ⚠ = ข้อมูลช่วงนี้ยังไม่ครบ',
+               'Costs are allocated from daily usage · 0 = zero · — = insufficient data · ⚠ = incomplete period'),
+        ]
+        if getattr(self, "_shows_print_total", False) and self._user_table_mode == "overview":
+            notes[0] += tr(" · Total = Print สะสม ณ รอบที่อ่าน · รวม = หน้าที่ใช้ในช่วงที่เลือก",
+                           " · Total = cumulative Print at the reading · Period total = pages used in the selected dates")
+        if self._show_public_users and self._public_user_rows:
+            names = sorted({name for row in self._public_user_rows for name in row.get("source_names", ())})
+            if names:
+                notes.append(tr("Public User รวมยอดที่แยกบัญชีไม่ได้จาก ", "Public User includes unattributed usage from ") + ", ".join(names))
+        if self._period is not None:
+            slots_with_history = {record.device_slot for record in self._subjects}
+            missing = [device.name for device in self._devices
+                       if device.enabled and device.slot not in slots_with_history]
+            if missing:
+                notes.append(tr('ยังไม่มีประวัติรายผู้ใช้/บัญชีในช่วงนี้', 'No user/account history in this period')
+                             + ' · ' + ', '.join(missing))
+        return '\n'.join(notes)
+
+    def _annotate_user_quantity(self, item, row) -> None:
+        # This is an explicit canonical evidence flag, never inferred from a
+        # zero count, a missing account, its name or a current device setting.
+        if row.get('quantity_verified') is False and not row.get('virtual'):
+            warning = tr('ข้อมูลของบัญชีนี้ยังไม่ครบตลอดช่วงที่เลือก จำนวนหน้าที่แสดงเป็นยอดที่อ่านได้ '
+                         'ยังยืนยันยอดรวมทั้งช่วงไม่ได้',
+                         'This account has incomplete evidence for the selected period. Page counts show '
+                         'observed usage; the full-period total is not verified.')
+            item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning))
+            item.setToolTip(item.text() + '\n' + warning)
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, warning)
+
     def _render_users_table(self) -> None:
+        self._update_public_user_checkbox()
         user_rows = self._visible_user_rows()
+        self.user_recovery_button.setVisible(not user_rows)
+        if self._user_table_mode == 'visual':
+            self.users_evidence_note.setText(self._users_evidence_text())
+            from services.users_visualization import account_snapshot
+            if self._period is not None:
+                self.user_visualization.set_snapshot(account_snapshot(user_rows, self._period))
+            self.user_visualization.set_available(self._users_visual_ready())
+            return
         slots = tuple(
             sorted(
                 {int(device.slot) for device in self._devices}
@@ -1912,6 +2244,12 @@ class CloudReportsWidget(QWidget):
         )
         devices_by_slot = {int(device.slot): device for device in self._devices}
         table = self.users_table
+        vertical = table._vsb.value()
+        horizontal = table._right.horizontalScrollBar().value()
+        top_row = table._left.rowAt(0)
+        top_item = table.item(top_row, 0) if top_row >= 0 else None
+        top_key = top_item.data(Qt.ItemDataRole.UserRole) if top_item is not None else None
+        top_offset = table._left.rowViewportPosition(top_row) if top_key is not None else 0
         overview = self._user_table_mode == 'overview'
         groups = (("all", tr("ทุกเครื่อง", "All printers"), "all" in self._expanded_user_printers),) if overview else tuple(
             (f'slot:{slot}', self._slot_label(slot, devices_by_slot),
@@ -1919,11 +2257,48 @@ class CloudReportsWidget(QWidget):
         detail_fields = tuple(field for field, _, _ in USAGE_METRICS)
         detail_labels = self._compact_usage_labels()
         blockers = [QSignalBlocker(target) for target in (table, table._left, table._right)]
-        table.set_printers('User / Account', groups, detail_labels, include_total=True)
+        kinds = {row["type"] for row in user_rows if not row.get("virtual")}
+        id_heading = ("User ID" if kinds == {"user"} else "Account ID" if kinds and kinds <= {"account", "track"}
+                      else "User ID / Account ID")
+        from services.report_account_print import print_columns
+        columns = self._prepared_models.get("account_print_columns")
+        if columns is None:
+            columns = print_columns(self._devices, user_rows, self._period)
+        self._shows_print_total = bool(columns) and overview
+        self.users_evidence_note.setText(self._users_evidence_text())
+        if columns and not kinds:
+            id_heading = "Account ID"
+        elif columns and kinds == {"user"}:
+            id_heading = "User ID / Account ID"
+        print_label = tr("Print สะสม", "Cumulative Print")
+        labels = [id_heading]
+        if columns:
+            if overview:
+                labels.append(TOTAL_CUMULATIVE_PRINT)
+            else:
+                labels.extend(f"{col.printer}\n{print_label}" for col in columns)
+        table.set_printers('User / Account', groups, detail_labels, include_total=True, leading_labels=labels)
+        self._localize_matrix_headers(table, "User / Account", include_total=True)
+        if overview and columns:
+            sources = [f"{col.printer} · {format_report_timestamp(col.observed_at)}" for col in columns]
+            table.groupedHeaderItem(0, 2).setToolTip("\n".join([
+                tr("รวมยอด Print สะสมของบัญชีที่จับคู่ได้จากผลอ่านด้านล่าง ดูยอดแยกเครื่องและรายการที่ยังจับคู่ไม่ได้ในมุมมองรายเครื่อง",
+                   "Cumulative Print total for accounts matched in the readings below. See By printer for individual readings and unmatched entries."),
+                *sources,
+            ]))
+        else:
+            for index, col in enumerate(columns, start=2):
+                table.groupedHeaderItem(0, index).setToolTip(
+                    tr("ยอดสะสมที่เครื่องรายงานเมื่อ ", "Cumulative counter observed ") + format_report_timestamp(col.observed_at))
         rows = []
         for row in user_rows:
-            values = [row["name"]]
+            ids = reported_subject_ids(s[3] for s in row.get("source_accounts", ()))
+            values = [row["name"], " / ".join(ids) or "—"]
+            print_counts = [col.by_key.get(row["key"]) for col in columns]
             if overview:
+                if columns:
+                    known_counts = [count for count in print_counts if count is not None]
+                    values.append(_number(sum(known_counts)) if known_counts else "—")
                 members = tuple(row['by_slot'].values())
                 combined = {field: sum(member.get(field, 0.0) for member in members) for field in detail_fields}
                 for flag in ('print_available', 'copy_available', 'scan_available', 'cost_available'):
@@ -1931,11 +2306,12 @@ class CloudReportsWidget(QWidget):
                 combined['available_fields'] = set.intersection(*(set(member.get('available_fields', ())) for member in members)) if members else set()
                 displayed = (combined,)
             else:
+                values.extend(_number(count) if count is not None else "—" for count in print_counts)
                 displayed = tuple(row['by_slot'].get(slot, {}) for slot in slots)
-            for (_, _, expanded), slot_row in zip(groups, displayed):
+            for (_, _, expanded), slot_row in zip(groups, displayed, strict=True):
                 fields = detail_fields if expanded else ('print', 'copy', 'scan', 'total', 'cost')
                 for field in fields:
-                    available = True
+                    available = bool(slot_row)
                     if field in ('print', 'copy', 'scan', 'cost'):
                         available = bool(slot_row.get(field + '_available'))
                     elif field.startswith(('print_', 'copy_')):
@@ -1948,36 +2324,47 @@ class CloudReportsWidget(QWidget):
                         count = slot_row.get(field, 0.0)
                     values.append(self._usage_value_text(field, float(count), available=available))
             rows.append(tuple(values))
+        if not overview:
+            # Keep unmatched observations tied to the printer that reported them.
+            for index, col in enumerate(columns, start=2):
+                for name, sid, count in col.unmatched:
+                    values = [name or "—", sid or "—"] + ["—"] * (table.columnCount() - 2)
+                    values[index] = _number(count)
+                    rows.append(tuple(values))
         table.setRowCount(0)
-        self._fill_table(table, rows, empty="ยังไม่มีข้อมูล User / Account ในช่วงนี้")
+        cost_columns = {start + count - 1 for start, count in table.printer_columns.values()}
+        self._fill_table(
+            table, rows, empty="ยังไม่มีข้อมูล User / Account ในช่วงนี้",
+            centered_columns=frozenset(range(1, table.columnCount())) - cost_columns,
+        )
         for index, row in enumerate(user_rows):
             table.item(index, 0).setData(Qt.ItemDataRole.UserRole, row["key"])
-            name_tip = row['name']
+            name_tip = table.item(index, 0).text()
             if row.get('type') == 'public':
                 name_tip += "\n" + tr("รวมทุกเครื่องที่ไม่มีข้อมูลแยกผู้ใช้ในช่วงนี้ · ดูยอดแต่ละเครื่องในมุมมองรายเครื่อง",
                                       "Combined usage without per-user data · See each printer's totals in the By printer view")
             table.item(index, 0).setToolTip(name_tip)
-            for identity, _name, _expanded in groups:
-                start, count = table.printer_columns[identity]
-                cell = table.item(index, start + count - 1)
-                cell.setToolTip(tr('ข้อมูลยอดแยกประเภทหรือค่าใช้จ่ายรายวันไม่ครบ จึงยังคำนวณค่าใช้จ่ายรวมของผู้ใช้นี้ไม่ได้',
+            self._annotate_user_quantity(table.item(index, 0), row)
+            for column in cost_columns:
+                cell = table.item(index, column)
+                cell.setToolTip(tr('ยอดรวมของเครื่องไม่มีหลักฐานระบุบัญชี จึงแสดงค่าใช้จ่ายในมุมมองรายเครื่อง',
+                    'These printer totals have no account attribution. See printer usage for their cost.') if row.get('virtual') else
+                    tr('ข้อมูลยอดแยกประเภทหรือค่าใช้จ่ายรายวันไม่ครบ จึงยังคำนวณค่าใช้จ่ายรวมของผู้ใช้นี้ไม่ได้',
                     'Incomplete category usage or daily cost evidence; a complete user cost cannot be calculated.') if cell.text() == '—' else
-                    tr('ค่าใช้จ่ายของยอดที่รวมเป็น Public User',
-                       'Cost of usage grouped under Public User') if row.get('type') == 'public' else
                     tr('ค่าใช้จ่ายจัดสรรจากสัดส่วนการใช้ A3/A4 สี/ขาวดำของแต่ละเครื่องในแต่ละวัน ไม่ใช่ใบแจ้งหนี้',
                        'Allocated from daily A3/A4 color and B&W usage per printer; not an invoice.'))
             if row['key'] == self._selected_user:
-                table._left.setCurrentCell(index, 0)
-                table._right.selectRow(index)
+                table.setCurrentCell(index, 0)
+            if row['key'] == top_key:
+                vertical = table.verticalHeader().sectionPosition(index) - top_offset
         table.fit_columns()
+        # Restoring the selection may scroll to an account outside the viewport.
+        # Restore the row being read, including its offset, after fitting the columns.
+        table._refresh_viewport_alignment()
+        table._vsb.setValue(vertical)
+        table._right.horizontalScrollBar().setValue(horizontal)
         del blockers
-        self.user_recovery_button.setVisible(not user_rows)
-        public_hint = tr("รวมยอดของเครื่องที่ไม่มีข้อมูลแยกผู้ใช้ในช่วงที่เลือกเป็น Public User แถวเดียว",
-                         "Combine printer totals without per-user data in the selected period into one Public User row")
-        if not self._public_user_rows:
-            public_hint += "\n" + tr("ไม่มีเครื่องที่ต้องรวมยอดเป็น Public User ในช่วงวันที่เลือก",
-                                      "No printers need a Public User total in the selected period")
-        self.public_user_checkbox.setToolTip(public_hint)
+        self.user_recovery_button.setVisible(not rows)
         apply_language(self)
 
     def _toggle_user_printer(self, identity: str) -> None:
@@ -2105,6 +2492,12 @@ class CloudReportsWidget(QWidget):
             return f"{billing_month[5:7]}/{billing_month[:4]}", billing_month
         return parsed.strftime("%m/%Y"), parsed.strftime("%Y-%m")
 
+    @staticmethod
+    def _waste_adjustment_help() -> str:
+        return tr("ลดจำนวนหน้าที่คิดเงินแยกตามประเภทต่อเครื่องต่อวัน แล้วปัดเป็นจำนวนเต็มก่อนคูณราคา เช่น 1 หน้า × 2 บาท ที่ 2% คิด 2.00 บาท", "Billable pages are reduced per category, printer and day, then rounded before pricing. One page at THB 2 with 2% waste costs THB 2.00.") + "\n" + tr(
+            "เอาเครื่องหมายออกเพื่อดูราคาก่อนหักกระดาษเสีย จำนวนหน้าที่อ่านได้ยังแสดงตามมิเตอร์",
+            "Clear to see the cost before the adjustment. Usage counts still show meter readings.")
+
     def include_waste_adjustment(self) -> bool:
         """Return the report-wide cost view selected by the user."""
 
@@ -2180,21 +2573,20 @@ class CloudReportsWidget(QWidget):
     @staticmethod
     def _baseline_label(baselines) -> str:
         days = sorted({day for day, _values in baselines})
-        stamp = days[0].strftime("%d/%m/%Y") if len(days) == 1 else tr("หลายวันที่เริ่มต้น", "Multiple opening dates")
-        return tr("Meter เริ่มต้น", "Opening meter") + "\n" + stamp
+        stamp = days[0].strftime("%d/%m/%Y") if len(days) == 1 else tr("หลายวัน", "Multiple dates")
+        return tr("มิเตอร์เริ่มต้น", "Opening meter") + "\n" + stamp
 
     @staticmethod
     def _style_baseline_row(table: FrozenLeftTable) -> None:
         row = table.rowCount() - 1
-        if row < 0 or table.item(row, 0) is None:
+        heading = table.item(row, 0) if row >= 0 else None
+        if heading is None:
             return
-        table.setRowHeight(row, 52)
-        for body in (table._left, table._right):
-            body.setWordWrap(True)
-        tooltip = (
-            "ค่า Meter ครั้งแรกที่บันทึกไว้ ใช้เป็นข้อมูลอ้างอิงเท่านั้น "
-            "ไม่รวมในยอดใช้งาน กราฟ หรือค่าใช้จ่าย"
-        )
+        tooltip = tr(
+            "ค่าเริ่มต้นที่ใช้เป็นข้อมูลอ้างอิง ยอดใช้งาน กราฟ และค่าใช้จ่ายไม่นับรวมแถวนี้",
+            "Opening meter for reference. Usage totals, charts and costs exclude this row.",
+        ) + "\n" + heading.text()
+        heading.setText(heading.text().split("\n", 1)[0])
         for column in range(table.columnCount()):
             item = table.item(row, column)
             if item is None:
@@ -2207,7 +2599,7 @@ class CloudReportsWidget(QWidget):
         if self._staged and not self._can_render_tab(3):
             return
         granularity = self.usage_granularity
-        period_label = {"D": "วัน", "M": "เดือน", "Y": "ปี"}[granularity]
+        period_label = {"D": tr("วัน", "Day"), "M": tr("เดือน", "Month"), "Y": tr("ปี", "Year")}[granularity]
         period_description = {"D": "รายวัน", "M": "รายเดือน", "Y": "รายปี"}[granularity]
         source_records = self._usage_records(granularity)
         devices_by_slot = {int(device.slot): device for device in self._devices}
@@ -2341,7 +2733,7 @@ class CloudReportsWidget(QWidget):
             by_period_and_printer, all_baselines_by_slot,
         )
         self._render_usage_comparison()
-        self.usage_monthly_table.setGroupedHeader(period_label, USAGE_GROUPS, self._compact_usage_labels())
+        self.usage_monthly_table.setGroupedHeader(period_label, self._usage_group_headers(), self._compact_usage_labels())
         self.usage_monthly_table.fit_rows()
         apply_language(self)
 
@@ -2368,6 +2760,7 @@ class CloudReportsWidget(QWidget):
         detail_fields = tuple(field for field, _, _ in USAGE_METRICS if field != 'total')
         detail_labels = self._compact_usage_labels()[:11] + (tr('บาท', 'THB'),)
         table.set_printers(period_label, groups, detail_labels)
+        self._localize_matrix_headers(table, period_label, include_total=False)
 
         def fields(expanded):
             return detail_fields if expanded else ('print', 'copy', 'scan', 'cost')
@@ -2429,7 +2822,9 @@ class CloudReportsWidget(QWidget):
         v5_records = daily if granularity == "D" else self._monthly_records
         if self._period is not None:
             start, end = map(date.fromisoformat, self._period)
-            in_period = lambda record: start <= record.period_start <= record.period_end <= end
+            def in_period(record):
+                return start <= record.period_start <= record.period_end <= end
+
             v5_records = tuple(record for record in v5_records if in_period(record))
             if granularity != 'D':
                 # Keep posted totals for complete billing periods. At the two
@@ -2504,6 +2899,7 @@ class CloudReportsWidget(QWidget):
         self._render_overview()
         self._render_printers()
         if self.users_page is not None:
+            self._build_user_rows()
             self._render_users()
         self._render_usage()
 
@@ -2520,32 +2916,42 @@ class CloudReportsWidget(QWidget):
         return render_chart(model)
 
     @staticmethod
-    def _fill_table(table: QTableWidget, rows: Iterable[Iterable[str]], empty: str = "") -> None:
+    def _fill_table(table: QTableWidget, rows: Iterable[Iterable[str]], empty: str = "",
+                    *, centered_columns: frozenset[int] = frozenset()) -> None:
         materialized = [tuple(str(value).strip() for value in row) for row in rows]
         if hasattr(table, "clearSpans"):
             table.clearSpans()
         if not materialized and empty:
+            # FrozenLeftTable has no spanning empty row: its numeric half must
+            # discard the previous successful period rather than show stale data.
+            table.setRowCount(0)
             table.setRowCount(1)
             item = QTableWidgetItem(empty)
+            item.setData(ITEM_TRANSLATABLE_ROLE, True)
+            item.setToolTip(translate_text(empty))
             item.setForeground(QColor(MUTED))
             table.setItem(0, 0, item)
             if not isinstance(table, FrozenLeftTable):
-                table.setSpan(0, 0, 1, table.columnCount())
+                if table.columnCount() > 1:
+                    table.setSpan(0, 0, 1, table.columnCount())
+            apply_language(table)
             return
         table.setRowCount(len(materialized))
         for row_index, row in enumerate(materialized):
             for column, value in enumerate(row):
                 item = QTableWidgetItem(value)
-                if column not in table._cloud_text_columns:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if column in centered_columns:
+                    alignment = Qt.AlignmentFlag.AlignHCenter
                 else:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                    alignment = (Qt.AlignmentFlag.AlignLeft if column in table._cloud_text_columns
+                                 else Qt.AlignmentFlag.AlignRight)
+                item.setTextAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
                 table.setItem(row_index, column, item)
 
-    def _select_user_row(self, row: int, _column: int) -> None:
-        """Remember selection across table modes without rebuilding the report."""
-        if row < 0:
-            return
-        item = self.users_table.item(row, 0)
-        if item is not None and (key := item.data(Qt.ItemDataRole.UserRole)) is not None:
-            self._selected_user = key
+    def _select_user_row(self, row: int | None = None, _column: int = 0) -> None:
+        """Remember the selected account across report views."""
+        if row is None:
+            selected = self.users_table._left.selectionModel().selectedRows()
+            row = selected[0].row() if selected else -1
+        item = self.users_table.item(row, 0) if row >= 0 else None
+        self._selected_user = item.data(Qt.ItemDataRole.UserRole) if item is not None else None

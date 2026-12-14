@@ -1,22 +1,32 @@
 """Review actual Web baselines before creating a shared slot decision."""
-from ui.review_components import field_label
-
-from ui.resource_cleanup import close_executor_with
-from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
-from datetime import datetime
 import json
 import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from decimal import Decimal
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QLineEdit,
-    QPushButton, QCheckBox, QTableWidget, QTableWidgetItem, QAbstractItemView, QDialogButtonBox)
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
-from services.shared_slot_review import SharedSlotReviewService
-from services.slot_meter_continuity import counter_values, _number
 from i18n import tr
+from services.shared_slot_review import SharedSlotReviewService
+from services.slot_meter_continuity import _number, counter_values
 from ui.counter_review import plain
+from ui.resource_cleanup import close_executor_with
+from ui.review_components import field_label
 
 
 def amount(value):

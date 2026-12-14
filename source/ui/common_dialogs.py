@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import json
+import re
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QTableWidget, QTableWidgetItem, QVBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit
+from PyQt6.QtWidgets import (
+    QDialog,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
 
-from database import get_cfg, set_cfg
-from services.device_config import DeviceConfigRepository
-from services.usage import latest_counters
-from widgets import btn
+from database import set_cfg
 from i18n import tr
+from services.device_config import DeviceConfigRepository
+from services.usage import latest_counters, pinned_counter_keys
+from widgets import btn
 
 
 class AllCountersDialog(QDialog):
@@ -61,13 +71,28 @@ class AllCountersDialog(QDialog):
         dialog.exec()
 
 
+def pinned_counter_label(key: str) -> str:
+    if key == "counter.total.total":
+        return tr("มิเตอร์รวม", "Total meter")
+    match = re.fullmatch(r"counter\.(print|copy)\.(full_color|bw)_(a3|a4|total)", key)
+    if not match:
+        return key
+    operation, color, size = match.groups()
+    action = {
+        ("print", "full_color"): tr("พิมพ์สี", "Color print"), ("print", "bw"): tr("พิมพ์ขาวดำ", "B&W print"),
+        ("copy", "full_color"): tr("สำเนาสี", "Color copy"), ("copy", "bw"): tr("สำเนาขาวดำ", "B&W copy"),
+    }[operation, color]
+    paper = tr("ทุกขนาด", "all sizes") if size == "total" else size.upper()
+    return f"{action} {paper}"
+
+
 class PinnedCountersDialog(QDialog):
     def __init__(self, repository: DeviceConfigRepository, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("เลือก Counter ที่แสดงเพิ่มบน Overview")
+        self.setWindowTitle(tr("เลือกตัวนับบนหน้าภาพรวม", "Choose overview counters"))
         self.resize(760, 560)
         layout = QVBoxLayout(self)
-        existing = set(json.loads(get_cfg("pinned_counters_json", "[]") or "[]"))
+        existing = set(pinned_counter_keys())
         self._existing = existing
         keys: set[str] = set()
         for device in repository.list(enabled_only=True):
@@ -77,7 +102,8 @@ class PinnedCountersDialog(QDialog):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setHorizontalHeaderLabels(["Counter ที่อ่านได้"])
         for row, key in enumerate(sorted(all_keys)):
-            item = QTableWidgetItem(key)
+            title = pinned_counter_label(key)
+            item = QTableWidgetItem(f"{title} · {key}" if title != key else key)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setToolTip(key if key in keys else tr("ยังอ่านไม่ได้ · เก็บค่าที่เคยเลือกไว้", "Not read yet. Your saved selection is preserved."))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -85,8 +111,8 @@ class PinnedCountersDialog(QDialog):
             self.table.setItem(row, 0, item)
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table)
-        note = QLabel(tr("รายการเดิมยังคงเลือกไว้ แม้ยังอ่านไม่ได้ · ยกเลิกเครื่องหมายเพื่อเอาออก",
-                         "Saved counters remain selected even when unavailable. Uncheck to remove."))
+        note = QLabel(tr("ตัวนับที่เลือกจะแสดงในการ์ดสถานะเครื่องพิมพ์บนหน้าภาพรวม",
+                         "Selected counters appear in each printer’s status card on Overview."))
         note.setWordWrap(True)
         layout.addWidget(note)
         self.save_button = btn(tr("บันทึก Counter ที่เลือก", "Save selected counters"), "primary")

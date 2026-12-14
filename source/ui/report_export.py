@@ -1,15 +1,16 @@
 """One cancellable export worker with Qt updates collected on the GUI thread."""
-from ui.styles import reports as reports_styles
-from ui.styles import text as text_styles
-from i18n import tr, translate_text
-from ui.resource_cleanup import close_executor_with
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from queue import Empty, SimpleQueue
 from threading import Event
 from time import monotonic
 
-from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
+
+from i18n import tr, translate_text
+from ui.resource_cleanup import close_executor_with
+from ui.styles import reports as reports_styles
+from ui.styles import text as text_styles
 
 
 class ExportProgressDialog(QDialog):

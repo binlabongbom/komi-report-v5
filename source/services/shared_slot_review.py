@@ -1,11 +1,11 @@
 """Commit a reviewed slot baseline and its shared settings reference together."""
+import json
 from copy import deepcopy
 from datetime import UTC, datetime
-import json
 from pathlib import Path
 
-from services.peer_change_events import notify_local_change
 from database import get_db_path
+from services.peer_change_events import notify_local_change
 from services.peer_settings_history import SettingsHistory, _json
 from services.shared_settings_document import from_connection
 from services.slot_epoch_store import SlotEpochStore

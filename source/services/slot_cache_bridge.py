@@ -4,9 +4,9 @@ Epoch decisions are durable; caches replay the decision idempotently on their
 next observation. Closed reports/archives are never changed by this bridge.
 The mixed/reset day retains its hold and original segment for later review.
 """
+import json
 from copy import deepcopy
 from datetime import datetime
-import json
 
 from database import _open
 from services.slot_epoch_store import SlotEpochStore

@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 from time import monotonic
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
 from database import get_db_path
 from services.autostart import launch_command
 
@@ -42,7 +43,7 @@ class AgentHandoff(QObject):
             return
         self.deadline = monotonic() + 30
         environment = os.environ.copy()
-        environment["KOMI_DB_PATH"] = str(Path(get_db_path()).resolve())
+        environment["KOMI_V53_DB_PATH"] = str(Path(get_db_path()).resolve())
         try:
             self.process = subprocess.Popen(
                 [*launch_command(), "--tray", "--handoff", str(self.directory)],

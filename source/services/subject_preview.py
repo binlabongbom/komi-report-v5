@@ -22,6 +22,32 @@ class SubjectPreviewRow:
     total_state: str
     counters: tuple[RuntimeCounterRow, ...]
 
+    def operation_total(self, operation: str) -> tuple[int | float | None, str]:
+        kinds = (self.subject_type, "account") if self.subject_type == "track" else (self.subject_type,)
+        suffixes = ("scan_fax.document_read_total", "scan_fax.scan_total", "scan.total") if operation == "scan" else (
+            f"{operation}.total",
+        )
+        for suffix in suffixes:
+            fields = {f"counter.{kind}.{suffix}" for kind in kinds}
+            value, state = _observed_total([row for row in self.counters if row.canonical_field in fields])
+            if state != "missing":
+                return value, state
+        return None, "missing"
+
+
+def _observed_total(rows: list[RuntimeCounterRow]) -> tuple[int | float | None, str]:
+    if not rows:
+        return None, "missing"
+    values = set()
+    for row in rows:
+        count = row.count
+        if isinstance(count, bool) or not isinstance(count, (int, float)) or not isfinite(count) or count < 0:
+            return None, "invalid"
+        values.add(count)
+    if len(values) != 1:
+        return None, "conflicting"
+    return values.pop(), "available"
+
 
 def build_subject_preview_rows(rows: tuple[RuntimeCounterRow, ...]) -> tuple[SubjectPreviewRow, ...]:
     grouped: dict[tuple[str, str], list[RuntimeCounterRow]] = {}
@@ -45,17 +71,6 @@ def build_subject_preview_rows(rows: tuple[RuntimeCounterRow, ...]) -> tuple[Sub
             name = prefer_subject_name(sid, name, row.subject_name)
             unique.setdefault(row, None)
         counters = tuple(unique)
-        total_rows = [row for row in counters if row.canonical_field == f"counter.{kind}.total.total"]
-        valid = [row.count for row in total_rows if isinstance(row.count, (int, float))
-                 and not isinstance(row.count, bool) and isfinite(row.count) and row.count >= 0]
-        values = set(valid)
-        if not total_rows:
-            state, total = "missing", None
-        elif len(valid) != len(total_rows):
-            state, total = "invalid", None
-        elif len(values) != 1:
-            state, total = "conflicting", None
-        else:
-            state, total = "available", valid[0]
+        total, state = _observed_total([row for row in counters if row.canonical_field == f"counter.{kind}.total.total"])
         result.append(SubjectPreviewRow(kind, sid, name or sid or "Unknown", total, state, counters))
     return tuple(result)

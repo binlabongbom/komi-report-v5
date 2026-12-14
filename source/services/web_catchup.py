@@ -9,7 +9,7 @@ import json
 import uuid
 
 from services.slot_epoch_store import SlotEpochStore
-from services.web_observations import WebObservationStore, validate_event, _json, _text, MAX_PAGE_BYTES
+from services.web_observations import MAX_PAGE_BYTES, WebObservationStore, _json, _text, validate_event
 
 
 def _cursor(value):
@@ -31,6 +31,13 @@ class WebCatchup:
         # each concrete event also requires its slot/serial/epoch authorization.
         if self.authorize(member, event) is not True:
             raise PermissionError("Member is not authorized for this history")
+
+    def _admit(self, conn, member, event):
+        from services.roaming_admission import require_peer_append
+        if require_peer_append(conn, member, event):
+            # A trusted authority receipt supplements existing registration;
+            # it never substitutes for current member/event authorization.
+            self._allowed(member, event)
 
     @staticmethod
     def _stream(conn):
@@ -156,8 +163,11 @@ class WebCatchup:
                 return receipt
             if state["after"] != after:
                 raise ValueError("History page arrived out of order; resume from saved progress")
-            for item, document in zip(page["items"], documents):
+            for item, document in zip(page["items"], documents, strict=False):
+                self._admit(conn, member, item["event"])
                 WebObservationStore._insert(conn, item["event"], document)
+            for item in page["items"]:
+                self._admit(conn, member, item["event"])
             state.update(after=cursor, complete=page["complete"], last_page_hash=digest)
             if page["items"]:
                 state["anchor"] = page["items"][-1]["event"]["id"]
