@@ -7,8 +7,8 @@
 | เครื่องที่ใช้ | ไฟล์ติดตั้ง | สิ่งที่ควรรู้ |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [ตัวติดตั้ง .exe](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_V5_3_5_Windows_x64_Unified_Installer.exe) | ติดตั้งใหม่หรืออัปเกรด V5.2 ที่รองรับด้วยบัญชีเดิม |
-| macOS 14+ ชิป Apple M | [Apple Silicon · arm64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-arm64.zip) | แตก ZIP แล้วลากแอปไปที่ Applications |
-| macOS 14+ ชิป Intel | [Intel · x86_64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-x86_64.zip) | ตรวจชนิดชิปใน About This Mac ก่อนดาวน์โหลด |
+| macOS 14.4+ ชิป Apple M | [Apple Silicon · arm64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-arm64.zip) | แตก ZIP แล้วลากแอปไปที่ Applications |
+| macOS 15+ ชิป Intel | [Intel · x86_64](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-x86_64.zip) | ตรวจชนิดชิปใน About This Mac ก่อนดาวน์โหลด |
 
 > รุ่นทดสอบนี้ให้ดาวน์โหลดเอง Windows ใช้ใบรับรองที่โครงการออกเอง ส่วนแอป Mac ลงนามแบบ ad hoc และยังไม่ผ่าน Apple notarization ควรทดสอบกับเครื่องสำรองก่อนนำไปใช้งานจริง
 

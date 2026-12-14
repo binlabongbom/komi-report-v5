@@ -12,7 +12,7 @@
 
 | เครื่องที่ใช้ | Windows | Mac |
 |---|---|---|
-| ระบบ | Windows 10 หรือ 11 แบบ x64 | macOS 14 ขึ้นไป • Apple Silicon หรือ Intel 64 บิต |
+| ระบบ | Windows 10 หรือ 11 แบบ x64 | Apple Silicon ใช้ macOS 14.4+ • Intel ใช้ macOS 15+ |
 | หน่วยความจำ¹ | RAM 4 GB ขึ้นไป แนะนำ 8 GB | RAM 4 GB ขึ้นไป แนะนำ 8 GB |
 | พื้นที่ว่าง¹ | เตรียมอย่างน้อย 2 GB | เตรียมอย่างน้อย 2 GB |
 | หน้าจอ¹ | แนะนำ 1366 × 768 ขึ้นไป | แนะนำ 1366 × 768 ขึ้นไป |
@@ -48,7 +48,7 @@
 
 ## Mac รุ่น Apple Silicon และ Intel
 
-เปิดเมนู Apple › About This Mac ถ้าช่อง Chip ระบุ Apple M ให้เลือก arm64 ถ้าช่อง Processor ระบุ Intel ให้เลือก x86_64
+ดูชิปใน Apple › About This Mac เลือก arm64 สำหรับ Apple Silicon (macOS 14.4+) หรือ x86_64 สำหรับ Intel (macOS 15+)
 
 - [Apple Silicon · KOMI_Report_5.3.5-macOS-arm64.zip](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-arm64.zip)
 - [Intel · KOMI_Report_5.3.5-macOS-x86_64.zip](https://github.com/binlabongbom/komi-report-v5/releases/download/v5.3.5/KOMI_Report_5.3.5-macOS-x86_64.zip)
