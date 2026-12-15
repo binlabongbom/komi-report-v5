@@ -2576,3 +2576,43 @@ def test_device_test_worker_preserves_partial_read_warnings(monkeypatch):
     assert result["web_auth_state"] == "public_fallback"
     assert "Administrator session unavailable" in result["web_warnings"][0]
     assert "private-token" not in result["web_warnings"][0]
+
+
+def test_lab_candidate_rejected_opens_manual_prompt_without_second_attempt(tmp_path, monkeypatch):
+    original_path = _wizard_database(tmp_path)
+    app = QApplication.instance() or QApplication([])
+    try:
+        wizard = SetupWizardV5(legacy_source_paths=[])
+        _add_selected_device(wizard, "Lab printer", "192.0.2.10")
+        wizard._next()
+        entry = wizard.discovered_devices[0]
+        entry.update(model="KONICA MINOLTA bizhub C450i", serial="LAB-TEST",
+                     tls_mode="fingerprint", tls_fingerprint="a" * 64, password="")
+        wizard.secondary_candidate = SimpleNamespace()
+        for key, value in {
+            "KOMI_SETUP_LAB_PRINTER_HOST": "192.0.2.10",
+            "KOMI_SETUP_LAB_PRINTER_SERIAL": "LAB-TEST",
+            "KOMI_SETUP_LAB_PRINTER_SHA256": "a" * 64,
+            "KOMI_SETUP_LAB_FACTORY_PASSWORD": "mock-candidate",
+        }.items():
+            monkeypatch.setenv(key, value)
+        attempts = []
+        dialogs = []
+
+        def mocked_test():
+            attempts.append(wizard._lab_factory_pending)
+            wizard._thread = object()
+
+        monkeypatch.setattr(wizard, "_test_all", mocked_test)
+        monkeypatch.setattr(wizard, "_open_wizard_child", lambda dialog, _callback: dialogs.append(dialog))
+        wizard._confirm_printer_access()
+        assert attempts == ["192.0.2.10"] and not dialogs
+        entry["result"] = {"credential_required": True, "tested": True}
+        wizard._test_finished()
+        app.processEvents()
+        assert attempts == ["192.0.2.10"] and len(dialogs) == 1
+        assert entry["password"] == "" and dialogs[0].shared.text() == ""
+        wizard._access_prompt = None
+        wizard.close()
+    finally:
+        database.set_db_path(original_path)

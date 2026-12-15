@@ -78,6 +78,7 @@ class DeviceTestWorker(QObject):
         generation: int = 0,
         restore_account: Callable[[], CredentialStore] | None = None,
         restore_hosts: frozenset[str] = frozenset(),
+        lab_factory_host: str | None = None,
     ) -> None:
         super().__init__()
         self.devices = devices
@@ -87,6 +88,7 @@ class DeviceTestWorker(QObject):
         self.generation = generation
         self.restore_account = restore_account
         self.restore_hosts = restore_hosts
+        self.lab_factory_host = lab_factory_host
         self._restored = SessionCredentialStore()
 
     def _remembered_account(self, device, probe_result, policy, profile) -> AdminCredential | None:
@@ -189,6 +191,14 @@ class DeviceTestWorker(QObject):
             meter_model = (probe_result.model if probe_result is not None else "") or device.model
             profile = resolve_device_meter_profile(meter_model, web_protocol=device.web_protocol)
             public_only = profile.web_scheme != "https" or profile.web_protocol == WebMeterProtocol.LEGACY_XML_PUBLIC
+            if device.host == self.lab_factory_host:
+                # Do not send a candidate without a fresh identity match and a pre-approved HTTPS pin.
+                if (public_only or tls_policy.mode != "fingerprint" or not tls_fingerprint
+                        or probe_result is None or not probe_result.serial
+                        or not device.serial or device.serial.strip() != probe_result.serial.strip()
+                        or "c450i" not in str(probe_result.model or "").lower()):
+                    identity_changed = True
+                    raise ValueError("ยังยืนยันเครื่องทดสอบไม่ได้ ไม่ได้ส่งรหัส")
             if (device.password and device.serial and probe_result is not None and probe_result.serial
                     and device.serial.strip() != probe_result.serial.strip()):
                 identity_changed = True

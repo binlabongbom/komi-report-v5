@@ -1,7 +1,7 @@
 """Canonical runtime version authority for new KOMI Report builds."""
 import re
 
-APP_VERSION = "5.3.5"
+APP_VERSION = "5.3.6"
 RELEASE_LINE = "5.3"
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import webbrowser
 from collections.abc import Callable
+from os import environ
 from datetime import date, datetime, timedelta
 from math import isfinite
 from pathlib import Path
@@ -51,6 +52,7 @@ from services.registration_data_notice import REGISTRATION_NOTICE_VERSION, regis
 from services.registration_envelope import runtime_platform
 from services.registration_errors import error_message, safe_support_code
 from services.secondary_setup import SecondaryPeerCandidate, SecondarySetupError, normalize_primary_ipv4
+from services.setup_lab_default import candidate as lab_factory_candidate
 from services.setup_connectivity import SetupConnectivityCheck, SetupConnectivityReport
 from services.setup_meter_baselines import SetupMeterBaselines
 from services.support_diagnostics import with_diagnostic
@@ -136,6 +138,8 @@ class SetupWizardV5(QDialog):
         self._secondary_sync_dialog: QDialog | None = None
         self._secondary_sync_cancelled = False
         self._secondary_auto_review = False
+        self._lab_factory_attempted: set[str] = set()
+        self._lab_factory_pending: str | None = None
         self._setup_connectivity_thread: QThread | None = None
         self._setup_connectivity_worker: SetupConnectivityWorker | None = None
         self.pricing = PricingRepository()
@@ -2092,6 +2096,21 @@ class SetupWizardV5(QDialog):
         if self.lab_mode:
             self._test_all()
             return
+        if self.secondary_candidate is not None and len(targets) == 1:
+            target = targets[0]
+            if not target.public_only and target.host not in self._lab_factory_attempted:
+                password = lab_factory_candidate(selected[0], environ)
+                if password:
+                    self._lab_factory_attempted.add(target.host)
+                    self._lab_factory_pending = target.host
+                    selected[0].update(username=DEFAULT_ADMIN_USERNAME, password=password,
+                                       credential_origin="verification", remember_account=False,
+                                       skip_restore=True)
+                    self._test_all()
+                    if self._thread is not None:
+                        return
+                    selected[0].update(password="", credential_origin="")
+                    self._lab_factory_pending = None
         public_only = all(target.public_only for target in targets)
         prompt = PrinterAccessDialog(targets, self)
         self._access_prompt = prompt
@@ -2186,6 +2205,7 @@ class SetupWizardV5(QDialog):
             generation=generation,
             restore_account=lambda: self.repository.credential_store,
             restore_hosts=frozenset(restore_hosts),
+            lab_factory_host=self._lab_factory_pending,
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -2306,6 +2326,18 @@ class SetupWizardV5(QDialog):
         self.manual_setup_button.setEnabled(True)
         self.fallback_toggle.setEnabled(True)
         self._update_device_actions()
+        if self._lab_factory_pending is not None:
+            host = self._lab_factory_pending
+            self._lab_factory_pending = None
+            entry = next((e for e in self._selected_entries() if e["host"] == host), None)
+            if entry is None:
+                return
+            if (not verification_passed(entry["result"])
+                    or entry["result"].get("web_auth_state") != "admin"):
+                entry.update(password="", credential_origin="", remember_account=False, skip_restore=True)
+                if entry["result"].get("credential_required") or entry["result"].get("web_auth_state") == "public_fallback":
+                    QTimer.singleShot(0, self._confirm_printer_access)
+                return
         if self._access_prompt is not None and self._access_prompt.checking:
             self._access_prompt.finish_checks({e["host"]: e["result"] for e in self._selected_entries()})
             return
