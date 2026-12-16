@@ -1,0 +1,210 @@
+"""Read-only proof for grouped report days. Never used to authorize billing."""
+
+import hashlib
+import json
+from bisect import bisect_left
+from collections import defaultdict
+from datetime import datetime
+from fractions import Fraction
+from typing import NamedTuple
+
+from database import report_read_checkpoint, report_read_components
+from services.web_observations import _json
+
+DROP = "lower_counter_or_clock_conflict"
+SUBJECT_HOLDS = {DROP, "counter_baseline_review_required", "selected_counter_missing_on_observed_days"}
+INTERVAL_PREFIX = "พบช่วง "
+
+
+class EpochHistory(NamedTuple):
+    points: dict
+    drops: set
+    timestamps: dict
+
+
+def _key(c):
+    return (c["canonical_field"], c.get("subject_type") or "", c.get("subject_id") or "")
+
+
+def history(conn, epoch):
+    cache = report_read_components()
+    key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2], epoch["id"])
+    if cache is not None and key in cache:
+        return cache[key]
+    result = _history(conn, epoch)
+    if cache is not None:
+        cache[key] = result
+    return result
+
+
+def _history(conn, epoch):
+    # Do not substitute unbound peers, archived points or other serials.
+    group = conn.execute("SELECT document FROM lan_peer_group").fetchone()
+    if not group:
+        return None
+    local = json.loads(group[0])["local_installation_id"]
+    members = dict(conn.execute("SELECT member_id,origin FROM lan_peer_members WHERE revoked=0"))
+    origin = conn.execute("SELECT value FROM web_observation_state WHERE key='origin'").fetchone()
+    if local not in members or not origin or members[local] != origin[0]:
+        return None
+    base = epoch["document"]["baseline_event"]
+    anchor = base["payload"]
+    points = defaultdict(dict)
+    drops, sources, seen = set(), set(), set()
+    for event_id, source, stamp, raw in conn.execute(
+        """
+        SELECT w.event_id,w.origin_id,w.observed_at,w.document_json
+        FROM slot_meter_assignments a LEFT JOIN web_observations w ON w.event_id=a.event_id
+        WHERE a.epoch_id=? ORDER BY w.observed_at,w.event_id""",
+        (epoch["id"],),
+    ):
+        report_read_checkpoint()
+        if not raw or source not in members.values():
+            return None
+        event = json.loads(raw)
+        p = event["payload"]
+        if (
+            event["id"] != event_id
+            or hashlib.sha256(_json(p).encode()).hexdigest() != event_id
+            or p["origin"] != source
+            or p["observed_at"] != stamp
+            or (event_id == base["id"] and event != base)
+            or (event_id != base["id"] and p.get("meter_epoch_id", epoch["id"]) != epoch["id"])
+            or (p["slot"], p["serial"]) != (anchor["slot"], anchor["serial"])
+        ):
+            return None
+        seen.add(event_id)
+        sources.add(source)
+        at = datetime.fromisoformat(stamp)
+        if at.tzinfo is None or at < datetime.fromisoformat(anchor["observed_at"]):
+            return None
+        for c in p["reading"]["counters"]:
+            k = _key(c)
+            value = Fraction(str(c["count"]))
+            if value < 0 or (at in points[k] and points[k][at] != value):
+                return None  # A clock tie cannot prove which reading came last.
+            points[k][at] = value
+    if len(sources) < 2 or origin[0] not in sources or epoch["document"]["baseline_event"]["id"] not in seen:
+        return None
+    timestamps = {}
+    for k, values in points.items():
+        report_read_checkpoint()
+        times = timestamps[k] = sorted(values)
+        if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
+            drops.add(k)
+    return EpochHistory(points, drops, timestamps)
+
+
+def accepts_local(witness, proof, epoch, key, first, last, opening, closing, delta, resolutions, *, held=False):
+    """Only reconcile a local subset proven by observations in this same epoch."""
+    if (
+        not proof
+        or witness.epoch_id != epoch["id"]
+        or witness.estimated
+        or witness.count < 1
+        or not witness.billing_safe
+        or witness.covered_days != (witness.day,)
+    ):
+        return False
+    points = proof.points.get(key, {})
+    if first not in points or last not in points or points[last] != closing:
+        return False
+    start = datetime.fromisoformat(witness.first_at)
+    stop = datetime.fromisoformat(witness.last_at)
+    if not (start <= first <= last <= stop and start in points and points.get(stop) == witness.closing):
+        return False
+    dropped = key in proof.drops
+    if witness.issues and (not key[1] or not set(witness.issues) <= SUBJECT_HOLDS):
+        return False
+    if dropped or held:
+        if not (key[1] and dropped and DROP in witness.issues):
+            return False
+        # A newly joined reader may first see an account after a decrease.
+        # Its own first reading is only evidence for a pending account.
+        return (
+            opening == points[first]
+            or opening == witness.opening
+            or any(at < first and value == opening for at, value in points.items())
+        )
+    if closing - opening != delta or closing > witness.closing or delta < 0:
+        return False
+    reference = witness.closing - witness.delta
+    # Monotone counters use the previous reading. Reuse the sorted index
+    # instead of replaying the entire epoch per day in a long export.
+    times = proof.timestamps[key]
+    prior = points[times[max(0, bisect_left(times, start) - 1)]]
+    if reference != prior:
+        return False
+    if opening == reference:
+        return True
+    # A reader joining mid-day may have no wizard resolution. Its own first
+    # real observation is a valid subset only after a proven shared opening.
+    if not resolutions and first > start and opening == points[first] and opening > reference:
+        return True
+    # A reviewed setup opening can predate the first locally collected day.
+    base = epoch["document"]["baseline_event"]
+    return (
+        epoch["document"].get("actor") == "setup_wizard"
+        and epoch["document"].get("operation") == "initial"
+        and any(
+            r.get("actor") == "setup_wizard"
+            and r.get("epoch_id") == epoch["id"]
+            and r.get("baseline_event") == base["id"]
+            and r.get("baseline") == opening
+            and points.get(datetime.fromisoformat(base["payload"]["observed_at"])) == opening
+            and opening <= reference
+            for r in resolutions
+        )
+    )
+
+
+def project_record(row, replacements):
+    from dataclasses import replace
+
+    from services.web_evidence_report import review_labels
+
+    key = (
+        row.device_slot,
+        row.device_serial_snapshot,
+        row.record_date.isoformat(),
+        row.canonical_field,
+        row.subject_type,
+        row.subject_id,
+    )
+    r = replacements.get(key)
+    if r is None:
+        return row
+    pending = bool(r.issues)
+    return replace(
+        row,
+        opening_value=float(r.opening if DROP in r.issues else r.closing - r.delta),
+        closing_value=float(r.closing),
+        delta_value=float(r.delta),
+        sample_count=r.count,
+        first_success=r.first_at,
+        last_success=r.last_at,
+        source_name="shared-web",
+        incomplete=pending,
+        pending_review=pending,
+        baseline_reviewed=False,
+        remarks=r.remarks + ((review_labels(r.issues),) if pending else ()),
+    )
+
+
+def interval_note(points, day, zone):
+    """Describe the latest uninterrupted rise without claiming a daily total."""
+    readings = sorted((at.astimezone(zone), n) for at, n in points.items() if at.astimezone(zone).date() == day)
+    if len(readings) < 2:
+        return
+    start = 0
+    for index in range(1, len(readings)):
+        if readings[index][1] < readings[index - 1][1]:
+            start = index
+    first, opening = readings[start]
+    last, closing = readings[-1]
+    if closing > opening:
+        first = max(t for t, v in readings[start:] if v == opening)
+        return (
+            f"{INTERVAL_PREFIX}{first.astimezone():%d/%m/%Y %H:%M:%S}–{last.astimezone():%H:%M:%S %z} "
+            f"{opening} → {closing} (+{closing - opening}) ยังไม่ยืนยันยอดรายวัน"
+        )

@@ -1,9 +1,4 @@
-"""Read-only ambiguity refusal, never Roaming enrollment or source promotion.
-
-The dormant production authority provider supplies no policy today. We can only
-refuse a proven mixed local/received epoch interval; we cannot choose its owner,
-retag a day, repair history, or treat journal origins as authorization.
-"""
+"""Reconcile proven grouped subsets for display only. Refuse ambiguous totals."""
 
 import json
 from datetime import datetime, time, timedelta
@@ -50,6 +45,7 @@ def require_comparable_report_sources(slots, start=None, end=None):
     from services.shared_report_history import load_shared_counter_days
     from services.shared_report_index import epoch_calendar
 
+    replacements = {}
     selected = set(slots)
     if not selected:
         return
@@ -94,15 +90,23 @@ def require_comparable_report_sources(slots, start=None, end=None):
                 local = conn.execute(
                     """SELECT record_date,canonical_field,subject_type,subject_id,
                     opening_value,closing_value,delta_value,first_success,last_success,reset_count,
-                    counter_review_json,incomplete FROM daily_raw_counter_records WHERE """
+                    counter_review_json,incomplete,counter_resolutions_json FROM daily_raw_counter_records WHERE """
                     + " AND ".join(clauses),
                     parameters,
                 ).fetchall()
+                from services.roaming_report import accepts_local, history
+                proof = history(conn, epoch)
+                frozen = set()
+                if proof:
+                    for table in ("billing_ledger", "daily_meter_records", "report_archive_days", "report_detail_revisions"):
+                        frozen.update(d for d, in conn.execute(
+                            f"SELECT record_date FROM {table} WHERE device_slot=?", (slot,)))
                 shared = None
+                seen = set()
                 for index, row in enumerate(local):
                     if index % 256 == 0:
                         report_read_checkpoint()
-                    day, field, kind, identity, opening, closing, delta, first, last, resets, review, incomplete = row
+                    day, field, kind, identity, opening, closing, delta, first, last, resets, review, incomplete, resolutions = row
                     first, last = _stamp(first), _stamp(last)
                     if last < baseline:
                         continue  # Wholly pre-baseline history keeps its existing contract.
@@ -121,13 +125,25 @@ def require_comparable_report_sources(slots, start=None, end=None):
                     if local_origin is None:
                         raise ReportSourceAmbiguity()  # Multiple durable origins, binding unavailable.
                     if shared is None:
-                        shared = load_shared_counter_days(conn, [slot], start=start, end=end)
-                    candidates = [
-                        r
-                        for r in shared
-                        if (r.serial, str(r.day), r.field, r.subject_type or "", r.subject_id or "")
-                        == (serial, day, field, kind, identity)
-                    ]
+                        shared = {}
+                        for r in load_shared_counter_days(conn, [slot], start=start, end=end, report_only=True):
+                            k = (r.serial, str(r.day), r.field, r.subject_type or "", r.subject_id or "")
+                            shared.setdefault(k, []).append(r)
+                    k = (serial, day, field, kind, identity)
+                    if k in seen:
+                        # A second local path cannot consume the same shared delta.
+                        raise ReportSourceAmbiguity()
+                    seen.add(k)
+                    candidates = shared.get(k, [])
+                    if len(candidates) == 1 and proof and day not in frozen and not incomplete:
+                        w = candidates[0]
+                        if accepts_local(
+                            w, proof, epoch, (field, kind, identity), first, last, _number(opening),
+                            _number(closing), _number(delta), json.loads(resolutions or "[]"),
+                            held=bool(resets or json.loads(review or "null"))
+                        ):
+                            replacements[(slot, *k)] = w
+                            continue
                     if len(candidates) != 1 or resets or json.loads(review or "null") or incomplete:
                         raise ReportSourceAmbiguity()
                     (witness,) = candidates
@@ -145,3 +161,4 @@ def require_comparable_report_sources(slots, start=None, end=None):
                 if isinstance(error, ReportSourceAmbiguity):
                     raise
                 raise ReportSourceAmbiguity() from error
+    return replacements

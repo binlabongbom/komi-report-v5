@@ -624,7 +624,7 @@ def load_usage_history(
     from services.web_evidence_report import review_labels
     with _open(commit=False) as conn:
         shared = load_shared_counter_days(conn, slots, start=period_start, end=period_end,
-                                          kind='device', graph=graph)
+                                          kind='device', graph=graph, report_only=True)
     shared_days = {}
     for row in shared:
         if any((row.slot, day) in finalized for day in row.covered_days):

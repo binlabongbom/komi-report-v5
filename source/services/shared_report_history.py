@@ -78,8 +78,8 @@ def _restore_settled_endpoints(by_time, gaps, field, issues):
     return covered
 
 
-def load_shared_counter_days(conn, slots, *, start=None, end=None, kind='all', graph=False):
-    """Read compact summaries only; normal reports never unpack archived Web JSON.
+def load_shared_counter_days(conn, slots, *, start=None, end=None, kind='all', graph=False, report_only=False):
+    """Use compact summaries and, for mixed reports, check available observations.
 
     Follow accepted heads and their parents. An orphan competing epoch cannot
     introduce a second usage stream. Every counter is reduced independently;
@@ -88,16 +88,16 @@ def load_shared_counter_days(conn, slots, *, start=None, end=None, kind='all', g
     from database import report_read_checkpoint, report_read_components
     report_read_checkpoint()
     cache = report_read_components()
-    key = ('shared-counter-days', conn.execute('PRAGMA database_list').fetchone()[2], tuple(sorted(slots)), start, end, kind, graph)
+    key = ('shared-counter-days', report_only, conn.execute('PRAGMA database_list').fetchone()[2], tuple(sorted(slots)), start, end, kind, graph)
     if cache is not None and key in cache:
         return cache[key]
-    result = _load_shared_counter_days(conn, slots, start=start, end=end, kind=kind, graph=graph)
+    result = _load_shared_counter_days(conn, slots, start=start, end=end, kind=kind, graph=graph, report_only=report_only)
     if cache is not None:
         cache[key] = result
     return result
 
 
-def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
+def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_only=False):
     from database import report_read_checkpoint
     if not slots:
         return ()
@@ -142,6 +142,12 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
         billing_safe = True
         digest = hashlib.sha256()
         epoch_issues = set(json.loads(raw_issues))
+        from services.roaming_report import DROP, history
+        proof = None
+        if DROP in epoch_issues and report_only:
+            proof = history(conn, epoch)
+            if proof and proof.drops and all(k[1] for k in proof.drops):
+                epoch_issues.remove(DROP)
         from services.shared_report_index import epoch_calendar
         offset = int(epoch_calendar(conn, epoch).utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
@@ -179,6 +185,8 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
             report_read_checkpoint()
             field, subject_type, subject_id = json.loads(key)
             by_time, details, issues = {}, {}, set(epoch_issues)
+            if proof and (field, subject_type or '', subject_id or '') in proof.drops:
+                issues.add(DROP)
             dates = [day for day, _, _ in days]
             first_index = bisect_left(dates, start) if start is not None else 0
             last_index = bisect_right(dates, end) if end is not None else len(days)
@@ -242,9 +250,18 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph):
                 metadata_item = item or next((entry for d, entry, _ in days if d > day), days[-1][1])
                 metadata = metadata_item['metadata']
                 flags = holds | set(projection.issues) | issues
+                closing = _number(item['high']['value']) if item else None
+                if proof and subject_type and DROP in flags and item:
+                    from services.roaming_report import interval_note
+                    # The high watermark still determines conserved usage. It
+                    # must not be presented as the last observed account value.
+                    closing = _number(item['last']['value'])
+                    note = interval_note(proof.points.get((field, subject_type, subject_id), {}), day, epoch_calendar(conn, epoch))
+                    if note:
+                        remarks = remarks | {note}
                 result.append(SharedCounterDay(slot, serial, epoch_id, day, field, subject_type, subject_id,
                     metadata, _number(item['first']['value']) if item else None,
-                    _number(item['high']['value']) if item else None, amount,
+                    closing, amount,
                     item['count'] if item else 0, item['first']['at'] if item else None,
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
@@ -286,7 +303,7 @@ def _blocked_source_days(conn, rows, kind, blocked):
 def raw_records(conn, slots, *, start=None, end=None, existing=()):
     from services.raw_counter_history import RawCounterDailyRecord
     from services.web_evidence_report import review_labels
-    rows = load_shared_counter_days(conn, slots, start=start, end=end)
+    rows = load_shared_counter_days(conn, slots, start=start, end=end, report_only=True)
     if not rows:
         return ()
     blocked = {}
@@ -313,7 +330,7 @@ def raw_records(conn, slots, *, start=None, end=None, existing=()):
 def subject_records(conn, slots, *, start=None, end=None, existing=()):
     from services.subject_history import SubjectDailyRecord
     from services.web_evidence_report import review_labels
-    rows = load_shared_counter_days(conn, slots, start=start, end=end, kind='subject')
+    rows = load_shared_counter_days(conn, slots, start=start, end=end, kind='subject', report_only=True)
     if not rows:
         return ()
     blocked = {}

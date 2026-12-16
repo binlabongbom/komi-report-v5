@@ -461,7 +461,7 @@ def load_raw_counter_history(
     if selected is None:
         with _open(commit=False) as connection:
             selected = [row[0] for row in connection.execute('SELECT slot FROM devices')]
-    require_comparable_report_sources(selected, period_start, period_end)
+    replacements = require_comparable_report_sources(selected, period_start, period_end)
     columns = ("device_slot", "record_date", "canonical_field", "label", "source_path",
         "subject_type", "subject_id", "subject_name", "opening_value", "closing_value", "delta_value",
         "reset_count", "sample_count", "first_success", "last_success", "source_name", "device_name_snapshot",
@@ -498,6 +498,9 @@ def load_raw_counter_history(
             for row in rows
             for metadata in (_review_metadata(row[19], row[20]),)
         )
+    if replacements:
+        from services.roaming_report import project_record
+        original = tuple(project_record(r, replacements) for r in original)
     from services.shared_report_history import raw_records
     with _open(commit=False) as connection:
         selected_slots = list(slots) if slots is not None else [r[0] for r in connection.execute('SELECT slot FROM devices')]

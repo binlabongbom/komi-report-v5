@@ -46,6 +46,13 @@ def _user_counter_from_row(row):
 def load_user_counter_history(slots, *, period_start=None, period_end=None, incremental=False):
     """Read only presentation evidence, retaining archive/revision precedence."""
     report_read_checkpoint()
+    from services.report_source_consistency import require_comparable_report_sources
+    if slots and require_comparable_report_sources(slots, period_start, period_end):
+        from services.raw_counter_history import load_raw_counter_history
+        return tuple(UserCounter(
+            r.device_slot, r.record_date, r.canonical_field, r.label, r.subject_type,
+            r.subject_id, r.subject_name, r.delta_value, r.device_serial_snapshot, r.needs_review
+        ) for r in load_raw_counter_history(slots, period_start=period_start, period_end=period_end))
     original = []
     with _open(commit=False) as connection:
         connection.execute('BEGIN')
