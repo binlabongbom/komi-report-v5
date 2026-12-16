@@ -5,7 +5,7 @@ from services.sidebar_reader_role import reader_role_text
 
 
 def runtime(owners):
-    election = NS(member_id='LOCAL', owner=lambda slot: owners.get(slot))
+    election = NS(member_id='LOCAL', owner=lambda slot: owners.get(slot), partial=lambda slot: False)
     # Neither probe nor election is allowed while painting a status label.
     def forbidden(*args, **kwargs):
         raise AssertionError('Display started network work')
@@ -35,6 +35,25 @@ def test_split_roles_and_connection_failure_are_not_reported_as_all_primary():
     assert reader_role_text(polling)[0] == 'กำลังตรวจสอบบทบาท'
 
 
+def test_partial_group_decisions_stay_temporary_until_reconnected():
+    owners = {0: 'LOCAL'}
+    polling = runtime(owners)
+    election = polling.shared_reads.router.election
+    polling.peer_network_runtime.state = 'preparing'
+    assert reader_role_text(polling)[0] == 'กำลังตรวจสอบบทบาท'
+    polling.peer_network_runtime.state = 'connected'
+    election.partial = lambda slot: True
+    label, tooltip = reader_role_text(polling)
+    assert label == 'ผู้อ่านชั่วคราว'
+    assert 'ติดต่อสมาชิกไม่ครบ' in tooltip and 'ผู้อ่านหลัก' not in tooltip
+    owners[0] = 'REMOTE'
+    assert reader_role_text(polling)[0] == 'ผู้รับข้อมูลชั่วคราว'
+    owners[1] = 'LOCAL'
+    assert reader_role_text(polling)[0] == 'ติดต่อสมาชิกไม่ครบ'
+    election.partial = lambda slot: False
+    assert reader_role_text(polling)[0] == 'กำลังอ่านและรับข้อมูล'
+
+
 def test_standalone_and_initial_join_and_english():
     polling = runtime({0: None})
     polling.shared_reads = None
@@ -51,9 +70,10 @@ def test_sidebar_retains_role_between_rounds_and_registration_pause_wins(monkeyp
     from services.runtime_snapshots import RuntimeSnapshotStore
     # This scenario starts without readings; peer tests may have populated RAM.
     monkeypatch.setattr("services.runtime_snapshots.runtime_snapshots", RuntimeSnapshotStore())
-    from app import MainWindow
     from PyQt6.QtWidgets import QApplication, QLabel
-    app = QApplication.instance() or QApplication([])
+
+    from app import MainWindow
+    _app = QApplication.instance() or QApplication([])
     label = QLabel()
     window = NS(_background_started=True, polling=runtime({0: 'REMOTE'}), status_lbl=label,
         _registration_usage_eligibility=lambda: (True, 'registered'))

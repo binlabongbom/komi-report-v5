@@ -1,4 +1,4 @@
-"""Local desktop collection and admission for the separate agent and peers."""
+"""Desktop collection, peer coordination and separate agent admission."""
 from __future__ import annotations
 
 import os
@@ -89,6 +89,15 @@ def desktop_collection_permitted() -> bool:
     if desktop_exclusive_requested:
         return desktop_scope is not None and desktop_scope.active()
     return True
+
+
+def desktop_peers_permitted() -> bool:
+    """The ordinary desktop can coordinate reads without activating the boot agent.
+
+    The legacy side-by-side mode owns only a specific set of local printers.
+    It must never publish or collect a group's full set of slots.
+    """
+    return not desktop_exclusive_requested and desktop_scope is None and desktop_collection_permitted()
 
 
 def release_exclusive_desktop() -> None:

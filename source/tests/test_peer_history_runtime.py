@@ -216,7 +216,7 @@ def test_reconnect_arriving_during_page_fetch_drains_the_new_tail(peers):
         runtime.stop(wait=True)
 
 
-def test_polling_owns_peer_lifetime_even_when_printer_collection_paused(peers):
+def test_polling_owns_peer_lifetime_even_when_printer_collection_paused(peers, monkeypatch):
     from services.background_polling import BackgroundPollingCoordinator
     paths, nodes = peers
     event = record(store(), 1)
@@ -224,6 +224,9 @@ def test_polling_owns_peer_lifetime_even_when_printer_collection_paused(peers):
     runtime = PeerHistoryRuntime()
     runtime.attach(worker)
     polling = BackgroundPollingCoordinator(peer_history=runtime)
+    # ใช้คู่ทดสอบที่ผูกไว้ในหน่วยความจำ โดยไม่เปิดพอร์ตหรือค้นหาเครื่องจริง
+    monkeypatch.setattr(polling.peer_network_runtime, "enabled", True)
+    monkeypatch.setattr(polling.peer_network_runtime, "start", lambda: None)
     try:
         polling.pause("fixture")
         polling.start()

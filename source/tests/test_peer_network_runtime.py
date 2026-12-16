@@ -1,15 +1,18 @@
 import socket
+from ipaddress import IPv4Address, IPv4Network
 from time import monotonic
 
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 import database
+from product_namespace import PEER_PORT
 from services.background_polling import BackgroundPollingCoordinator
 from services.installation_identity import load_or_create_installation_identity
 from services.peer_membership import PeerMembership
 from services.peer_network_runtime import PeerNetworkRuntime
 from services.peer_settings_history import SettingsHistory
+from services.peer_transport_factory import PeerTransportFactory
 from services.registration_vault import SessionRegistrationSecretStore
 from test_reader_jobs import fixture
 
@@ -36,6 +39,33 @@ def test_no_enrollment_never_loads_vault_or_creates_listener(tmp_path):
         assert polling.peer_network_runtime.state == 'not_enrolled'
         assert polling.peer_network is None and polling.shared_reads is None
     finally:
+        polling.stop(wait=True)
+
+
+def test_runtime_keeps_enrollment_pin_when_other_interfaces_change(tmp_path, monkeypatch):
+    vault = SessionRegistrationSecretStore()
+    access = PeerMembership(path=database.get_db_path(), vault=vault,
+        identity=load_or_create_installation_identity(vault, 'A'))
+    access.initialize_primary('Synthetic company')
+    host = '192.0.2.1'
+    factory = PeerTransportFactory(access, runtime_root=tmp_path, lan_ips=[host])
+    contact = factory.own_contact(host=host, port=PEER_PORT)
+    access.accept_contact(contact)
+    interfaces = [(IPv4Address(host), IPv4Network('192.0.2.0/24'))]
+    monkeypatch.setattr('services.secondary_setup._active_ipv4_subnets', lambda: interfaces)
+    polling = BackgroundPollingCoordinator()
+    runtime = PeerNetworkRuntime(polling, runtime_root=tmp_path, host=host,
+        membership_loader=lambda **kwargs: access, enabled=True)
+    try:
+        assert runtime.port == PEER_PORT
+        interfaces.append((IPv4Address('198.51.100.1'), IPv4Network('198.51.100.0/24')))
+        runtime._prepare(None)
+        assert access.contacts() == [contact]
+        interfaces.pop()
+        runtime._prepare(None)
+        assert access.contacts() == [contact]
+    finally:
+        runtime.stop(wait=True)
         polling.stop(wait=True)
 
 

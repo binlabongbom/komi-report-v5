@@ -48,7 +48,9 @@ def member_evidence(path):
         conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
         names = computer_directory(conn)['members']
-        for member, origin in conn.execute('SELECT member_id,origin FROM lan_peer_members WHERE revoked=0'):
+        for member, origin, is_local in conn.execute('''SELECT member_id,origin,
+                member_id=(SELECT value FROM settings WHERE key='installation_id')
+                FROM lan_peer_members WHERE revoked=0'''):
             # An origin timestamp proves a read; a receipt proves that the peer
             # saved that observation. A sync session alone proves neither.
             read = conn.execute('''SELECT o.observed_at FROM web_observations o
@@ -59,34 +61,66 @@ def member_evidence(path):
                 JOIN devices d ON d.slot=o.device_slot AND d.serial=o.device_serial AND d.enabled=1
                 WHERE r.peer_id=? ORDER BY julianday(o.observed_at) DESC LIMIT 1''', (member,)).fetchone()
             contact = conn.execute('SELECT MAX(acknowledged_at) FROM web_observation_receipts WHERE peer_id=?', (member,)).fetchone()
-            result[member] = dict(name=names.get(member, member),
+            result[member] = dict(name=names.get(member, member), is_local=bool(is_local),
                 data_at=newest_time((read[0] if read else '', received[0] if received else '')),
                 connected_at=contact[0] if contact else '')
     return result
 
 
+def reader_runtime_ready(runtime, shared):
+    if runtime is None:
+        return True
+    if shared is None:
+        return runtime.state == 'not_enrolled' and getattr(runtime, '_future', None) is None
+    return runtime.state == 'connected'
+
+
+def last_reader_decision(shared, slot):
+    """Read only the cached decision, including whether it covered the full group."""
+    election = shared.router.election
+    owner = election.owner(shared.current_scope(slot))
+    return owner, owner is not None and election.partial(slot)
+
+
+def temporary_role(*, reading, receiving):
+    if reading and receiving:
+        return tr('ติดต่อสมาชิกไม่ครบ', 'Some members unreachable')
+    if reading:
+        return tr('ผู้อ่านชั่วคราว', 'Temporary reader')
+    return tr('ผู้รับข้อมูลชั่วคราว', 'Temporary receiver')
+
+
 def member_rows(polling, evidence):
     devices = polling.repository.list(enabled_only=True)
     node = getattr(polling, 'peer_network', None)
-    local = getattr(node, 'member_id', 'local')
+    # The membership roster can arrive before the network node attaches.
+    # Hostnames are display labels and can be shared by different installations.
+    local = getattr(node, 'member_id', None) or next(
+        (member for member, row in evidence.items() if row.get('is_local')), 'local')
     shared = getattr(polling, 'shared_reads', None)
     runtime = getattr(polling, 'peer_network_runtime', None)
-    runtime_ready = runtime is None or getattr(runtime, 'state', '') in ('connected', 'not_enrolled')
-    if shared is None and getattr(runtime, '_future', None) is not None:
+    runtime_ready = reader_runtime_ready(runtime, shared)
+    if shared is None and set(evidence) - {local}:
         runtime_ready = False
     states = {row['member']: row for row in polling.peer_history.snapshot()}
     unavailable = {member for member, state in states.items() if state.get('error')}
-    owners, allowed = {}, {}
+    owners, allowed, partial = {}, {}, set()
     for d in devices:
+        if not runtime_ready:
+            break
         try:
-            owners[d.slot] = (shared.router.election.owner(shared.current_scope(d.slot)) if shared
-                              else local if runtime_ready else None)
+            if shared:
+                owners[d.slot], incomplete = last_reader_decision(shared, d.slot)
+                if incomplete:
+                    partial.add(d.slot)
+            else:
+                owners[d.slot] = local
             allowed[d.slot] = set(node.access.members(d.slot)) | {local} if node else {local}
         except (ValueError, PermissionError, LookupError, sqlite3.Error):
             owners[d.slot], allowed[d.slot] = None, set()
-        if not runtime_ready or owners.get(d.slot) in unavailable:
+        if owners.get(d.slot) in unavailable:
             owners[d.slot] = None
-    jobs = shared.snapshot() if shared else []
+    jobs = shared.snapshot() if runtime_ready and shared else []
     active_readers = {job['slot']: job['reader'] for job in jobs if job['phase'] == 'reading'}
     result = []
     for member in sorted(set(evidence) | {local}, key=lambda key: (key != local, evidence.get(key, {}).get('name', key))):
@@ -95,9 +129,14 @@ def member_rows(polling, evidence):
         failed = bool(state.get('error'))
         primary, receiving, details = [], [], []
         for d in devices:
-            if member not in allowed.get(d.slot, ()):
+            if failed or member not in allowed.get(d.slot, ()):
                 continue
             name = f'Slot {d.slot + 1} · {d.name}'
+            if d.slot in partial:
+                # No per-peer receipt is implied for a member we failed to reach.
+                if not own and owners.get(d.slot) != member:
+                    continue
+                name += tr(' · ติดต่อสมาชิกไม่ครบ', ' · Some members unreachable')
             if owners.get(d.slot) == member:
                 primary.append(d.slot)
                 details.append(tr('อ่าน: ', 'Read: ') + name)
@@ -111,6 +150,8 @@ def member_rows(polling, evidence):
             role = tr('หยุดอ่านข้อมูล', 'Reading paused')
         elif failed or not runtime_ready:
             role = tr('รอตรวจสอบบทบาท', 'Role awaiting verification')
+        elif partial.intersection(primary + receiving):
+            role = temporary_role(reading=bool(primary), receiving=bool(receiving))
         elif primary and receiving:
             role = tr('ผู้อ่านหลัก / ผู้รับข้อมูล', 'Primary reader / receiver')
         elif primary:

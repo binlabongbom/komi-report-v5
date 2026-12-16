@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from database import config_write_transaction, get_db_path
+from product_namespace import PEER_PORT
 from services.installation_identity import load_or_create_installation_identity
 from services.peer_contacts import PeerContactExchange
 from services.peer_membership import PeerMembership, _json, _text, _unbase
@@ -63,7 +64,7 @@ def _fresh(conn):
         raise ValueError('ฐานนี้ตั้งค่าแล้ว ให้ใช้ฐานข้อมูลใหม่เพื่อเข้ากลุ่มโดยไม่เขียนทับข้อมูลเดิม')
 
 
-def prepare_enrollment_source(access, *, runtime_root=None, host=None, port=37853):
+def prepare_enrollment_source(access, *, runtime_root=None, host=None, port=PEER_PORT):
     """Prepare reviewed source data under the installation's persistent policy."""
     from runtime_config import RUNTIME_SETTINGS
     from services.lan_tls import discover_primary_lan_ip
@@ -86,7 +87,7 @@ def prepare_enrollment_source(access, *, runtime_root=None, host=None, port=3785
     return access
 
 
-def open_continuous_pairing(*, always_open=True, vault=None, runtime_root=None, host=None, port=37853):
+def open_continuous_pairing(*, always_open=True, vault=None, runtime_root=None, host=None, port=PEER_PORT):
     access = prepare_enrollment_source(local_membership(vault=vault),
         runtime_root=runtime_root, host=host, port=port)
     open_pairing_window(access.member_id, always_open=always_open, continuous=True)
@@ -262,7 +263,7 @@ class EnrollmentPreview:
         return self.head
 
 
-def prepare_enrollment(request, *, vault=None, runtime_root=None, host=None, port=37853, cancelled=lambda: False):
+def prepare_enrollment(request, *, vault=None, runtime_root=None, host=None, port=PEER_PORT, cancelled=lambda: False):
     """Fetch and verify into a temporary local DB; live setup stays untouched."""
     from concurrent.futures import CancelledError
 

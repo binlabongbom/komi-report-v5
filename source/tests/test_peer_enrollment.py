@@ -4,6 +4,7 @@ import sqlite3
 import pytest
 
 import database
+from product_namespace import PEER_PORT
 from services.peer_enrollment import EnrollmentSource, open_continuous_pairing, prepare_enrollment
 from services.peer_sync_authorization import new_claim_token, claim_pairing_window, open_pairing_window, close_pairing_window
 from services.registration_vault import SessionRegistrationSecretStore
@@ -12,7 +13,7 @@ from test_reader_jobs import fixture
 
 
 def source(tmp_path, monkeypatch):
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE', str(tmp_path / 'approval.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE', str(tmp_path / 'approval.json'))
     fixture()
     database.set_cfg('company_name', 'Synthetic company')
     database.set_cfg('installation_id', 'SOURCE')
@@ -35,6 +36,8 @@ def test_first_install_preserves_source_ancestry_and_commits_membership_once(tmp
     vault = SessionRegistrationSecretStore()
     preview = prepare_enrollment(request, vault=vault, runtime_root=tmp_path / 'target', host='127.0.0.2')
     try:
+        assert access.contacts()[0]['document']['url'] == f'https://127.0.0.1:{PEER_PORT}'
+        assert preview.contact['document']['url'] == f'https://127.0.0.2:{PEER_PORT}'
         with database._open(commit=False) as conn:
             assert conn.execute('SELECT COUNT(*) FROM lan_peer_group').fetchone()[0] == 0
             assert conn.execute('SELECT COUNT(*) FROM devices WHERE enabled=1').fetchone()[0] == 0
@@ -74,7 +77,7 @@ def test_explicit_copy_only_permission_cannot_grant_continuous_membership(tmp_pa
 def test_persistent_default_migrates_timed_policy_and_survives_restart(tmp_path, monkeypatch):
     from services import peer_sync_authorization as policy
     import json
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE',str(tmp_path/'policy.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE',str(tmp_path/'policy.json'))
     policy.open_pairing_window('SOURCE',continuous=True,now=1)
     assert policy.ensure_pairing_default('SOURCE',continuous=True,now=10000)
     assert policy.pairing_window_status(now=100000).always_open
@@ -100,7 +103,7 @@ def test_new_source_bootstraps_on_join_without_approval_button(tmp_path,monkeypa
     fixture()
     database.set_cfg('company_name','Synthetic company')
     database.set_cfg('installation_id','AUTO-SOURCE')
-    monkeypatch.setenv('KOMI_PEER_SYNC_STATE_FILE',str(tmp_path/'auto.json'))
+    monkeypatch.setenv('KOMI_V53_PEER_SYNC_STATE_FILE',str(tmp_path/'auto.json'))
     access = local_membership(vault=SessionRegistrationSecretStore())
     assert access.group() is None
     assert ensure_pairing_default('AUTO-SOURCE',continuous=True)

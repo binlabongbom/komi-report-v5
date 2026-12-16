@@ -4,12 +4,16 @@ import json
 import ssl
 from pathlib import Path
 from threading import RLock
+from urllib.parse import urlsplit
 
+from product_namespace import PEER_PORT
 from services.installation_identity import load_or_create_installation_identity
 from services.lan_tls import ensure_generated_certificate
 from services.peer_https import PeerHTTPSClient
 from services.peer_membership import PeerMembership
 from services.registration_vault import platform_registration_secret_store
+
+_LEGACY_ENROLLMENT_PORT = 37853
 
 
 class PeerRecoveryRequired(PermissionError):
@@ -112,5 +116,13 @@ class PeerTransportFactory:
         packet = next((p for p in self.membership.contacts() if p['document']['member_id'] == member), None)
         if packet is None:
             raise PermissionError('Peer contact was removed')
-        return PeerHTTPSClient(packet['document']['url'], member=member, context=self.context(),
+        url = packet['document']['url']
+        endpoint = urlsplit(url)
+        if endpoint.port == _LEGACY_ENROLLMENT_PORT:
+            # Early 5.3 enrollment signed the 5.2 port. Keep the signed packet
+            # intact until contact exchange obtains the peer's newer generation.
+            # Only the port changes for dialing. The host and mTLS pin still apply.
+            self.membership._checked_contact(packet)
+            url = f'https://{endpoint.hostname}:{PEER_PORT}'
+        return PeerHTTPSClient(url, member=member, context=self.context(),
             authorize_certificate=self.membership.authorize_certificate, timeout=20)

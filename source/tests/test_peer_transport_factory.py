@@ -1,3 +1,5 @@
+import pytest
+
 from services.peer_network import PeerNetworkNode
 from services.peer_transport_factory import PeerTransportFactory
 from test_peer_membership import member
@@ -25,6 +27,44 @@ def test_production_tls_factory_uses_individual_pinned_leaf_certificates(tmp_pat
         result = factories['A'].client('B').manifest()
         assert result['through'] == 0
         assert nodes['A'].session('B').run().status == 'complete'
+    finally:
+        for node in nodes.values():
+            node.stop(wait=True)
+
+
+def test_legacy_contact_requires_exact_pin_then_renews_from_signed_peer(tmp_path, monkeypatch):
+    from services import peer_transport_factory
+
+    a, b = member(tmp_path, 'A'), member(tmp_path, 'B')
+    a.initialize_primary('Synthetic company')
+    b.accept_invitation(a.invitation(), company='Synthetic company', primary_id='A')
+    host = '127.0.0.1'
+    factories = {peer.member_id: PeerTransportFactory(peer, runtime_root=tmp_path, lan_ips=[host])
+                 for peer in (a, b)}
+    for factory in factories.values():
+        packet = factory.own_contact(host=host, port=37853)
+        a.accept_contact(packet)
+        b.accept_contact(packet)
+    old = a.contacts()
+    nodes = {peer.member_id: PeerNetworkNode(access=peer, client_for=factories[peer.member_id].client,
+             ready=lambda slot: False) for peer in (a, b)}
+    try:
+        # Use ephemeral loopback listeners, with no UDP discovery or real LAN.
+        ports = {name: node.start((host, 0), context=factories[name].context(server=True))[1]
+                 for name, node in nodes.items()}
+        renewed = factories['B'].own_contact(host=host, port=ports['B'])
+        b.accept_contact(renewed)
+        # Another trusted group certificate on the new port is insufficient.
+        monkeypatch.setattr(peer_transport_factory, 'PEER_PORT', ports['A'])
+        with pytest.raises(PermissionError, match='certificate'):
+            factories['A'].client('B').manifest()
+        assert a.contacts() == old
+        monkeypatch.setattr(peer_transport_factory, 'PEER_PORT', ports['B'])
+        assert nodes['A'].session('B').run().status == 'complete'
+        assert renewed in a.contacts()
+        # Newer signed custom addresses continue to take precedence.
+        monkeypatch.setattr(peer_transport_factory, 'PEER_PORT', ports['A'])
+        assert factories['A'].client('B').port == ports['B']
     finally:
         for node in nodes.values():
             node.stop(wait=True)

@@ -9,15 +9,16 @@ import json
 import logging
 import os
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, pyqtSignal
 
+from product_namespace import PEER_PORT
+
 log = logging.getLogger(__name__)
-DEFAULT_PEER_PORT = 37864
 
 
 class PeerNetworkRuntime(QObject):
@@ -26,7 +27,7 @@ class PeerNetworkRuntime(QObject):
     _peer_wake = pyqtSignal(str)
 
     def __init__(self, polling, *, runtime_root=None, membership_loader=None,
-                 host=None, port=DEFAULT_PEER_PORT, bind_host='0.0.0.0', enabled=None):
+                 host=None, port=PEER_PORT, bind_host='0.0.0.0', enabled=None):
         super().__init__(polling)
         from database import get_db_path
         from runtime_config import RUNTIME_SETTINGS
@@ -39,6 +40,7 @@ class PeerNetworkRuntime(QObject):
         self.state, self.error = 'not_enrolled', ''
         self._stopped = Event()
         self._pool = self._future = self._pending = None
+        self._role_check = None
         self._digest = None
         self._sessions = set()
         self._again = self._started = False
@@ -51,13 +53,14 @@ class PeerNetworkRuntime(QObject):
         self._debounce.setInterval(200)
         self._debounce.timeout.connect(self.reload)
         self._prepared.connect(self._install, Qt.ConnectionType.QueuedConnection)
-        self._peer_wake.connect(polling.peer_history.peer_reconnected, Qt.ConnectionType.QueuedConnection)
+        self._peer_wake.connect(self._peer_reconnected, Qt.ConnectionType.QueuedConnection)
         polling.activity_changed.connect(self._install_pending, Qt.ConnectionType.QueuedConnection)
 
     def start(self):
         if self._started or not self.enabled or self._stopped.is_set():
             return
         self._started = True
+        self.state = 'preparing'
         self._watch_paths()
         self.reload()
 
@@ -108,9 +111,10 @@ class PeerNetworkRuntime(QObject):
         from services.lan_tls import discover_primary_lan_ip
         from services.secondary_setup import _active_ipv4_subnets
         interfaces = _active_ipv4_subnets()
-        ips = [str(ip) for ip, _ in interfaces]
         host = self.host or discover_primary_lan_ip()
-        factory = PeerTransportFactory(access, runtime_root=self.runtime_root, lan_ips=ips + [host])
+        # Match the single advertised host pinned during enrollment. Other
+        # interfaces are for discovery only, not reasons to rotate the key.
+        factory = PeerTransportFactory(access, runtime_root=self.runtime_root, lan_ips=[host])
         packet = factory.own_contact(host=host, port=self.port)
         access.accept_contact(packet)
         with access._connection() as conn:
@@ -148,12 +152,19 @@ class PeerNetworkRuntime(QObject):
         try:
             result = future.result()
             if result is None:
+                self._pending = None
+                first_check = self.state == 'preparing'
                 self.state, self.error = 'not_enrolled', ''
+                if first_check and self.polling._scheduler_initialized and not self.polling.is_paused:
+                    QTimer.singleShot(0, self.polling.tick)
             elif not result.get('unchanged'):
+                if self.polling.peer_network is None:
+                    self.state = 'preparing'
                 self._pending = result
                 self._install_pending()
         except Exception as error:
             from services.peer_transport_factory import PeerRecoveryRequired
+            self._pending = None
             self.state = 'unavailable'
             self.error = (error.code if isinstance(error, PeerRecoveryRequired) else
                           'authorization' if isinstance(error, PermissionError) else
@@ -170,6 +181,7 @@ class PeerNetworkRuntime(QObject):
         result, self._pending = self._pending, None
         factory = result['factory']
         node = self.polling.peer_network
+        refreshing = node is not None
         try:
             if node is None:
                 from services.peer_network import PeerNetworkNode
@@ -183,7 +195,9 @@ class PeerNetworkRuntime(QObject):
                     raise PermissionError('Local installation changed; restart required')
                 node.client_for = factory.client
                 node._server.tls_context = result['context']
-                node.election.invalidate()
+                # An address refresh is not a resignation by a live reader.
+                if self._sessions - set(result['members']):
+                    node.election.invalidate()
                 for member in self._sessions - set(result['members']):
                     self.polling.peer_history.detach(member)
                 for member in result['members']:
@@ -197,11 +211,47 @@ class PeerNetworkRuntime(QObject):
             self._sessions = set(result['members']) - {node.member_id}
             self._digest = result['digest']
             self.state, self.error = 'connected', ''
+            if refreshing:
+                self._refresh_roles()
+            if self.polling._scheduler_initialized and not self.polling.is_paused:
+                QTimer.singleShot(0, self.polling.tick)
         except Exception as error:
             self.state = 'unavailable'
             self.error = 'authorization' if isinstance(error, PermissionError) else 'transport'
             log.warning('Peer enrollment could not attach (%s)', self.error)
         self.changed.emit()
+
+    def _peer_reconnected(self, member):
+        if self._stopped.is_set() or member not in self._sessions:
+            return
+        self.polling.peer_history.peer_reconnected(member)
+        self._refresh_roles()
+
+    def _refresh_roles(self):
+        """On reconnect, settle the role without issuing a meter request."""
+        if (not self._sessions or self._stopped.is_set() or self.polling.is_paused
+                or self.polling.active_slots() or self.state != 'connected'
+                or (self._role_check is not None and not self._role_check.done())):
+            return
+        self._role_check = self._pool.submit(self._select_readers, self.polling.shared_reads)
+
+    def _select_readers(self, shared):
+        def cancelled():
+            return self._stopped.is_set() or self.polling.is_paused
+
+        for device in self.polling.collectable_devices():
+            if cancelled():
+                return
+            if device.slot in self.polling.active_slots():
+                continue  # The current job already checks the election.
+            try:
+                shared.scheduled_owner(device.slot, cancelled=cancelled)
+            except CancelledError:
+                return
+            except (OSError, ValueError, LookupError, sqlite3.Error) as error:
+                log.warning('Reader role refresh failed for slot %s (%s)', device.slot, type(error).__name__)
+        if not cancelled():
+            self.changed.emit()
 
     def network_recovered(self):
         if self._stopped.is_set():
@@ -210,8 +260,6 @@ class PeerNetworkRuntime(QObject):
         # if membership rows have not changed. Discovery never enrolls a PC.
         self._digest = None
         self._discover_requested = True
-        if self.polling.peer_network is not None:
-            self.polling.peer_network.election.invalidate()
         self.reload()
 
     def stop(self, *, wait=False):
@@ -223,6 +271,9 @@ class PeerNetworkRuntime(QObject):
         remaining = int(self._future is not None and not self._future.done())
         if self._future is not None:
             self._future.cancel()
+        if self._role_check is not None:
+            remaining += int(not self._role_check.done())
+            self._role_check.cancel()
         if self._pool is not None:
             self._pool.shutdown(wait=wait, cancel_futures=True)
         self._pending = None

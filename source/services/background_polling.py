@@ -126,7 +126,7 @@ class BackgroundPollingCoordinator(QObject):
 
     def bind_verified_settings(self, *, authorize, authorize_epoch):
         """Called on the Qt owner thread by the verified membership adapter."""
-        if not collector_activation.collection_permitted():
+        if not collector_activation.desktop_peers_permitted():
             raise RuntimeError(collector_activation.HOLD_REASON)
         from services.peer_settings_runtime import PeerSettingsRuntime
         if self.peer_settings is not None:
@@ -143,7 +143,7 @@ class BackgroundPollingCoordinator(QObject):
         bind leaves the local collector intact and does not attach half a set
         of sessions. Desktop and Agent both use this same owner boundary.
         """
-        if not collector_activation.collection_permitted():
+        if not collector_activation.desktop_peers_permitted():
             raise RuntimeError(collector_activation.HOLD_REASON)
         from pathlib import Path
 
@@ -187,7 +187,7 @@ class BackgroundPollingCoordinator(QObject):
             return
         self._started = True
         if collector_activation.desktop_scope is None:
-            if collector_activation.collection_permitted():
+            if collector_activation.desktop_peers_permitted() and self.peer_network_runtime.enabled:
                 self.peer_history.start()
                 self.peer_network_runtime.start()
             self.archive_maintenance.start()
@@ -312,7 +312,7 @@ class BackgroundPollingCoordinator(QObject):
         return remaining
 
     def network_recovered(self):
-        if not collector_activation.collection_permitted():
+        if not collector_activation.desktop_peers_permitted() or not self.peer_network_runtime.enabled:
             return
         self.peer_network_runtime.network_recovered()
         self.peer_history.network_recovered()
@@ -510,6 +510,10 @@ class BackgroundPollingCoordinator(QObject):
 
     def _submit(self, device: DeviceConfig, *, force_web: bool) -> None:
         if not collector_activation.desktop_collection_permitted():
+            return
+        # The first timer tick can beat membership loading. Don't start an
+        # independent read (or advance last_poll) until standalone is confirmed.
+        if self.shared_reads is None and self.peer_network_runtime.state != "not_enrolled":
             return
         if collector_activation.desktop_scope is not None and not self._desktop_scope_matches(device):
             return
