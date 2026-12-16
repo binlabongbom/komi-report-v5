@@ -478,7 +478,9 @@ class PageHistoryV5(PageHistory):
         needs_daily_usage = active_tab in {0, 1, 2, 3}
         needs_subjects = active_tab in {0, 1}
         needs_raw = active_tab in {1, 4}
-        needs_legacy = active_tab in {3, 4}
+        # Imported usage intervals belong to the usage tab. The raw tab
+        # renders Web evidence and latest readings, as in load_report_snapshot.
+        needs_legacy = active_tab == 3
         legacy_unverified = False
         usage_daily_records = (
             tuple(load_usage_history(report_slots(), granularity="daily", cache=self.cache))

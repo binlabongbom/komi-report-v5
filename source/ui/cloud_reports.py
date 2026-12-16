@@ -1308,6 +1308,11 @@ class CloudReportsWidget(QWidget):
         self.usage_waste_checkbox.setToolTip(self._waste_adjustment_help())
         self.usage_waste_checkbox.toggled.connect(self._set_waste_adjustment)
         head.addWidget(self.usage_waste_checkbox)
+        panel_layout.addLayout(head)
+        # แยกปุ่มเลือกช่วงเวลาเพื่อให้ชื่อปุ่มภาษาไทยแสดงครบเมื่อหน้าต่างแคบ
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addStretch()
         view_label = QLabel("มุมมอง")
         view_label.setObjectName("cloud_panel_subtitle")
         head.addWidget(view_label)
@@ -1316,6 +1321,7 @@ class CloudReportsWidget(QWidget):
         for code, tooltip in (("D", "รายวัน"), ("M", "รายเดือน"), ("Y", "รายปี")):
             button = QPushButton(tooltip)
             button.setObjectName("cloud_granularity")
+            button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             button.setCheckable(True)
             button.setToolTip(tooltip)
             button.setChecked(code == self.usage_granularity)
@@ -1488,6 +1494,7 @@ class CloudReportsWidget(QWidget):
         toolbar_layout.setSpacing(8)
 
         title = QLabel(tr('ช่วงรายงาน · สูงสุด 12 เดือน', 'Report period · up to 12 months'))
+        title.setWordWrap(True)
         title.setStyleSheet(text_styles.label('#25364A', font_weight='750'))
         toolbar_layout.addWidget(title, 0, 0)
 
@@ -2217,6 +2224,8 @@ class CloudReportsWidget(QWidget):
                          'ยังยืนยันยอดรวมทั้งช่วงไม่ได้',
                          'This account has incomplete evidence for the selected period. Page counts show '
                          'observed usage; the full-period total is not verified.')
+            if row.get("review_intervals"):
+                warning += "\n" + "\n".join(row["review_intervals"])
             item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning))
             item.setToolTip(item.text() + '\n' + warning)
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, warning)

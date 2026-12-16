@@ -70,7 +70,10 @@ def test_users_snapshot_does_not_retain_raw_and_legacy_cache_is_scoped(monkeypat
     assert len(public_rows) == 1
     assert public_rows[0]['name'] == 'Public User'
     assert public_rows[0]['by_slot'][0]['total'] == 7
-    assert public_rows[0]['by_slot'][0]['cost'] == 1.4
+    # A virtual user owns no money. Its printer retains the entire amount.
+    assert users.data["daily_records"][0].net_cost == 1.4
+    assert not public_rows[0]["by_slot"][0]["cost_available"]
+    assert public_rows[0]["by_slot"][0]["cost"] == 0
     repeated_users = load_report_snapshot(1, period, **kwargs)
     assert repeated_users.data['prepared_models']['public_users'] is public_rows
     assert repeated_users.data['raw_counter_records'] == ()

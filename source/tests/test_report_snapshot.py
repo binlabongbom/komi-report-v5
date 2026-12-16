@@ -23,14 +23,18 @@ def test_background_payload_matches_existing_report_semantics(monkeypatch, index
         monkeypatch.setattr(module, "load_raw_counter_history", lambda *args, **kwargs: ("raw",))
         monkeypatch.setattr(module, "load_imported_legacy_history", lambda: ("legacy",))
         monkeypatch.setattr(module, "load_usage_meter_baselines", lambda *args: ("baseline",))
+        monkeypatch.setattr(module, "load_latest_readings", lambda *a, **kw: ("latest",))
+    monkeypatch.setattr(report_snapshot, "build_subject_name_index", lambda *a, **kw: {})
+    monkeypatch.setattr(report_snapshot, "print_columns", lambda *a: ("print",))
     monkeypatch.setattr(report_snapshot, "build_public_user_rows", lambda *a, **kw: ("public-model",))
-    monkeypatch.setattr(report_snapshot, "build_user_rows", lambda *a, **kw: ("users-model",))
+    monkeypatch.setattr(report_snapshot, "build_user_rows", lambda *a, **kw: ("users-model", kw["category_costs"]))
     monkeypatch.setattr(report_snapshot, "load_user_counter_history", lambda *a, **kw: ("compact",))
     monkeypatch.setattr(report_snapshot, "build_legacy_raw_tables", lambda *a, **kw: ("raw-model",))
     monkeypatch.setattr(report_snapshot, "build_printer_rows", lambda *a, **kw: ("printer-model",))
     monkeypatch.setattr(report_snapshot, "build_report_chart_models", lambda *a, **kw: ("chart-model",))
     monkeypatch.setattr(report_page, "apply_language", lambda *args: None)
-    monkeypatch.setattr("services.report_excel_export.build_daily_category_costs", lambda *args: ("costs",))
+    monkeypatch.setattr("services.report_excel_export.build_daily_category_costs",
+                        lambda rows, include_waste_adjustment=True: ("net" if include_waste_adjustment else "gross",))
     captured = {}
     center = SimpleNamespace(tabs=SimpleNamespace(currentIndex=lambda:index), current_period=lambda:selected,
                              set_periods=lambda *args:None, set_data=lambda **kwargs:captured.update(kwargs))
@@ -45,9 +49,15 @@ def test_background_payload_matches_existing_report_semantics(monkeypatch, index
         # Background Users passes the complete prepared model, releasing its
         # temporary Counter evidence before data reaches the GUI.
         captured["raw_counter_records"] = ()
+    prepared = captured.pop("prepared_models")
+    assert prepared == ({"legacy_latest": ("latest",), "legacy_unverified": False} if index == 4 else None)
     assert {key: value for key, value in result.data.items() if key != "prepared_models"} == captured
-    expected = {"users": ("users-model",)} if index in {0, 1} else {"legacy_raw": ("raw-model",)} if index == 4 else {}
+    expected = dict(prepared, legacy_raw=("raw-model",)) if index == 4 else {}
+    if index in {0, 1}:
+        expected["users"] = ("users-model", ("net",) if index == 1 else ())
+        expected["users_gross"] = ("users-model", ("gross",) if index == 1 else ())
     if index == 1:
+        expected["account_print_columns"] = ("print",)
         expected["public_users"] = ("public-model",)
     if index in {0, 2}:
         expected['printers'] = ('printer-model',)
@@ -56,7 +66,8 @@ def test_background_payload_matches_existing_report_semantics(monkeypatch, index
 
 
 def test_cancelled_snapshot_does_not_start_database_reads(monkeypatch):
-    cancelled=Event();cancelled.set()
+    cancelled = Event()
+    cancelled.set()
     monkeypatch.setattr(report_snapshot,"report_slots",lambda:pytest.fail("Cancelled load queried database"))
     with pytest.raises(CancelledError):
         report_snapshot.load_report_snapshot(0,None,cache=None,subject_cache=None,repository=None,cancelled=cancelled)

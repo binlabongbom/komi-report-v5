@@ -361,7 +361,11 @@ class PageImportV5(QWidget):
         if object_name:
             name.setObjectName(object_name + '_caption')
         name.setStyleSheet(text_styles.label(C_TEXT2, background='transparent'))
-        name.setFixedWidth(100)
+        # ให้คำอธิบายที่มาของมิเตอร์ขึ้นบรรทัดใหม่ได้เมื่อการ์ดแคบ
+        name.setWordWrap(True)
+        name.setMinimumWidth(100)
+        name.setMaximumWidth(212)
+        name.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         row.addWidget(name)
         number = QLabel(value)
         number.setTextFormat(Qt.TextFormat.PlainText)

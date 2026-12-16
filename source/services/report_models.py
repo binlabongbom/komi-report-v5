@@ -195,6 +195,11 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         row["printers"][identity] += float(item.period_usage)
         row["by_slot"][slot]["total"] += float(item.period_usage)
         row["review"] = row["review"] or bool(item.needs_review)
+        if item.needs_review:
+            from services.roaming_report import INTERVAL_PREFIX
+            for note in getattr(item, "warnings", ()):
+                if note.startswith(INTERVAL_PREFIX):
+                    row.setdefault("review_intervals", []).append(f"Slot {slot + 1} · {note}")
 
     raw_groups: dict[tuple[str, str, int, str], list[object]] = defaultdict(list)
     for index, item in enumerate(raw_counter_records):

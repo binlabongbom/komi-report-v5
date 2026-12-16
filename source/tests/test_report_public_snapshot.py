@@ -28,6 +28,10 @@ def test_existing_printer_totals_become_public_rows_without_new_auth_observation
         assert values['total'] == 48
         assert values['print_a3_color'] == 6
         assert values['print_a4_color'] == 6
-        assert values['cost'] == 96
+        assert not values['cost_available'] and values['cost'] == 0
+    # Preserve the cost on the originating printer without attributing it
+    # a second time to a virtual account.
+    for slot in public["by_slot"]:
+        assert sum(r.net_cost for r in snapshot.data['daily_records'] if r.device_slot == slot) == 96
     # The two real users and one public aggregate cover each printer exactly once.
     assert sum(row['usage'] for row in (*models['users'], *models['public_users'])) == 144

@@ -102,6 +102,8 @@ def test_raw_review_labels_are_visible_in_screen_and_excel():
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     view = CloudReportsWidget()
+    view.tabs.setCurrentIndex(4)
+    view.legacy_pages.setCurrentIndex(2)
     view._raw_counter_records = tuple(rows)
     view._render_legacy_raw()
     table = view.legacy_machine_table
