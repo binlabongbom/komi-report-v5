@@ -38,7 +38,7 @@ class _Repository:
 
 class _Cache:
     def load(self, slot, day):
-        return {"last_snmp_total": 1000 + slot, "latest": {"counter.total.total": 1000 + slot}}
+        return {"device_identity": {"serial": f"SN-{slot + 1}"}, "last_snmp_total": 1000 + slot, "latest": {"counter.total.total": 1000 + slot}}
 
 
 class _LegacyImport(QWidget):
@@ -60,18 +60,17 @@ def test_import_keeps_users_without_explicit_total_and_shows_raw_observations(mo
                                     subject_type=row.subject_type, subject_id=row.subject_id,
                                     subject_name=row.subject_name) for row in raw)
     reading = MeterReading.create("192.0.2.10", list(counters), "synthetic-admin", WebAuthState.ADMIN)
-    runtime_snapshots.update(0, reading)
+    runtime_snapshots.update(0, reading, serial="SN-1")
     page = PageImportV5(_LegacyImport(), repository=_Repository(1), cache=_Cache())
     table = page._device_cards[0]._subject_table
     assert table is not None and table.rowCount() == 5
-    assert table.item(0, 0).text() == "Synthetic 1"
-    assert table.item(0, 1).text() == "—"
-    assert "ไม่ใช่ยอด 0" in table.item(0, 1).toolTip()
-    assert "counter.user.total.bw = 0" in table.item(0, 2).toolTip()
-    assert "counter.user.total.paper" in table.item(0, 2).toolTip()
+    assert table.item(0, 1).text() == "Synthetic 1"
+    assert "counter.user.total.bw" in table.item(0, 1).toolTip()
+    assert "counter.user.total.bw = 0" in table.item(0, 1).toolTip()
+    assert "counter.user.total.paper" in table.item(0, 1).toolTip()
     labels = [label.text() for label in page._device_cards[0].findChildren(QLabel)]
-    assert any("5 User/Account" in text for text in labels)
-    assert any("ไม่ใช่ 0" in text for text in labels)
+    assert any("5 ผู้ใช้/บัญชี" in text for text in labels)
+    assert [table.horizontalHeaderItem(i).text() for i in range(5)] == ["ID", "Username", "Print", "Copy", "Scan"]
     page.close()
     app.processEvents()
 
@@ -83,16 +82,16 @@ def test_import_labels_id_only_subject_as_name_unverified(monkeypatch):
     counter = WebCounterValue("counter.user.total.bw", "Total: BW", 0, "Total", "synthetic/AuthCounter[7]",
                               subject_type="user", subject_id="7", subject_name="7")
     reading = MeterReading.create("192.0.2.10", [counter], "synthetic-admin", WebAuthState.ADMIN)
-    runtime_snapshots.update(0, reading)
+    runtime_snapshots.update(0, reading, serial="SN-1")
     page = PageImportV5(_LegacyImport(), repository=_Repository(1), cache=_Cache())
     app.processEvents()
     table = page._device_cards[0]._subject_table
     assert table.rowCount() == 1
-    assert "ID 7" in table.item(0, 0).text()
-    assert "ชื่อยังไม่ยืนยัน" in table.item(0, 0).text()
-    assert "ไม่ใช้ลำดับแถว export" in table.item(0, 0).toolTip()
+    assert table.item(0, 0).text() == "7"
+    assert "ชื่อผู้ใช้ยังไม่ยืนยัน" in table.item(0, 1).toolTip()
+    assert table.item(0, 2).text() == "—"
     assert table.item(0, 1).text() == "—"
-    assert "counter.user.total.bw = 0" in table.item(0, 2).toolTip()
+    assert "counter.user.total.bw = 0" in table.item(0, 1).toolTip()
     page.close()
     app.processEvents()
 
@@ -110,7 +109,7 @@ def test_import_layout_matches_configured_device_count(monkeypatch, device_count
 
     assert len(page._device_cards) == device_count
     assert page._grid_columns == device_count
-    assert page.sync_button.text() == "อ่านข้อมูลตอนนี้"
+    assert page.sync_button.text() == "อ่านจากเครื่อง"
     assert not hasattr(page, "mock_mode")
     assert not hasattr(page, "legacy_toggle")
     assert page._device_cards[0]._web_table.rowCount() == 1
@@ -128,7 +127,7 @@ def test_import_layout_matches_configured_device_count(monkeypatch, device_count
 @pytest.mark.parametrize(
     ("page_width", "expected_columns"),
     [
-        (794, 2),   # 1024 px window minus the desktop sidebar
+        (794, 1),   # 1024 px window minus the desktop sidebar
         (1050, 3),  # 1280 px window
         (1210, 3),  # 1440 px window
     ],
@@ -144,7 +143,14 @@ def test_import_three_device_cards_reflow_without_overlap(monkeypatch, page_widt
     app.processEvents()
 
     assert page._grid_columns == expected_columns
-    geometries = [card.geometry() for card in page._device_cards]
+    assert page.device_selector.isVisible() == (expected_columns == 1)
+    if expected_columns == 1:
+        for index in range(3):
+            page.device_selector.setCurrentIndex(index)
+            app.processEvents()
+            assert [i for i, card in enumerate(page._device_cards) if card.isVisible()] == [index]
+    geometries = [host.geometry() for host in page._card_hosts if host.isVisible()]
+    assert len(geometries) == expected_columns
     for index, first in enumerate(geometries):
         assert first.left() >= 22
         assert first.right() <= page.width() - 22
@@ -198,12 +204,10 @@ def test_import_sync_button_emits_request_and_waits_for_completion(monkeypatch):
     assert requests == [True]
     assert not page.sync_button.isEnabled()
     assert page.sync_button.text() == tr("กำลัง Sync…", "Syncing…")
-    assert page.sync_message.isHidden()
     page.sync_completed()
     assert page.sync_button.isEnabled()
-    assert page.sync_button.text() == tr("อ่านข้อมูลตอนนี้", "Read now")
-    assert not page.sync_message.isHidden()
-    assert page.sync_message.text() == "ไม่สามารถเชื่อมต่อกับเครื่องพิมพ์ได้ โปรดตรวจสอบเครือข่าย"
+    assert page.sync_button.text() == tr("อ่านจากเครื่อง", "Read from printers")
+    assert page._device_cards[0].findChild(QLabel, "device_read_warning") is not None
     page.close()
     app.processEvents()
 
@@ -215,6 +219,9 @@ def test_import_sync_status_uses_per_device_dots_and_hides_error_when_all_online
     repository = _Repository(2, statuses=["online", "offline"])
     page = PageImportV5(_LegacyImport(), repository=repository, cache=_Cache())
 
+    page.resize(1060, 720)
+    page.show()
+    app.processEvents()
     indicators = [card._connection_indicator for card in page._device_cards]
     assert indicators[0].property("connectionStatus") == "online"
     assert "#00A651" in indicators[0].styleSheet()
@@ -224,16 +231,16 @@ def test_import_sync_status_uses_per_device_dots_and_hides_error_when_all_online
     assert "#D71920" in indicators[1].styleSheet()
 
     page.sync_completed()
-    assert not page.sync_message.isHidden()
-    assert "Printer 2: SNMP timeout" in page.sync_message.toolTip()
+    assert page._device_cards[0].findChild(QLabel, "device_read_warning") is None
+    assert page._device_cards[1].findChild(QLabel, "device_read_warning").toolTip() == "SNMP timeout"
 
     repository.devices = [
         DeviceConfig(**{**device.__dict__, "connection_status": "online", "last_error": ""})
         for device in repository.devices
     ]
     page.sync_completed()
-    assert page.sync_message.isHidden()
-    assert page.sync_message.text() == ""
+    page.refresh()
+    assert all(card.findChild(QLabel, "device_read_warning") is None for card in page._device_cards)
     page.close()
     app.processEvents()
 
@@ -247,6 +254,7 @@ def test_import_card_uses_clean_labels_and_dynamic_toner_bars(monkeypatch):
         def load(self, slot, day):
             return {
                 "last_snmp_total": 1000,
+                "device_identity": {"serial": f"SN-{slot + 1}"},
                 "snmp_toner": {"C": 31, "Y": 67, "M": 41, "K": 59},
                 "snmp_paper": [
                     {"name": "Tray 2", "level": 0, "capacity": 500, "status": 6, "input_index": 2},
@@ -276,8 +284,8 @@ def test_import_card_uses_clean_labels_and_dynamic_toner_bars(monkeypatch):
     assert all(tile.height() == 20 for tile in tray_tiles)
     assert "#F59E0B" in tray_tiles[1].styleSheet()
     assert "#E5E7EB" in tray_tiles[0].styleSheet()
-    assert "กระดาษหมด" not in visible_labels
-    assert "กระดาษหมด" in tray_tiles[1].toolTip()
+    assert "ถาดกระดาษว่าง" not in visible_labels
+    assert "ถาดกระดาษว่าง" in tray_tiles[1].toolTip()
     assert toner_row is not None
     assert toner_row.grab().toImage().pixelColor(0, 0).name() == "#ffffff"
     page.close()
@@ -296,8 +304,8 @@ def test_import_card_paper_rows_follow_fixed_order_and_hide_missing_trays():
 
     ordered = PageImportV5._ordered_paper_trays(paper)
     rows = PageImportV5._paper_tray_rows(ordered)
-    empty = PageImportV5._paper_tile_state(ordered[4][1], ())
-    available = PageImportV5._paper_tile_state(ordered[0][1], ())
+    empty = PageImportV5._paper_tile_state(ordered[4][1], {})
+    available = PageImportV5._paper_tile_state(ordered[0][1], {})
 
     assert [label for label, _tray in ordered] == ["Tray1", "Tray3", "Tray5", "Tray2", "Tray4", "Bypass Tray"]
     assert [[label for label, _tray in row] for row in rows] == [
@@ -434,16 +442,55 @@ def test_import_uses_real_subject_name_from_runtime_snapshot(monkeypatch):
         "web_connection_admin_read_only",
         WebAuthState.ADMIN,
     )
-    runtime_snapshots.update(0, reading)
+    runtime_snapshots.update(0, reading, serial="SN-1")
 
     page = PageImportV5(_LegacyImport(), repository=_Repository(1), cache=_Cache())
     subject_table = page._device_cards[0]._subject_table
 
     assert subject_table is not None
-    assert subject_table.item(0, 0).text() == "DMS"
-    assert subject_table.item(0, 1).text() == "2"
+    assert subject_table.item(0, 0).text() == "1"
+    assert subject_table.item(0, 1).text() == "DMS"
+    assert "counter.user.total.total = 2" in subject_table.item(0, 1).toolTip()
     page.close()
     app.processEvents()
+
+
+def test_history_actions_use_configured_printer_and_follow_slot_replacement(monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from ui import account_print_dialog as history
+
+    app = QApplication.instance() or QApplication([])
+    runtime_snapshots.clear()
+    repo = _Repository(3)
+    parent = QWidget()
+    parent.polling = SimpleNamespace(repository=repo)
+    page = PageImportV5(parent, repository=repo, cache=_Cache())
+    dialog = history.AccountPrintDialog(parent)
+    stamps = []
+    monkeypatch.setattr(history, "snapshot_times", lambda path, device: stamps.append(device.serial) or ())
+    requests = []
+    page.account_history_requested.connect(requests.append)
+    try:
+        for slot, card in enumerate(page._device_cards):
+            action, = [a for a in card.actions() if "Print" in a.text()]
+            action.trigger()
+            assert requests[-1] == slot
+            dialog.open_for(slot)
+            assert dialog.printers.count() == 1
+            assert stamps[-1] == repo.devices[slot].serial
+        repo.devices[0] = replace(repo.devices[0], serial="NEW-SERIAL", model="Another series")
+        dialog.open_for(0)
+        assert dialog.printers.currentData().serial == stamps[-1] == "NEW-SERIAL"
+        assert dialog.table.rowCount() == 0
+        repo.devices[0] = replace(repo.devices[0], serial="")
+        dialog.open_for(0)
+        assert dialog.printers.count() == 0 and dialog.table.rowCount() == 0
+    finally:
+        dialog.close()
+        page.close()
+        app.processEvents()
 
 
 def test_import_shows_needs_review_when_web_totals_do_not_reconcile(monkeypatch):

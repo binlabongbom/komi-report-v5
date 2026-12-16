@@ -1,5 +1,4 @@
 """Manual Account Track read and cumulative history, independent of the scheduler."""
-import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -69,6 +68,12 @@ def _compare_readings(counts, previous):
     return missing, drops, summary + " · " + comparison
 
 
+def _report_devices(repository, slot):
+    # ประวัติผูกกับเครื่องที่ลงทะเบียนและหมายเลขเครื่อง ไม่อิงชื่อรุ่นหรือช่องเพียงอย่างเดียว
+    return [d for d in repository.list(enabled_only=True)
+            if (slot is None or slot == d.slot) and (d.serial or "").strip()]
+
+
 class AccountPrintSync(QObject):
     """One explicit printer read, independent of the history window."""
     feedback = pyqtSignal(str)
@@ -82,11 +87,10 @@ class AccountPrintSync(QObject):
     def start(self, slot):
         if self.busy or self.window._quitting or not self.window._registration_usage_eligibility()[0]:
             return
-        devices = [d for d in self.window.polling.repository.list(enabled_only=True)
-                   if (slot is None or slot == d.slot) and re.search(r"\bC450i\b", d.model, re.I)]
+        devices = _report_devices(self.window.polling.repository, slot)
         if not devices:
-            self.feedback.emit(tr("ยังไม่มีเครื่อง C450i ที่เปิดใช้งานสำหรับการซิงค์ครั้งนี้",
-                                  "No enabled C450i is available for this read."))
+            self.feedback.emit(tr("ยังไม่มีเครื่องพิมพ์ที่เปิดใช้งานและมีหมายเลขเครื่องสำหรับการอ่านครั้งนี้",
+                                  "No enabled printer with a serial number is available for this read."))
             return
         if len(devices) > 1:
             self.feedback.emit(tr("คลิกขวาบนการ์ดเครื่องที่หน้าอุปกรณ์ แล้วเลือก อ่านจากเครื่อง",
@@ -189,12 +193,11 @@ class AccountPrintDialog(QDialog):
         self.raise_()
         self.activateWindow()
         self.path = Path(get_db_path()).resolve()
-        devices = self.window.polling.repository.list(enabled_only=True)
+        devices = _report_devices(self.window.polling.repository, slot)
         self.printers.blockSignals(True)
         self.printers.clear()
         for device in devices:
-            if (slot is None or slot == device.slot) and re.search(r"\bC450i\b", device.model, re.I):
-                self.printers.addItem(f"{device.name} ({device.host})", device)
+            self.printers.addItem(f"{device.name} ({device.host})", device)
         self.printers.blockSignals(False)
         self.refresh_history()
 

@@ -202,10 +202,12 @@ def test_users_table_scrolls_rows_without_moving_headers_or_report_controls(repo
     assert scroll.verticalScrollBar().maximum() == 0
     scrollbar = table._right.verticalScrollBar()
     assert scrollbar.maximum() > 0, "Rows must scroll inside the full-height table"
-    first_row_top = table._right.visualRect(table._right.model().index(0, 0)).top()
+    visible_col = table._right.columnAt(1)
+    assert visible_col >= 0
+    first_row_top = table._right.visualRect(table._right.model().index(0, visible_col)).top()
     scrollbar.setValue(scrollbar.maximum())
     _settle()
-    assert table._right.visualRect(table._right.model().index(0, 0)).top() < first_row_top
+    assert table._right.visualRect(table._right.model().index(0, visible_col)).top() < first_row_top
     assert table._left.verticalScrollBar().value() == scrollbar.value()
     assert [_rect_in(anchor, widget) for anchor in anchors] == before
 
@@ -255,10 +257,13 @@ def test_narrow_overview_keeps_kpi_text_and_panels_inside_content(report_widget,
         title_rect, detail_rect, value_rect = rects
         assert title_rect.bottom() < detail_rect.top()
         assert title_rect.right() < value_rect.left()
-        assert detail_rect.right() < value_rect.left()
+        if card._full_width_detail:
+            assert value_rect.bottom() < detail_rect.top()
+        else:
+            assert detail_rect.right() < value_rect.left()
         assert title_rect.left() == detail_rect.left()
         assert not card.lbl_title.wordWrap()
-        assert not card.lbl_detail.wordWrap()
+        assert card.lbl_detail.wordWrap() == card._full_width_detail
         for label in (card.lbl_title, card.lbl_val):
             assert label.fontMetrics().horizontalAdvance(label.text()) <= label.contentsRect().width(), label.text()
     for left, right in combinations(cards, 2):
@@ -348,7 +353,11 @@ def test_translated_kpi_glyphs_fit_vertically_and_full_values_survive_resize(rep
                     f"exceeds label height {value.contentsRect().height()} at width {width}"
                 )
                 for label in (card.lbl_title, card.lbl_detail):
-                    assert not label.wordWrap(), "Each left-hand label must remain a single line"
+                    if label is card.lbl_detail and card._full_width_detail:
+                        assert label.wordWrap()
+                        assert label.heightForWidth(label.width()) <= label.height()
+                    else:
+                        assert not label.wordWrap()
                     assert label.fontMetrics().height() <= label.contentsRect().height(), label.text()
                 title = card.lbl_title
                 assert title.fontMetrics().horizontalAdvance(title.text()) <= title.contentsRect().width(), title.text()
@@ -407,4 +416,4 @@ def test_resize_and_tab_navigation_preserve_report_values_selection_and_period(r
     widget.tabs.setCurrentIndex(0)
     _settle()
     assert widget.overview_users.item(0, 0).text() == "Alice Example"
-    assert widget.overview_users.item(0, 2).text() == "75"
+    assert widget.overview_users.item(0, 3).text() == "75"

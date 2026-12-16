@@ -1024,7 +1024,7 @@ class PageImportV5(QWidget):
             )
             subject_details.addWidget(empty)
             card._subject_table = None
-        if re.search(r"\bC450i\b", device.model, re.I):
+        if device.enabled and (device.serial or "").strip():
             actions = []
             if not collector_activation.desktop_collection_permitted():
                 read_action = card.addAction(tr("อ่านจากเครื่อง", "Read from printers"))
