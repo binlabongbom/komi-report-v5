@@ -5,7 +5,7 @@ APP_VERSION = "5.3.6"
 RELEASE_LINE = "5.3"
 
 # Display only. Release checks and update filenames use the numeric version.
-BUILD_LABEL = f"{APP_VERSION}-fix3" if APP_VERSION == "5.3.6" else APP_VERSION
+BUILD_LABEL = f"{APP_VERSION}-fix4" if APP_VERSION == "5.3.6" else APP_VERSION
 
 
 def require_current_release(version: str = APP_VERSION) -> str:

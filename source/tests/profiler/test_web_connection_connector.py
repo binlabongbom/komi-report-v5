@@ -17,15 +17,19 @@ from komi_snmp_profiler.connectors import (
 from komi_snmp_profiler.device_profiles import TlsCompatibility
 
 
-def test_web_connection_tls_verification_is_default() -> None:
+def test_printer_https_skips_verification_without_changing_saved_policy() -> None:
     session = ReadOnlyWebConnectionSession("192.0.2.10")
     connector = WebConnectionCounterConnector()
 
     assert session.tls_policy == TlsPolicy(mode="system")
     assert connector.tls_policy == TlsPolicy(mode="system")
+    assert session.ssl_context.verify_mode == ssl.CERT_NONE
+    assert not session.ssl_context.check_hostname
+    strict = ssl.create_default_context()
+    assert strict.verify_mode == ssl.CERT_REQUIRED and strict.check_hostname
 
 
-def test_insecure_tls_requires_explicit_setting_and_emits_warning() -> None:
+def test_explicit_insecure_tls_compatibility_still_emits_warning() -> None:
     with pytest.warns(RuntimeWarning, match="verification disabled"):
         session = ReadOnlyWebConnectionSession("192.0.2.10", verify_tls=False)
 

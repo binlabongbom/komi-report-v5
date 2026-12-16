@@ -1,4 +1,4 @@
-"""Printer TLS checks with a temporary loopback server and no real accounts."""
+"""Printer HTTPS compatibility using a temporary loopback server and no accounts."""
 from __future__ import annotations
 
 import hashlib
@@ -6,32 +6,44 @@ import socket
 import ssl
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from urllib.request import Request
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
-from komi_snmp_profiler.connectors import (
-    ReadOnlyWebConnectionSession,
-    TlsPolicy,
-    WebConnectionCertificateError,
-    WebConnectionError,
-)
-from services.lan_tls import ensure_generated_certificate
-from services.printer_certificate import PrinterRedirectHandler, trusted_leaf
+from komi_snmp_profiler.connectors import ReadOnlyWebConnectionSession, TlsPolicy, WebConnectionError
+from services.printer_certificate import PrinterRedirectHandler
 
 
-@pytest.fixture(scope="module")
-def leaf(tmp_path_factory):
-    material = ensure_generated_certificate(
-        tmp_path_factory.mktemp("printer-tls"), hostname="printer.test", lan_ips=()
+@pytest.fixture(scope="module", params=[False, True], ids=["current", "expired"])
+def leaf(tmp_path_factory, request):
+    directory = tmp_path_factory.mktemp("printer-tls")
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "wrong-printer.test")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=2))
+        .not_valid_after(now + timedelta(days=-1 if request.param else 1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("wrong-printer.test")]), critical=False)
+        .sign(key, hashes.SHA256())
     )
+    cert_path, key_path = directory / "public.pem", directory / "private.pem"
+    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                          serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    server.load_cert_chain(material.certificate_path, material.private_key_path)
-    return server, ssl.PEM_cert_to_DER_cert(material.certificate_path.read_text(encoding="ascii"))
+    server.load_cert_chain(cert_path, key_path)
+    return server, certificate.public_bytes(serialization.Encoding.DER)
 
 
 def _receive_one(listener, context):
-    """Return the first HTTP line, or empty bytes if no application data arrived."""
+    """Receive application data only through a real TLS socket."""
     conn, _ = listener.accept()
     with conn:
         conn.settimeout(5)
@@ -45,7 +57,6 @@ def _receive_one(listener, context):
                             pass
                         tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
         except (ssl.SSLError, ConnectionResetError, ConnectionAbortedError):
-            # A rejected handshake or a client reset cannot erase any bytes received.
             pass
         return first_line
 
@@ -61,55 +72,40 @@ def printer(monkeypatch, leaf):
         yield address, der, pool.submit(_receive_one, listener, server)
 
 
-def test_unknown_issuer_is_not_learned_on_first_contact(printer):
-    address, _, received = printer
-    session = ReadOnlyWebConnectionSession(address)
-    with pytest.raises(WebConnectionCertificateError):
-        session.get_bytes("index.html")
-    assert received.result(timeout=6) == b""
-    assert trusted_leaf(address) is None
-
-
-def test_preapproved_leaf_keeps_system_checks_and_is_scoped_to_the_endpoint(printer):
+@pytest.mark.parametrize("mode", ["system", "fingerprint"], ids=["default", "old-pin"])
+def test_printer_https_accepts_untrusted_wrong_name_or_expired_certificate(printer, mode):
     address, der, received = printer
-    sys._komi_printer_certificates[hashlib.sha256(address.encode()).hexdigest()] = der
-    assert trusted_leaf(address) == der
-    assert trusted_leaf("other.test") is None
-    session = ReadOnlyWebConnectionSession(address)
-    assert session.ssl_context.check_hostname
-    assert session.ssl_context.verify_mode == ssl.CERT_REQUIRED
+    wrong_pin = hashlib.sha256(b"previous certificate").hexdigest()
+    assert hashlib.sha256(der).hexdigest() != wrong_pin
+    policy = TlsPolicy(mode, wrong_pin if mode == "fingerprint" else "")
+    session = ReadOnlyWebConnectionSession(address, tls_policy=policy)
     assert session.get_bytes("index.html") == b"OK"
     assert received.result(timeout=6) == b"GET /wcd/index.html HTTP/1.1\r\n"
+    assert not sys._komi_printer_certificates
+    assert session.tls_policy == policy  # Existing account references keep their stored settings.
 
 
-def test_replaced_bundled_leaf_is_rejected_even_if_the_new_issuer_is_trusted(printer, tmp_path):
-    address, der, received = printer
-    previous = ensure_generated_certificate(tmp_path, hostname="printer.test", lan_ips=())
-    sys._komi_printer_certificates[hashlib.sha256(address.encode()).hexdigest()] = (
-        ssl.PEM_cert_to_DER_cert(previous.certificate_path.read_text(encoding="ascii"))
-    )
+def test_previous_company_bundle_does_not_reintroduce_certificate_checks(printer):
+    address, _, received = printer
+    bundle = {hashlib.sha256(address.encode()).hexdigest(): b"retired certificate"}
+    sys._komi_printer_certificates = bundle.copy()
     session = ReadOnlyWebConnectionSession(address)
-    # Simulate a valid replacement chain in this one test context.
-    session.ssl_context.load_verify_locations(cadata=der)
-    with pytest.raises(WebConnectionCertificateError) as exc:
-        session.get_bytes("index.html")
-    assert exc.value.diagnostic_code == "certificate_pin"
+    assert session.get_bytes("index.html") == b"OK"
+    assert received.result(timeout=6).startswith(b"GET /wcd/")
+    assert sys._komi_printer_certificates == bundle
+
+
+def test_default_tls_outside_printer_transport_still_rejects_untrusted_certificate(printer):
+    address, _, received = printer
+    # Creating a printer session must not replace any process-wide TLS defaults.
+    ReadOnlyWebConnectionSession(address)
+    context = ssl.create_default_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    host, port = address.rsplit(":", 1)
+    with socket.create_connection((host, int(port)), timeout=5) as conn:
+        with pytest.raises(ssl.SSLCertVerificationError):
+            context.wrap_socket(conn, server_hostname=host)
     assert received.result(timeout=6) == b""
-
-
-@pytest.mark.parametrize("matches", [False, True])
-def test_configured_pin_is_checked_before_any_http_bytes(printer, matches):
-    address, der, received = printer
-    pin = hashlib.sha256(der if matches else b"different leaf").hexdigest()
-    session = ReadOnlyWebConnectionSession(address, tls_policy=TlsPolicy("fingerprint", pin))
-    if matches:
-        assert session.get_bytes("index.html") == b"OK"
-        assert received.result(timeout=6).startswith(b"GET /wcd/")
-    else:
-        with pytest.raises(WebConnectionCertificateError) as exc:
-            session.get_bytes("index.html")
-        assert exc.value.diagnostic_code == "certificate_pin"
-        assert received.result(timeout=6) == b""
 
 
 def test_session_only_allows_same_origin_redirects(monkeypatch):

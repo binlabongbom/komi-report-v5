@@ -4,9 +4,7 @@ import hashlib
 import socket
 import ssl
 
-import pytest
-
-from komi_snmp_profiler.connectors import TlsPolicy, WebConnectionCounterConnector, WebConnectionError
+from komi_snmp_profiler.connectors import TlsPolicy, WebConnectionCounterConnector
 from komi_snmp_profiler.credential_store import SessionCredentialStore
 from komi_snmp_profiler.meter import MeterReader
 from services.device_config import DeviceConfig
@@ -55,8 +53,8 @@ def test_virtual_printer_answers_real_snmp_and_web_connection_clients():
         wrong_pin = WebConnectionCounterConnector(
             tls_policy=TlsPolicy(mode="fingerprint", fingerprint_sha256="00" * 32)
         )
-        with pytest.raises(WebConnectionError, match="fingerprint"):
-            wrong_pin.collect_result(host)
+        after_replacement = wrong_pin.collect_result(host)
+        assert any(counter.count == profile.total for counter in after_replacement.counters)
         discovered = NetworkDiscoveryWorker(
             ["127.0.0.1"], snmp_port=snmp_port
         )._probe("127.0.0.1")

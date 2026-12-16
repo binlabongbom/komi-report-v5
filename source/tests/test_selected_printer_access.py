@@ -355,9 +355,9 @@ def test_factory_option_only_for_explicit_single_printer(wizard, monkeypatch, ac
     assert not row["password"]
 
 
-@pytest.mark.parametrize("mismatch", ["vendor", "serial", "tls", "multiple", "public"])
-def test_factory_worker_requires_same_printer_and_secure_transport(monkeypatch, mismatch):
-    from komi_snmp_profiler.connectors import WebConnectionCertificateError
+@pytest.mark.parametrize("mismatch", ["vendor", "serial", "transport", "multiple", "public"])
+def test_factory_worker_checks_selected_identity_and_reports_transport_failure(monkeypatch, mismatch):
+    from komi_snmp_profiler.connectors import WebConnectionTlsError
     from services import setup_lab_default
     monkeypatch.setattr(setup_lab_default, "PUBLIC_DEFAULT", "fixture-only")
     device = DeviceConfig(0, "Fixture", "192.0.2.3", serial="QA", model="bizhub C450i")
@@ -366,13 +366,13 @@ def test_factory_worker_requires_same_printer_and_secure_transport(monkeypatch, 
     monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
     monkeypatch.setattr(workers.pipeline_log, "append", Mock())
     reader, tls = Mock(), Mock()
-    reader.return_value.read.side_effect = WebConnectionCertificateError("certificate")
+    reader.return_value.read.side_effect = WebConnectionTlsError("TLS handshake failed")
     monkeypatch.setattr(workers, "MeterReader", reader)
-    monkeypatch.setattr(workers, "server_certificate_fingerprint", tls)
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", tls, raising=False)
     devices = [device, device] if mismatch == "multiple" else [device]
     result = workers.DeviceTestWorker(devices, use_factory=True)._test(device)
     assert not result["web_ok"]
-    assert reader.call_count == int(mismatch == "tls")
+    assert reader.call_count == int(mismatch == "transport")
     tls.assert_not_called()
 
 

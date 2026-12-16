@@ -18,7 +18,6 @@ from komi_snmp_profiler.connectors import (
     WebConnectionAuthenticationError,
     WebConnectionCertificateError,
     WebConnectionSessionBusyError,
-    server_certificate_fingerprint,
 )
 from komi_snmp_profiler.credential_store import (
     AdminCredential,
@@ -112,12 +111,6 @@ class DeviceTestWorker(QObject):
             account = self.restore_account().load(reference)
         except CredentialStoreError:
             return None
-        if account and policy.mode == "fingerprint":
-            actual = server_certificate_fingerprint(device.host, tls_policy=policy)
-            if actual != policy.fingerprint_sha256:
-                error = WebConnectionCertificateError("ใบรับรองของเครื่องพิมพ์เปลี่ยนไป")
-                error.diagnostic_code = "certificate_pin"
-                raise error
         return account
 
     def _test(self, device: DeviceConfig) -> dict:
@@ -223,8 +216,8 @@ class DeviceTestWorker(QObject):
                 identity_changed = True
                 raise ValueError("Serial ของเครื่องพิมพ์เปลี่ยนไป กรุณายืนยันเครื่องอีกครั้งก่อนใช้บัญชี")
 
-            # Use only the configured trust policy. A certificate observed on a
-            # failed connection must never become the trusted pin for a retry.
+            # Keep the stored policy as account metadata. Printer transport skips
+            # certificate verification without changing the Windows certificate store.
             store = SessionCredentialStore()
             restored = None
             if self.use_factory:

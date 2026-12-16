@@ -123,7 +123,7 @@ def test_c450i_public_denied_then_explicit_setup_account(tmp_path, monkeypatch):
         database.set_db_path(original)
 
 
-def test_recovery_is_scoped_to_verified_printer_and_certificate(monkeypatch):
+def test_saved_account_reference_is_preserved_without_certificate_preflight(monkeypatch):
     host = "192.0.2.5"
     device = DeviceConfig(0, "Test", host, model="bizhub C450i", serial="S1")
     vault = SessionCredentialStore()
@@ -133,8 +133,8 @@ def test_recovery_is_scoped_to_verified_printer_and_certificate(monkeypatch):
     worker = workers.DeviceTestWorker([device], restore_account=lambda: vault, restore_hosts=frozenset([host]))
     profile = workers.resolve_device_meter_profile(device.model)
     probe = SimpleNamespace(serial="S1")
-    lookup = Mock(return_value="a" * 64)
-    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup)
+    lookup = Mock(side_effect=AssertionError("Certificate preflight is disabled"))
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup, raising=False)
     assert worker._remembered_account(device, probe, policy, profile) == account
     assert worker._remembered_account(device, None, policy, profile) is None
     assert worker._remembered_account(device, SimpleNamespace(serial="S2"), policy, profile) is None
@@ -145,10 +145,8 @@ def test_recovery_is_scoped_to_verified_printer_and_certificate(monkeypatch):
     assert workers.DeviceTestWorker([device], restore_account=lambda: vault)._remembered_account(
         device, probe, policy, profile
     ) is None
-    lookup.assert_called_once()
-    lookup.return_value = "b" * 64
-    with pytest.raises(workers.WebConnectionCertificateError):
-        worker._remembered_account(device, probe, policy, profile)
+    assert worker._remembered_account(device, probe, policy, profile) == account
+    lookup.assert_not_called()
 
 
 def test_saved_setup_account_is_not_retried_after_rejection(monkeypatch):

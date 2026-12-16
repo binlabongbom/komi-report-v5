@@ -86,10 +86,11 @@ class TlsPolicy:
 
 
 def _tls_context(policy: TlsPolicy) -> ssl.SSLContext:
-    context = ssl.create_default_context()
-    if policy.mode in {"fingerprint", "insecure"}:
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+    # Device Web Connection supports self-signed and mismatched-name certificates.
+    # This context belongs only to a printer session. Keep global TLS defaults intact.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
     if policy.compatibility == TlsCompatibility.TLS11_LEGACY:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)

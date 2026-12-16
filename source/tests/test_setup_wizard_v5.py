@@ -1158,7 +1158,7 @@ def test_setup_wizard_selects_scanned_rows_without_a_default_password(tmp_path):
     ("bizhub C450i", True),
     ("bizhub C458", True),
 ])
-def test_device_test_worker_rejects_unknown_issuer_without_learning_a_pin(
+def test_device_test_worker_preserves_injected_certificate_error_without_password_retry(
     monkeypatch, model, has_account,
 ) -> None:
     import ssl
@@ -1170,7 +1170,7 @@ def test_device_test_worker_rejects_unknown_issuer_without_learning_a_pin(
     monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
     monkeypatch.setattr(workers.pipeline_log, "append", Mock())
     lookup = Mock(return_value="ab" * 32)
-    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup)
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup, raising=False)
     policies = []
 
     def untrusted(connector, host, *args, **kwargs):
@@ -1193,7 +1193,7 @@ def test_device_test_worker_rejects_unknown_issuer_without_learning_a_pin(
     assert "KOMI-TLS-007" in result["error"]
 
 
-def test_device_test_worker_keeps_preconfigured_pin_for_legacy_admin_connector(monkeypatch) -> None:
+def test_device_test_worker_preserves_stored_policy_for_legacy_admin_connector(monkeypatch) -> None:
     from unittest.mock import Mock
 
     from komi_snmp_profiler.connectors import WebCounterCollection
@@ -1203,7 +1203,7 @@ def test_device_test_worker_keeps_preconfigured_pin_for_legacy_admin_connector(m
     monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
     monkeypatch.setattr(workers.pipeline_log, "append", Mock())
     lookup = Mock()
-    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup)
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup, raising=False)
     policies = []
 
     def collect(connector, host, account, *, scheme):
