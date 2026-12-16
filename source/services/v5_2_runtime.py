@@ -285,8 +285,16 @@ class V52RuntimeProcessor:
                 self.state.mark_status("waiting_for_internet", now=now)
             return queued
 
+        # เมื่อ Host ยังไม่ยืนยันสิทธิ์ ห้ามให้การส่งมิเตอร์สำเร็จมาปลดสถานะรอตรวจ
+        # เปิดโปรแกรมหรือกดลองอีกครั้งจึงขอตรวจใหม่ ส่วนงาน retry เดิมยังใช้เวลานัดเดิม
+        reviewing = state["status"] == "needs_review"
+        if reviewing:
+            self.outbox.cancel_unsent(reason="registration_required", event_types=("meter",), now=now)
+            if not force_status_probe:
+                return 0
+
         queued = 0
-        for event_type in (("status",) if deactivated else ("status", "meter")):
+        for event_type in (("status",) if deactivated or reviewing else ("status", "meter")):
             due = _parse(state[f"next_{event_type}_at"])
             startup_status = force_status_probe and event_type == "status"
             recovery_allowed = force_recovery and self.outbox.recovery_send_allowed(
@@ -362,9 +370,9 @@ class V52RuntimeProcessor:
             return False
         if self.client is None:
             if queued:
-                self.state.mark_status(
-                    "waiting_for_internet", error_code="client_not_configured", now=self.clock()
-                )
+                # การเข้าคิวโดยไม่มีตัวเชื่อมต่อไม่ใช่การยืนยันสิทธิ์จาก Host
+                status = "needs_review" if state["status"] == "needs_review" else "waiting_for_internet"
+                self.state.mark_status(status, error_code="client_not_configured", now=self.clock())
             return False
         operation = self.outbox.claim_due(now=self.clock())
         if operation is None:
@@ -391,6 +399,14 @@ class V52RuntimeProcessor:
                     self.state.mark_status(
                         "needs_review", error_code="vault_unavailable", now=now
                     )
+            except Exception:
+                # เมื่อการตรวจสถานะหยุดกลางคัน ให้ลองคำขอเดิมซ้ำได้โดยไม่เก็บข้อความจากข้อผิดพลาด
+                if operation.event_type == "status":
+                    self.outbox.complete_retry(
+                        operation, error_code="registration_worker_error", retry_after_seconds=None,
+                        random_unit=self.random_unit(), now=self.clock(),
+                    )
+                raise
         return True
 
     def _send(self, operation: V52OutboxOperation, state: Mapping[str, object]) -> None:
@@ -495,17 +511,20 @@ class V52RuntimeProcessor:
                 and not existing_token
             ):
                 self.registration_outage = _outage_scope(current)
-            self.state.mark_status(
-                "offline_request_required" if from_outage else "retrying",
-                error_code=error_code,
-                now=now,
-            )
+            retry_status = "offline_request_required" if from_outage else "retrying"
+            if operation.event_type == "status" and current["status"] == "needs_review":
+                # การเชื่อมต่อสะดุดระหว่างตรวจซ้ำไม่ได้แปลว่า Host คืนสิทธิ์ให้แล้ว
+                retry_status = "needs_review"
+            self.state.mark_status(retry_status, error_code=error_code, now=now)
         else:
             error_code = (
                 "registration_conflict"
                 if operation.event_type == "register" and result.http_status == 409
                 else self._curated_error(result.error_code, retryable=False)
             )
+            if operation.event_type == "status":
+                error_code = self._status_error(result.http_status, error_code)
+                self.outbox.cancel_unsent(reason="registration_required", event_types=("meter",), now=now)
             self.outbox.complete_terminal(operation, error_code=error_code, now=now)
             if operation.event_type == "register":
                 self.state.mark_registration_terminal(
@@ -591,6 +610,24 @@ class V52RuntimeProcessor:
             self.policy.clamp_server_interval(seconds), random_unit=self.random_unit()
         )
         self.state.set_schedule(event_type, _iso(now + timedelta(seconds=delay)), now=now)  # type: ignore[arg-type]
+
+    @staticmethod
+    def _status_error(http: int | None, fallback: str) -> str:
+        # แยก HTTP ที่ถูกปฏิเสธออกจาก 2xx ที่ตรวจโครงสร้างไม่ผ่าน
+        # คำสั่งระงับและถอนสิทธิ์มีผลก่อนการจำแนกรหัสนี้เสมอ
+        if http is None:
+            return fallback
+        if 200 <= http < 300:
+            return "status_response_invalid"
+        if http == 400:
+            return "status_bad_request"
+        if http == 422:
+            return "status_validation_error"
+        if http == 401:
+            return "status_auth_required"
+        if http == 403:
+            return "status_forbidden"
+        return "status_http_error" if fallback in {"http_error", "contract_invalid"} else fallback
 
     @staticmethod
     def _curated_error(value: str, *, retryable: bool) -> str:
@@ -771,8 +808,17 @@ class V52RuntimeCoordinator(QObject):
     def retry_now(self) -> int:
         if self._stopped:
             return 0
-        if self.snapshot().get("mode") != "online":
+        snapshot = self.snapshot()
+        if snapshot.get("mode") != "online":
             return self._retry_phone_registration()
+        if snapshot.get("request_in_progress"):
+            return 0
+        # คำขอที่จบด้วยข้อผิดพลาดไม่มีคิวค้างให้เลื่อนเวลา สั่งตรวจสิทธิ์ใหม่ได้ทันที
+        if snapshot["status"] == "needs_review":
+            state = self.state_repository.internal()
+            if state and state["last_registered_inventory_json"] != "[]" and _current_notice(state):
+                self.tick(force_status_probe=True)
+                return 1
         changed = self.outbox.make_due(now=self.clock())
         self.tick()
         return changed
@@ -1027,7 +1073,7 @@ class V52RuntimeCoordinator(QObject):
                 future.result()
             except Exception:
                 self.state_repository.mark_status(
-                    "needs_review", error_code="contract_invalid", now=self.clock()
+                    "needs_review", error_code="registration_worker_error", now=self.clock()
                 )
         snapshot = self.snapshot()
         if self._started and snapshot.get("mode") == "online" and not self.timer.isActive():

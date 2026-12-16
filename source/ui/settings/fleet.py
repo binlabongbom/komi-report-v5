@@ -35,6 +35,7 @@ from services.peer_sync_authorization import (
 )
 from services.polling import ScheduleWindow
 from services.registration_data_notice import REGISTRATION_NOTICE_VERSION, registration_data_notice
+from services.registration_errors import STATUS_ERRORS, error_message
 from services.shared_settings import SharedSettingsService
 from services.support_diagnostics import with_diagnostic
 from services.sync_schedule import (
@@ -679,6 +680,11 @@ class PageFleetSettings(QWidget):
             ),
         }
         detail = labels.get(effective_status, tr("ต้องตรวจสอบ", "Needs attention"))
+        support_code = str(snapshot.get("support_code") or "none")
+        if effective_status == "needs_review" and (
+            support_code in STATUS_ERRORS or support_code == "client_not_configured"
+        ):
+            detail += " · " + tr(*error_message(support_code))
         self.registration_privacy_button.setVisible(mode == "online" or outage)
         last_sent_at = str(snapshot.get("last_sent_at") or "")
         if last_sent_at and mode == "online":
@@ -749,7 +755,6 @@ class PageFleetSettings(QWidget):
         self.registration_notice_accept.setChecked(accepted_current)
         self.registration_notice_accept.setVisible(mode == "online")
         self.registration_notice_accept.setEnabled(mode == "online" and not accepted_current)
-        support_code = str(snapshot.get("support_code") or "none")
         next_attempt = str(snapshot.get("next_attempt_at") or (
             tr("เมื่อเปิดโปรแกรม", "Next launch") if outage else "—"
         ))

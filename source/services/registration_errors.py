@@ -10,7 +10,24 @@ import ssl
 from urllib.error import URLError
 
 NETWORK_CODES = frozenset({"offline", "dns_error", "connection_timeout", "connection_refused", "connection_reset", "network_unreachable", "tls_certificate_error", "tls_error", "response_too_large"})
-SUPPORT_CODES = NETWORK_CODES | frozenset({"registration_pending", "proxy_auth_required", "host_redirect", "rate_limited", "host_unavailable", "offline_edition"})
+# เก็บเฉพาะรหัสที่กำหนดไว้ ไม่บันทึกข้อความตอบกลับหรือข้อมูลยืนยันตัวตน
+STATUS_ERRORS = {
+    "status_auth_required": ("Host ไม่รับข้อมูลยืนยันตัวตน (401) กรุณาตรวจสอบการลงทะเบียนกับผู้ดูแล",
+                             "Host authentication failed (401). Check registration with your administrator."),
+    "status_forbidden": ("Host ไม่อนุญาตให้ตรวจสถานะ (403) กรุณาตรวจสอบสิทธิ์กับผู้ดูแล",
+                         "The Host denied the status request (403). Check access with your administrator."),
+    "status_bad_request": ("Host ไม่รับคำขอตรวจสถานะ (400) กรุณาตรวจสอบรุ่นโปรแกรม",
+                           "The Host rejected the status request (400). Check the app version."),
+    "status_validation_error": ("ข้อมูลตรวจสถานะไม่ผ่านการตรวจสอบของ Host (422) กรุณาตรวจสอบรุ่นโปรแกรม",
+                                "The Host could not validate the status request (422). Check the app version."),
+    "status_response_invalid": ("คำตอบตรวจสถานะไม่ตรงข้อกำหนด หรือระบุการติดตั้งคนละรายการ",
+                                "The status response was invalid or belongs to a different installation."),
+    "status_http_error": ("Host ตอบข้อผิดพลาดขณะตรวจสถานะ กรุณาลองส่งอีกครั้ง",
+                          "The Host returned an HTTP error while checking status. Retry the check."),
+    "registration_worker_error": ("ตรวจสอบการลงทะเบียนไม่สำเร็จในโปรแกรม กรุณาตรวจข้อมูลวินิจฉัย",
+                                  "The local registration check failed. Review diagnostics."),
+}
+SUPPORT_CODES = NETWORK_CODES | frozenset(STATUS_ERRORS) | frozenset({"registration_pending", "proxy_auth_required", "host_redirect", "rate_limited", "host_unavailable", "offline_edition"})
 
 
 def tls_verification_detail(error: BaseException) -> str:
@@ -105,7 +122,7 @@ MESSAGES = {
 
 
 def error_message(code: str) -> tuple[str, str]:
-    return MESSAGES.get(code, ("ลงทะเบียนไม่สำเร็จ · แอพยังไม่มีตัวจำแนกสำหรับผล API นี้ จึงไม่ระบุว่าเกิดจาก TLS หรือรหัสผ่าน", "Registration failed with an unclassified API result. No TLS or password cause has been established."))
+    return STATUS_ERRORS.get(code) or MESSAGES.get(code, ("ลงทะเบียนไม่สำเร็จ · แอพยังไม่มีตัวจำแนกสำหรับผล API นี้ จึงไม่ระบุว่าเกิดจาก TLS หรือรหัสผ่าน", "Registration failed with an unclassified API result. No TLS or password cause has been established."))
 
 
 def safe_support_code(code: str) -> str:
