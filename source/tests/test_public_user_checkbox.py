@@ -7,7 +7,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from i18n import set_language
-from services.report_models import build_user_rows, freeze
+from services.report_models import build_user_rows
+from services.report_public_users import build_public_user_rows
 from ui.cloud_reports import CloudReportsWidget
 
 
@@ -27,17 +28,11 @@ def public_report_widget():
         dict(row, by_slot={2: row['by_slot'][2]}, usage=row['by_slot'][2]['total'])
         for row in all_rows
     )
-    public_slots = {}
-    for slot in (0, 1):
-        slot_row = dict(all_rows[0]['by_slot'][slot])
-        for field, value in tuple(slot_row.items()):
-            if isinstance(value, (float, int)) and not isinstance(value, bool):
-                slot_row[field] = sum(row['by_slot'][slot][field] for row in all_rows)
-        public_slots[slot] = slot_row
-    public_rows = freeze((dict(
-        all_rows[0], key='public:all', type='public', name='Public User',
-        by_slot=public_slots, usage=sum(slot['total'] for slot in public_slots.values()),
-    ),))
+    # ใช้ยอดรายวันของสองเครื่องแรกโดยตรง เพื่อไม่ให้ Public User รับรหัสหรือราคาแฝงจากบัญชีจริง
+    public_rows = build_public_user_rows(
+        tuple(record for record in report.selected_daily_records if record.device_slot in (0, 1)),
+        report.devices,
+    )
     models = {'users': named_rows, 'public_users': public_rows}
     payload = dict(
         records=report.selected_records, daily_records=report.selected_daily_records,
@@ -67,7 +62,7 @@ def test_public_checkbox_precedes_view_buttons_in_one_header_row(public_report_w
     checkbox = widget.public_user_checkbox
     overview = widget.user_overview_button
     printers = widget.user_printers_button
-    assert checkbox.text() == 'Public User'
+    assert checkbox.text() == ('รวมยอดเป็น Public User' if language == 'th' else 'Group as Public User')
     assert not checkbox.isChecked()
     assert checkbox.isVisible()
     positions = [control.mapTo(widget.users_page, QPoint()) for control in (checkbox, overview, printers)]
@@ -79,7 +74,7 @@ def test_public_checkbox_precedes_view_buttons_in_one_header_row(public_report_w
     assert positions[-1].x() + printers.width() <= widget.users_page.width()
     checkbox.click()
     assert widget.users_table.rowCount() == 3
-    assert widget.users_table.item(2, 0).text() == 'Public User'
+    assert widget.users_table.item(0, 0).text() == 'Public User'
 
 
 def test_toggle_uses_prepared_rows_and_preserves_named_selection(public_report_widget, monkeypatch):
@@ -98,11 +93,12 @@ def test_toggle_uses_prepared_rows_and_preserves_named_selection(public_report_w
     widget.public_user_checkbox.click()
     assert table.rowCount() == 3
     assert widget._user_rows is original_rows
-    assert tuple(table.item(0, column).text() for column in range(table.columnCount())) == original_cells
+    assert tuple(table.item(1, column).text() for column in range(table.columnCount())) == original_cells
     assert widget._selected_user == selected
-    assert table._left.currentRow() == 1
-    assert table.item(2, 12).text() == '64'
-    assert table.item(2, 13).text() == '128.00'
+    assert table._left.currentRow() == 2
+    assert table.item(0, 1).text() == '—'
+    assert table.item(0, 13).text() == '64'
+    assert table.item(0, 14).text() == '—'
     widget.public_user_checkbox.click()
     assert table.rowCount() == 2
     assert widget._selected_user == selected
@@ -113,26 +109,27 @@ def test_one_public_row_keeps_separate_printer_columns_and_hides_cleanly(public_
     widget, _payload = public_report_widget
     table = widget.users_table
     widget.public_user_checkbox.click()
-    table._left.setCurrentCell(2, 0)
-    selected = table.item(2, 0).data(Qt.ItemDataRole.UserRole)
+    table._left.setCurrentCell(0, 0)
+    selected = table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+    assert selected == 'public:all'
     widget.user_printers_button.click()
     assert table.rowCount() == 3
-    assert table.item(2, 0).text() == 'Public User'
+    assert table.item(0, 0).text() == 'Public User'
     assert set(table.printer_columns) == {'slot:0', 'slot:1', 'slot:2'}
     assert widget._selected_user == selected
-    assert table._left.currentRow() == 2
+    assert table._left.currentRow() == 0
     for slot in range(3):
         start, count = table.printer_columns[f'slot:{slot}']
-        assert table.item(2, start + count - 2).text() == ('32' if slot in (0, 1) else '0')
-        assert table.item(2, start + count - 1).text() == ('64.00' if slot in (0, 1) else '—')
+        assert table.item(0, start + count - 2).text() == ('32' if slot in (0, 1) else '—')
+        assert table.item(0, start + count - 1).text() == '—'
     # Expanding one printer does not change the other's detail state.
     table.toggle_buttons['slot:0'].click()
     assert table.printer_columns['slot:0'][1] == 13
     assert table.printer_columns['slot:1'][1] == 5
     widget.user_overview_button.click()
     assert table.rowCount() == 3
-    assert table.item(2, 0).text() == 'Public User'
-    assert table.item(2, 12).text() == '64'
+    assert table.item(0, 0).text() == 'Public User'
+    assert table.item(0, 13).text() == '64'
     assert widget._selected_user == selected
     widget.public_user_checkbox.click()
     assert table.rowCount() == 2
@@ -148,7 +145,16 @@ def test_public_toggle_preserves_full_table_area_and_survives_refresh(public_rep
         bottom = table.mapTo(widget.users_page, QPoint(0, table.height())).y()
         assert 0 <= widget.users_page.height() - bottom <= 20
         assert widget.tab_scrolls[1].verticalScrollBar().maximum() == 0
-        assert table.mapTo(widget.users_page, QPoint()).y() < 120
+        # เปิด Public User แล้วต้องเหลือที่ให้บรรทัดแสดงชื่อเครื่องต้นทาง โดยไม่ทับตาราง
+        note = widget.users_evidence_note
+        top = table.mapTo(widget.users_page, QPoint()).y()
+        assert note.mapTo(widget.users_page, QPoint(0, note.height())).y() <= top
+        if widget.public_user_checkbox.isChecked():
+            assert 'Public User' in note.text()
+            assert all(name in note.text() for name in widget._public_user_rows[0]['source_names'])
+            assert top < 120 + note.fontMetrics().lineSpacing()
+        else:
+            assert top < 120
 
     assert_table_fills_page()
     widget.public_user_checkbox.click()
@@ -181,8 +187,8 @@ def test_missing_public_model_uses_daily_fallback_without_duplicate_named_users(
     widget.public_user_checkbox.click()
     assert widget.public_user_checkbox.isChecked()
     assert widget.users_table.rowCount() == 3
-    assert widget.users_table.item(2, 0).text() == 'Public User'
-    assert widget.users_table.item(2, 12).text() == '64'
+    assert widget.users_table.item(0, 0).text() == 'Public User'
+    assert widget.users_table.item(0, 13).text() == '64'
     # Prepared real users already identify slot 3 even when raw subjects are omitted.
     assert set(widget._public_user_rows[0]['by_slot']) == {0, 1}
 
@@ -194,37 +200,35 @@ def test_explicit_empty_public_model_is_respected_without_daily_fallback(public_
     })
     widget.set_data(**no_public)
     widget.public_user_checkbox.click()
-    assert widget.public_user_checkbox.isChecked()
+    assert not widget.public_user_checkbox.isEnabled()
+    assert not widget.public_user_checkbox.isChecked()
     assert widget.users_table.rowCount() == 2
     assert all(widget.users_table.item(row, 0).text() != 'Public User'
                for row in range(widget.users_table.rowCount()))
 
 
-def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_snapshot(public_report_widget):
+def test_public_usage_stays_unpriced_in_both_views_without_mutating_snapshot(public_report_widget):
     widget, payload = public_report_widget
-    public_rows = freeze(tuple(dict(row, by_slot={
-        slot: dict(values, gross_cost=80.0 + slot * 16, net_cost=64.0, cost=64.0)
-        for slot, values in row['by_slot'].items()
-    }) for row in payload['prepared_models']['public_users']))
-    widget.set_data(**dict(payload, prepared_models={
-        **payload['prepared_models'], 'public_users': public_rows,
-    }))
+    public_rows = payload['prepared_models']['public_users']
     widget.public_user_checkbox.click()
     table = widget.users_table
     assert table.rowCount() == 3
-    assert table.item(2, 13).text() == '128.00'
-    table._left.setCurrentCell(2, 0)
+    assert table.item(0, 14).text() == '—'
+    assert table.item(1, 14).text() == '32.00'
+    table._left.setCurrentCell(0, 0)
     selected = widget._selected_user
 
     # The setting lives on Usage but applies when returning to Users as well.
     widget.tabs.setCurrentIndex(3)
     widget.usage_waste_checkbox.setChecked(False)
     widget.tabs.setCurrentIndex(1)
-    assert table.item(2, 13).text() == '176.00'
+    assert table.item(0, 13).text() == '64'
+    assert table.item(0, 14).text() == '—'
     widget.user_printers_button.click()
-    for slot, expected in ((0, '80.00'), (1, '96.00')):
+    for slot in (0, 1):
         start, count = table.printer_columns[f'slot:{slot}']
-        assert table.item(2, start + count - 1).text() == expected
+        assert table.item(0, start + count - 2).text() == '32'
+        assert table.item(0, start + count - 1).text() == '—'
 
     widget.tabs.setCurrentIndex(3)
     widget.usage_waste_checkbox.setChecked(True)
@@ -232,12 +236,14 @@ def test_public_cost_follows_report_waste_basis_in_both_views_without_mutating_s
     assert widget.user_printers_button.isChecked()
     for slot in (0, 1):
         start, count = table.printer_columns[f'slot:{slot}']
-        assert table.item(2, start + count - 1).text() == '64.00'
+        assert table.item(0, start + count - 1).text() == '—'
     widget.user_overview_button.click()
-    assert table.item(2, 13).text() == '128.00'
+    assert table.item(0, 14).text() == '—'
+    assert table.item(1, 14).text() == '32.00'
     assert widget._selected_user == selected
-    # Displaying gross costs must not rewrite cached model amounts for later use.
+    # สลับวิธีแสดงราคาแล้ว ค่าใช้จ่ายยังเป็นของเครื่องพิมพ์
     assert widget._public_user_rows is public_rows
     for row in public_rows:
-        for slot, values in row['by_slot'].items():
-            assert (values['cost'], values['net_cost'], values['gross_cost']) == (64.0, 64.0, 80.0 + slot * 16)
+        for values in row['by_slot'].values():
+            assert not values['cost_available']
+            assert (values['cost'], values['net_cost'], values['gross_cost']) == (0, 0, 0)
