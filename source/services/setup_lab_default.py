@@ -22,4 +22,6 @@ def candidate(entry: Mapping, environ: Mapping[str, str]) -> str:
         or not re.search(r"\bbizhub\s+C450i\b", str(entry.get("model") or ""), re.IGNORECASE)
     ):
         return ""
-    return environ.get("KOMI_SETUP_LAB_FACTORY_PASSWORD", "")
+    # Use the public default only after the enrolled device is verified.
+    # An explicitly empty value disables it.
+    return environ.get("KOMI_SETUP_LAB_FACTORY_PASSWORD", "1234567812345678")
