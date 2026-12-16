@@ -1,7 +1,7 @@
 import hashlib
 import json
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -93,6 +93,20 @@ def test_standalone_drop_and_conflict():
 def test_interval_is_not_a_daily_claim():
     values = {datetime(2026, 12, 16, t, tzinfo=UTC): n for t, n in [(8, 1), (9, 0), (10, 1)]}
     assert "(+1)" in interval_note(values, date(2026, 12, 16), UTC)
+
+
+@pytest.mark.parametrize("offset", [7, 0, -5])
+def test_account_interval_uses_source_midnight(offset):
+    # ใช้เขตเวลาของประวัติร่วมตัดวัน แม้เครื่องที่อ่านและเครื่องที่เปิดรายงานอยู่คนละเขตเวลา
+    zone = timezone(timedelta(hours=offset))
+    midnight = datetime(2026, 9, 1, tzinfo=zone)
+    values = {
+        (midnight - timedelta(minutes=1)).astimezone(UTC): 3,
+        midnight.astimezone(UTC): 8,
+        (midnight + timedelta(minutes=1)).astimezone(timezone(timedelta(hours=9))): 9,
+    }
+    assert interval_note(values, date(2026, 8, 31), zone) is None
+    assert "(+1)" in interval_note(values, midnight.date(), zone)
 
 
 def grouped_day(*, account_drop=False, printer_drop=False):

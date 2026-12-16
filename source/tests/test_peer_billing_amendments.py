@@ -8,6 +8,7 @@ import pytest
 
 from database import get_db_path
 from services.peer_billing_amendments import PeerBillingAmendments
+from services.side_by_side import require_owned_database
 from test_billing_web_amendment import setup, confirm, event
 
 
@@ -27,6 +28,8 @@ def fixture_ledger_edit(conn, sql):
 
 def clone(tmp_path, name):
     target = tmp_path / (name + '.sqlite3')
+    # ให้โปรแกรมสร้างฐานทดสอบปลายทางก่อนสำเนาข้อมูล เพื่อเปิดซ้ำโดยผ่านการตรวจเจ้าของฐานตามปกติ
+    require_owned_database(target, create=True)
     with closing(sqlite3.connect(get_db_path())) as src, closing(sqlite3.connect(target)) as dest:
         src.backup(dest)
     # Local database row IDs are deliberately different across computers.

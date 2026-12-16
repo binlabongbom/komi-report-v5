@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 
 import pytest
@@ -76,6 +77,26 @@ def test_invalid_web_receipt_keeps_queue_but_other_work_can_finish(certificates,
     assert result.errors == (('web', 'invalid_data'),)
     assert WebObservationStore().pending('B')
     assert peer().pending('B') is None
+
+    # ปลายทางบันทึกข้อมูลแล้ว แต่ต้นทางไม่ได้ใบตอบรับที่ถูกต้อง
+    # เมื่อเชื่อมต่อใหม่ต้องส่งซ้ำได้ โดยไม่เพิ่มรายการในรายงานหรือยอดในบัญชี
+    def snapshot():
+        with closing(sqlite3.connect(b)) as conn:
+            return (
+                conn.execute('SELECT event_id FROM web_observations ORDER BY event_id').fetchall(),
+                conn.execute('SELECT epoch_id,event_id FROM shared_report_events ORDER BY 1,2').fetchall(),
+                conn.execute('SELECT id,net_cents FROM billing_ledger ORDER BY id').fetchall(),
+            )
+
+    before = snapshot()
+    assert all(before)
+    with server(certificates, receiver) as url:
+        retry = session(database.get_db_path(), client(certificates, url))
+        delivered = retry.run()
+        assert delivered.status == 'complete' and delivered.sent > 0
+        assert not WebObservationStore().pending('B')
+        assert retry.run().sent == 0
+    assert snapshot() == before
 
 
 def test_revocation_rolls_back_whole_web_delivery(tmp_path):
