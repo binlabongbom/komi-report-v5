@@ -13,13 +13,13 @@ from PyQt6.QtCore import QTime
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog, QLabel, QWidget
 
 import database
-from ui.settings import fleet as fleet_page
 from i18n import apply_language, set_language
 from pages import PageSettings
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.sync_schedule import default_schedule_windows, load_schedule_windows
 from services.web_access import ACCESS_HASH_KEY, verify_web_access_code
 from services.web_service import WebServiceStatus
+from ui.settings import fleet as fleet_page
 from v5_pages import PageFleetSettings, PageSettingsV5, WebAccessCodeDialog
 
 
@@ -203,6 +203,7 @@ def test_shared_billing_rejects_edit_made_while_confirmation_is_open(tmp_path, m
 
 def test_shared_confirmation_shows_before_after_and_defaults_to_cancel(tmp_path):
     from PyQt6.QtWidgets import QDialogButtonBox
+
     from services.shared_settings import SharedSettingsService
     from ui.shared_settings_confirmation import SharedSettingsConfirmation
     original = _database(tmp_path)
@@ -631,6 +632,17 @@ def test_settings_tools_do_not_request_password(tmp_path):
         database.set_db_path(original)
 
 
+def _wait_for_registration_card(page):
+    from PyQt6.QtTest import QTest
+
+    # การอ่านสถานะในหน้าตั้งค่าทำงานเบื้องหลัง รอให้การ์ดพร้อมก่อนทดสอบปุ่ม
+    for _ in range(200):
+        if page.registration_summary.isEnabled():
+            return
+        QTest.qWait(10)
+    assert page.registration_summary.isEnabled()
+
+
 def test_settings_shows_simple_registration_status_and_manual_retry(tmp_path):
     app = QApplication.instance() or QApplication([])
     original = _database(tmp_path)
@@ -642,7 +654,7 @@ def test_settings_shows_simple_registration_status_and_manual_retry(tmp_path):
     try:
         page = PageFleetSettings(registration_runtime=runtime)
         page.show()
-        app.processEvents()
+        _wait_for_registration_card(page)
 
         assert "กำลังลองใหม่" in page.registration_summary.text()
         assert page.registration_retry_button.isVisible()
@@ -672,8 +684,8 @@ def test_registration_settings_copy_switches_to_english(tmp_path):
         app.processEvents()
 
         assert page.registration_privacy_button.text() == "View data sent"
-        assert page.registration_summary.text().startswith("Not configured")
-        assert "does not claim a printer fault" in page.registration_summary.text()
+        # ข้อความสั้นบอกสถานะของโปรแกรมโดยไม่ระบุว่าเครื่องพิมพ์ขัดข้อง
+        assert page.registration_summary.text() == "Not configured"
         assert page.registration_summary.accessibleName() == "Application registration status"
         page.close()
         app.processEvents()
@@ -689,7 +701,7 @@ def test_settings_can_accept_current_privacy_notice_and_requeue(tmp_path):
     try:
         page = PageFleetSettings(registration_runtime=runtime)
         page.show()
-        app.processEvents()
+        _wait_for_registration_card(page)
 
         assert page.registration_notice_accept.isEnabled()
         page.registration_notice_accept.click()
@@ -712,7 +724,7 @@ def test_settings_routes_local_enqueue_failure_back_to_setup(tmp_path):
     try:
         page = PageFleetSettings(registration_runtime=runtime)
         page.show()
-        app.processEvents()
+        _wait_for_registration_card(page)
 
         assert "ต้องตรวจสอบ" in page.registration_summary.text()
         assert page.registration_retry_button.text() == "ลองส่งอีกครั้ง"

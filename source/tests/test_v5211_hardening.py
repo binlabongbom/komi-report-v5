@@ -1,5 +1,6 @@
 """No live Host traffic, OS credentials or customer databases in this suite."""
 from __future__ import annotations
+
 import errno
 import json
 import socket
@@ -8,15 +9,19 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import URLError
+
 import pytest
 
 from services import build_edition
 from services import peer_sync_authorization as peer
 from services.registration_errors import (
-    SUPPORT_CODES, RegistrationNetworkError, classify_network_error,
-    error_message, safe_support_code,
+    SUPPORT_CODES,
+    RegistrationNetworkError,
+    classify_network_error,
+    error_message,
+    safe_support_code,
 )
-from services.v5_2_client import V52ContractClient, V52NetworkError, V52RuntimeConfig, UrllibV52Transport
+from services.v5_2_client import UrllibV52Transport, V52ContractClient, V52NetworkError, V52RuntimeConfig
 from services.v5_2_outbox import request_fingerprint
 from services.v5_2_runtime import V52RuntimeCoordinator, V52RuntimeProcessor
 from services.v5_2_runtime_state import V52RuntimeStateRepository
@@ -99,7 +104,7 @@ def test_edition_cannot_be_changed_by_environment(monkeypatch):
 @pytest.fixture
 def peer_state(tmp_path, monkeypatch):
     path = tmp_path / "authorization.json"
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(path))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(path))
     return path
 
 
@@ -162,6 +167,7 @@ def _wizard(snapshot):
         registration_runtime=SimpleNamespace(snapshot=lambda: snapshot),
         _registration_deadline=datetime.now().astimezone() - timedelta(seconds=30),
         registration_result_copy=SimpleNamespace(setText=Mock()),
+        registration_offline_button=SimpleNamespace(setVisible=Mock()),
         _registration_succeeded=Mock(), _show_registration_failure=Mock(),
     )
 

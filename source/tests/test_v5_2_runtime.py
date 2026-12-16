@@ -573,7 +573,7 @@ def test_offline_mode_stops_scheduler_and_meter_signal_never_queues_telemetry():
     coordinator.stop()
 
 
-def test_air_gapped_build_enables_local_collection_without_license(monkeypatch):
+def test_offline_build_requires_a_verified_license_for_collection(monkeypatch):
     import services.build_edition as build_edition
 
     _application = QCoreApplication.instance() or QCoreApplication([])
@@ -589,14 +589,15 @@ def test_air_gapped_build_enables_local_collection_without_license(monkeypatch):
         random_unit=lambda: 0.5,
     )
 
-    assert coordinator.usage_eligibility() == (True, "offline_edition")
+    assert coordinator.usage_eligibility() == (False, "offline_license_required")
     coordinator.start()
+    assert coordinator.usage_eligibility() == (False, "offline_license_required")
     assert coordinator.timer.isActive() is False
     assert coordinator.processor.client is None
     coordinator.stop()
 
 
-def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path):
+def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path, monkeypatch):
     state = _configured("offline")
     vault = SessionRegistrationSecretStore()
     coordinator = V52RuntimeCoordinator(
@@ -635,9 +636,14 @@ def test_verified_offline_import_exposes_only_expiry_and_bound_devices(tmp_path)
     license_path = tmp_path / "runtime.komilicense"
     license_path.write_text(json.dumps(license_payload), encoding="utf-8")
 
-    coordinator.import_offline_license(
-        license_path, {"host-test-kid": host.public_key_base64url}
-    )
+    # ทดสอบด้วยผู้ลงนามจำลองเท่านั้น คีย์ที่ผู้เรียกส่งมาเองต้องไม่เพิ่มสิทธิ์
+    keys = {"host-test-kid": host.public_key_base64url}
+    monkeypatch.setattr("services.v5_2_runtime.issuer_keys", lambda: {})
+    with pytest.raises(ValueError, match="offline license kid is unknown"):
+        coordinator.import_offline_license(license_path, keys)
+    assert not coordinator.usage_eligibility()[0]
+    monkeypatch.setattr("services.v5_2_runtime.issuer_keys", lambda: keys)
+    coordinator.import_offline_license(license_path, keys)
     snapshot = coordinator.snapshot()
     assert snapshot["mode"] == "offline"
     assert snapshot["status"] == "offline_license"
