@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import re
 import socket
@@ -14,7 +13,9 @@ from http.cookiejar import Cookie, CookieJar
 from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPCookieProcessor, HTTPSHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+from services.printer_certificate import PrinterRedirectHandler, printer_handler
 
 from .credential_store import AdminCredential
 from .device_profiles import TlsCompatibility
@@ -266,7 +267,9 @@ class ReadOnlyWebConnectionSession:
             )
         self.opener = build_opener(
             HTTPCookieProcessor(self.cookies),
-            HTTPSHandler(context=self.ssl_context),
+            PrinterRedirectHandler(),
+            printer_handler(host, self.ssl_context, mode=self.tls_policy.mode,
+                            fingerprint=self.tls_policy.fingerprint_sha256),
         )
 
     def get(self, path: str, *, expect_json: bool = True) -> dict[str, object]:
@@ -464,18 +467,6 @@ class ReadOnlyWebConnectionSession:
         request = Request(f"{self.base_url}/{path}", data=data, headers=headers, method=method)
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
-                if self.scheme == "https" and self.tls_policy.mode == "fingerprint":
-                    socket_object = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
-                    certificate_der = (
-                        socket_object.getpeercert(binary_form=True) if socket_object is not None else None
-                    )
-                    actual = hashlib.sha256(certificate_der or b"").hexdigest()
-                    if not certificate_der or not hmac.compare_digest(
-                        actual, self.tls_policy.fingerprint_sha256
-                    ):
-                        error = WebConnectionCertificateError("Web Connection certificate fingerprint ไม่ตรงค่าที่ pin ไว้")
-                        error.diagnostic_code = 'certificate_pin'
-                        raise error
                 return response.read()
         except HTTPError as err:
             if err.code == 404:

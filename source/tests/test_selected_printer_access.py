@@ -302,7 +302,13 @@ def test_company_factory_one_approved_device_without_typing(wizard, monkeypatch,
     assert "fixture-only" not in repr((wizard.results, log.call_args_list))
     if route == "rejected":
         assert not row["password"] and row["result"]["credential_required"]
-        assert _open(wizard).factory is None
+        manual = wizard._access_prompt
+        assert manual is not None and manual.isVisible() and manual.manual_retry
+        assert manual.factory is None and not manual.shared.text() and not manual.verify.isEnabled()
+        assert row["skip_restore"] and not wizard._secondary_auto_review
+        manual.verify.click()
+        manual.reject()
+        assert wizard._access_prompt is None
         admin.assert_called_once()
     else:
         assert row["password"] == "fixture-only" and row["result"]["web_ok"]
@@ -449,6 +455,91 @@ def test_all_selected_saved_accounts_skip_password_form(wizard):
     wizard._test_all.reset_mock()
     assert _open(wizard).factory is None
     wizard._test_all.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["enter", "cancel", "deselect", "replaced", "tls_change"])
+def test_retry_only_targets_rejected_row_and_never_resends_automatically(wizard, monkeypatch, action):
+    row = _setup_office(wizard, monkeypatch)
+    wizard._set_device_selected(0, True)
+    devices = wizard._configs()
+    other = wizard.discovered_devices[0]
+    old = dict(other)
+    device = next(d for d in devices if d.host == row["host"])
+    wizard._test_result(workers.DeviceTestResult(
+        generation=wizard._test_generation, host=device.host, slot=device.slot,
+        payload={"online": True, "account_supplied": True, "credential_required": True,
+                 "web_ok": False, "snmp_ok": True, "error": "Error Code: KOMI-AUTH-003"},
+        used_factory=True, connection_key=workers.device_test_key(device)))
+    wizard._test_finished()
+    dialog = wizard._access_prompt
+    assert dialog and dialog.manual_retry and dialog.factory is None
+    assert [t.host for t in dialog.targets] == [row["host"]]
+    assert not dialog.shared.text() and not dialog.verify.isEnabled()
+    assert not row["password"] and row["skip_restore"]
+    wizard._test_all.assert_not_called()
+    dialog.shared.setText("replacement-fixture")
+    if action == "deselect":
+        wizard._set_device_selected(2, False)
+    if action == "replaced":
+        row["serial"] = "CHANGED"
+    if action == "tls_change":
+        row.update(tls_mode="fingerprint", tls_fingerprint="1" * 64)
+    if action == "cancel":
+        dialog.reject()
+    else:
+        dialog.verify.click()
+    if action == "enter":
+        wizard._test_all.assert_called_once_with(only_host=row["host"])
+        assert row["password"] == "replacement-fixture"
+    else:
+        wizard._test_all.assert_not_called()
+        assert not row["password"]
+    assert other == old and not dialog.shared.text()
+
+
+@pytest.mark.parametrize("code, supplied, expect", [
+    ("KOMI-AUTH-003", True, True), ("KOMI-AUTH-002", True, True),
+    ("KOMI-AUTH-004", False, False), ("KOMI-AUTH-006", True, False),
+    ("KOMI-TLS-007", True, False), ("KOMI-TLS-008", True, False),
+])
+def test_rejection_requires_an_actual_authentication_failure(code, supplied, expect):
+    from ui.setup.printer_access import account_rejected
+    report = "Error Code: " + code
+    for outcome in (dict(credential_required=True, error=report),
+                    dict(web_auth_state="public_fallback", web_warnings=(report,))):
+        assert account_rejected(dict(snmp_ok=True, account_supplied=supplied, **outcome)) == expect
+
+
+def test_rejection_closes_progress_then_verifies_only_typed_replacement(wizard, monkeypatch):
+    from komi_snmp_profiler.connectors import WebCounterCollection
+    row = _setup_office(wizard, monkeypatch)
+    monkeypatch.setattr(wizard, "_test_all", SetupWizardV5._test_all.__get__(wizard))
+    monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=SimpleNamespace(
+        oid_values=(), total=42, serial=row["serial"], model=row["model"])))
+    monkeypatch.setattr(workers.pipeline_log, "append", Mock())
+    admin = Mock(side_effect=[
+        WebConnectionAuthenticationError("Rejected", diagnostic_code="auth_rejected"),
+        WebCounterCollection((WebCounterValue("counter.total.total", "Total", 42, "Total", "fixture"),),
+                             "fixture", WebAuthState.ADMIN),
+    ])
+    public = Mock(side_effect=WebConnectionAuthenticationError("Denied", diagnostic_code="admin_required"))
+    monkeypatch.setattr("komi_snmp_profiler.meter.WebConnectionCounterConnector.collect_result", public)
+    monkeypatch.setattr("komi_snmp_profiler.meter.AuthenticatedWebConnectionCounterConnector.collect_with_credential", admin)
+    original = _open(wizard)
+    original.factory.click()
+    _finish_verification(wizard, original)
+    manual = wizard._access_prompt
+    assert manual is not None and manual is not original and not original.isVisible()
+    assert manual.manual_retry and not manual.verify.isEnabled()
+    assert admin.call_count == 1 and not row["password"]
+    manual.shared.setText("new-fixture")
+    assert admin.call_count == 1
+    _finish_verification(wizard, manual)
+    assert admin.call_count == 2 and public.call_count == 1
+    assert row["result"]["web_ok"] and row["password"] == "new-fixture"
+    assert not manual.shared.text() and "new-fixture" not in repr(wizard.results)
+    manual.close_timer.stop()
+    manual.accept()
 
 
 def test_selected_row_never_applies_preset_to_other_printers(wizard, monkeypatch):

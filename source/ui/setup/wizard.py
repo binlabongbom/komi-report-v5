@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import DEFAULT_ADMIN_USERNAME, DEFAULT_BILLING_DAY, DEFAULT_WASTE_PCT, PACKAGE_VERSION
+from komi_version import BUILD_LABEL
 from database import copy_database_for_first_run, get_cfg, get_db_path, init_db, set_cfg, set_db_path
 from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, THAI, apply_language, get_language, set_language, tr, translate_text
 from komi_snmp_profiler.connectors import TlsPolicy
@@ -62,7 +63,9 @@ from ui.policy import OFFLINE_ACTIVATION_ENABLED, configure_emergency_button
 from ui.setup.appearance import style_wizard_combo
 from ui.setup.controls import WizardComboBox
 from ui.setup.legacy_import import LegacyHistoryImportDialog
-from ui.setup.printer_access import PrinterAccessDialog, PrinterTarget, factory_option, verification_passed
+from ui.setup.printer_access import (
+    PrinterAccessDialog, PrinterTarget, account_rejected, factory_option, verification_passed,
+)
 from ui.setup.steps.company import CompanyStep
 from ui.setup.steps.devices import DevicesStep
 from ui.setup.steps.meter import MeterReviewDevice, MeterStep
@@ -141,6 +144,7 @@ class SetupWizardV5(QDialog):
         self._secondary_auto_review = False
         self._lab_factory_attempted: set[str] = set()
         self._lab_factory_pending: str | None = None
+        self._password_retry_target: PrinterTarget | None = None
         self._setup_connectivity_thread: QThread | None = None
         self._setup_connectivity_worker: SetupConnectivityWorker | None = None
         self.pricing = PricingRepository()
@@ -180,7 +184,7 @@ class SetupWizardV5(QDialog):
         self._scan_thread: QThread | None = None
         self._worker: DeviceTestWorker | None = None
         self._scan_worker: NetworkDiscoveryWorker | None = None
-        self.setWindowTitle(f"ตั้งค่า KOMI Report V{PACKAGE_VERSION}")
+        self.setWindowTitle(f"ตั้งค่า KOMI Report V{BUILD_LABEL}")
         self.setMinimumSize(720, 520)
         self._build()
         self._load_existing()
@@ -2144,11 +2148,15 @@ class SetupWizardV5(QDialog):
         for entry, slot in zip(pending, available, strict=False):
             entry["slot"] = slot
 
-    def _confirm_printer_access(self) -> None:
-        """Only a user-initiated verification opens the password form."""
+    def _confirm_printer_access(self, *, retry: PrinterTarget | None = None) -> None:
+        """Ask for an explicit password when a selected printer rejected its account."""
         if self._thread is not None or self._scan_thread is not None or self._access_prompt is not None:
             return
-        selected = self._selected_entries()
+
+        def current_selection() -> list[dict]:
+            return [e for e in self._selected_entries() if retry is None or e["host"] == retry.host]
+
+        selected = current_selection()
         if not selected:
             return
         if len(selected) > 3 or len({entry["host"] for entry in selected}) != len(selected):
@@ -2158,13 +2166,15 @@ class SetupWizardV5(QDialog):
             )
             return
         targets = tuple(PrinterTarget.from_entry(entry) for entry in selected)
+        if retry is not None and (targets != (retry,) or retry.public_only or self.lab_mode):
+            return
         if self.lab_mode:
             self._test_all()
             return
-        if all(self._saved_setup_account(entry) and not entry.get("password") for entry in selected):
+        if retry is None and all(self._saved_setup_account(entry) and not entry.get("password") for entry in selected):
             self._test_all(allow_restore=True)
             return
-        if self.secondary_candidate is not None and len(targets) == 1:
+        if retry is None and self.secondary_candidate is not None and len(targets) == 1:
             target = targets[0]
             if not target.public_only and target.host not in self._lab_factory_attempted:
                 password = lab_factory_candidate(selected[0], environ)
@@ -2180,7 +2190,8 @@ class SetupWizardV5(QDialog):
                     selected[0].update(password="", credential_origin="")
                     self._lab_factory_pending = None
         public_only = all(target.public_only for target in targets)
-        prompt = PrinterAccessDialog(targets, self, offer_factory=self._offer_factory(selected[0]))
+        prompt = PrinterAccessDialog(targets, self, offer_factory=retry is None and self._offer_factory(selected[0]),
+                                     manual_retry=retry is not None)
         self._access_prompt = prompt
 
         def finished(result: int) -> None:
@@ -2189,6 +2200,10 @@ class SetupWizardV5(QDialog):
             self._access_prompt = None
             prompt.clear_fields()
             if result == int(QDialog.DialogCode.Accepted) and self.stack.currentIndex() == 1:
+                if (retry is not None and self.secondary_enrollment is not None and current_selection()
+                        and all(verification_passed(e["result"]) for e in self._selected_entries())):
+                    self._show_review_step()
+                    return
                 self._auto_advance_pending = True
                 QTimer.singleShot(0, self._auto_advance_after_successful_test)
 
@@ -2198,10 +2213,12 @@ class SetupWizardV5(QDialog):
             if prompt.reviewing:
                 prompt.reject()
                 if not public_only:
-                    self._confirm_printer_access()
+                    self._confirm_printer_access(retry=retry)
+                return
+            if retry is not None and not prompt.shared.text():
                 return
             try:
-                current = self._selected_entries()
+                current = current_selection()
                 if tuple(PrinterTarget.from_entry(entry) for entry in current) != targets:
                     prompt.reject()
                     self._show_wizard_message(
@@ -2226,7 +2243,9 @@ class SetupWizardV5(QDialog):
                         entry.update(password="", credential_origin="", skip_restore=True)
             finally:
                 prompt.clear_fields()
-            if public_only:
+            if retry is not None:
+                self._test_all(only_host=retry.host)
+            elif public_only:
                 self._test_all()
             else:
                 self._test_all(allow_restore=True)
@@ -2273,6 +2292,7 @@ class SetupWizardV5(QDialog):
             return
         self._auto_advance_pending = False
         self._test_generation += 1
+        self._password_retry_target = None
         generation = self._test_generation
         if only_host:
             slot = devices[0].slot
@@ -2365,7 +2385,8 @@ class SetupWizardV5(QDialog):
             )
         entry["tls_mode"] = payload.get("tls_mode") or entry.get("tls_mode", "system")
         entry["tls_fingerprint"] = payload.get("tls_fingerprint") or entry.get("tls_fingerprint", "")
-        if payload.get("identity_changed") or (
+        rejected = account_rejected(payload)
+        if rejected or payload.get("identity_changed") or (
             entry.get("credential_origin") in {"verification", "public_factory_default"}
             and (payload.get("public_only") or payload.get("credential_required")
                  or payload.get("web_auth_state") == "public_fallback")
@@ -2373,6 +2394,10 @@ class SetupWizardV5(QDialog):
             entry.update(password="", credential_origin="", remember_account=False, skip_restore=True)
         if payload.get("credential_required"):
             entry["skip_restore"] = True
+        if (rejected and not self.lab_mode and self._lab_factory_pending is None
+                and (report.used_factory or self._access_prompt is None)
+                and (report.used_factory or len(self._selected_entries()) == 1)):
+            self._password_retry_target = PrinterTarget.from_entry(entry)
         if payload.get("web_ok") and payload.get("web_auth_state") == "admin" and payload.get("serial"):
             if report.restored_account is not None:
                 entry.update(username=report.restored_account.username, password=report.restored_account.password,
@@ -2431,11 +2456,20 @@ class SetupWizardV5(QDialog):
             if (not verification_passed(entry["result"])
                     or entry["result"].get("web_auth_state") != "admin"):
                 entry.update(password="", credential_origin="", remember_account=False, skip_restore=True)
-                if entry["result"].get("credential_required") or entry["result"].get("web_auth_state") == "public_fallback":
-                    QTimer.singleShot(0, self._confirm_printer_access)
+                if entry["result"].get("credential_required") or account_rejected(entry["result"]):
+                    target = PrinterTarget.from_entry(entry)
+                    QTimer.singleShot(0, lambda: self._confirm_printer_access(retry=target))
                 return
+        retry, self._password_retry_target = self._password_retry_target, None
         if self._access_prompt is not None and self._access_prompt.checking:
-            self._access_prompt.finish_checks({e["host"]: e["result"] for e in self._selected_entries()})
+            previous = self._access_prompt
+            previous.finish_checks({e["host"]: e["result"] for e in self._selected_entries()})
+            if retry is None or not previous.reviewing:
+                return
+            previous.reject()
+        if retry is not None:
+            self._secondary_auto_review = False
+            self._confirm_printer_access(retry=retry)
             return
         try:
             self._configs()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from unittest.mock import Mock, sentinel
 
 import pytest
 
@@ -19,10 +20,7 @@ from komi_snmp_profiler.connectors import (
     WebConnectionTlsError,
     WebCounterCollection,
 )
-from komi_snmp_profiler.credential_store import (
-    PUBLIC_FACTORY_ADMIN_PASSWORDS,
-    AdminCredential,
-)
+from komi_snmp_profiler.credential_store import AdminCredential
 from komi_snmp_profiler.exporter import export_meter_csv, export_meter_json
 from komi_snmp_profiler.meter import MeterReader
 from komi_snmp_profiler.meter_export import (
@@ -520,24 +518,6 @@ class LegacyAdminConnector:
         return WebCounterCollection((value,), "web_connection_legacy_xml_admin", WebAuthState.ADMIN)
 
 
-class SecondFactoryPasswordLegacyAdminConnector(LegacyAdminConnector):
-    def __init__(self) -> None:
-        super().__init__()
-        self.passwords: list[str] = []
-
-    def collect_with_credential(
-        self,
-        host: str,
-        credential: AdminCredential,
-        *,
-        scheme: str = "https",
-    ) -> WebCounterCollection:
-        self.passwords.append(credential.password)
-        if credential.password != PUBLIC_FACTORY_ADMIN_PASSWORDS[1]:
-            raise WebConnectionAuthenticationError("rejected")
-        return super().collect_with_credential(host, credential, scheme=scheme)
-
-
 def test_meter_reader_falls_back_to_public_once_and_exports_no_credential(tmp_path) -> None:
     password = secrets.token_urlsafe(18)
     admin = FailingAdminConnector()
@@ -569,6 +549,34 @@ def test_meter_reader_preserves_rejected_admin_error_when_public_is_unavailable(
 
     with pytest.raises(WebConnectionAuthenticationError, match="rejected"):
         reader.read("10.0.0.5")
+
+
+@pytest.mark.parametrize("failure", [
+    WebConnectionSessionBusyError("session busy"),
+    WebConnectionCertificateError("certificate not trusted"),
+    WebConnectionTlsError("TLS handshake failed"),
+    WebConnectionError("counter read failed"),
+    WebConnectionAuthenticationError("rejected", diagnostic_code="password_rejected"),
+])
+def test_admin_failure_survives_public_admin_required(failure: WebConnectionError) -> None:
+    host = "192.0.2.10"
+    store = Mock(spec=MemoryStore)
+    store.load.return_value = sentinel.account
+    admin = Mock(spec=AuthenticatedWebConnectionCounterConnector)
+    admin.collect_with_credential.side_effect = failure
+    public = Mock(spec=WebConnectionCounterConnector)
+    public.collect_result.side_effect = WebConnectionAuthenticationError(
+        "Public access unavailable", diagnostic_code="admin_required"
+    )
+    reader = MeterReader(store, public_connector=public, admin_connector=admin)
+
+    with pytest.raises(WebConnectionError) as raised:
+        reader.read(host, model="bizhub C450i")
+
+    assert raised.value is failure
+    admin.collect_with_credential.assert_called_once_with(host, sentinel.account)
+    public.collect_result.assert_called_once_with(host)
+    store.save.assert_not_called()
 
 
 def test_meter_reader_does_not_retry_factory_passwords_after_customer_password_fails() -> None:
@@ -618,37 +626,39 @@ def test_meter_reader_routes_c458_to_bounded_admin_legacy_xml() -> None:
     assert admin.hosts == ["https://10.0.0.5"]
 
 
-def test_meter_reader_tries_two_public_factory_passwords_in_order_and_remembers_success() -> None:
+def test_meter_reader_remembers_only_the_explicitly_approved_account() -> None:
     store = MemoryStore(None)
-    admin = SecondFactoryPasswordLegacyAdminConnector()
+    admin = LegacyAdminConnector()
+    approved = AdminCredential(password=secrets.token_urlsafe(18))
     reader = MeterReader(
         store,
         legacy_public_connector=LegacyPublicConnector(),
         legacy_admin_connector=admin,
+        public_factory_credentials=(approved,),
     )
 
-    reading = reader.read("10.0.0.5", model="KONICA MINOLTA bizhub C458")
+    reading = reader.read("192.0.2.5", model="KONICA MINOLTA bizhub C458")
 
-    assert admin.passwords == list(PUBLIC_FACTORY_ADMIN_PASSWORDS)
+    assert admin.hosts == ["https://192.0.2.5"]
     assert reading.auth_state == WebAuthState.ADMIN
-    assert store.credential is not None
-    assert store.credential.password == PUBLIC_FACTORY_ADMIN_PASSWORDS[1]
+    assert store.credential is approved
 
 
-def test_meter_reader_requests_customer_password_after_both_public_factory_passwords_fail() -> None:
+@pytest.mark.parametrize("approved", [False, True])
+def test_meter_reader_requests_customer_password_without_implicit_retries(approved) -> None:
     admin = FailingAdminConnector()
+    store = MemoryStore(None)
     reader = MeterReader(
-        MemoryStore(None),
+        store,
         legacy_admin_connector=admin,
+        public_factory_credentials=(AdminCredential(password=secrets.token_urlsafe(18)),) if approved else None,
     )
 
-    with pytest.raises(
-        WebConnectionAuthenticationError,
-        match="รหัสเริ่มต้นของเครื่องทั้ง 2 แบบไม่ผ่าน",
-    ):
-        reader.read("10.0.0.5", model="KONICA MINOLTA bizhub C458")
-
-    assert admin.attempts == 2
+    with pytest.raises(WebConnectionAuthenticationError) as error:
+        reader.read("192.0.2.5", model="KONICA MINOLTA bizhub C458")
+    assert error.value.diagnostic_code == "admin_required"
+    assert store.credential is None
+    assert admin.attempts == int(approved)
 
 
 def test_public_connector_still_parses_existing_total_schema() -> None:

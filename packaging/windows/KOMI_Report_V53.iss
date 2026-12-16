@@ -2,13 +2,21 @@
 #define Executable Product + ".exe"
 #define Runtime BuildRoot + "\dist\" + Product
 
+#if Version == "5.3.6"
+  #define VersionLabel Version + "-fix2"
+  #define VersionRevision "2"
+#else
+  #define VersionLabel Version
+  #define VersionRevision "0"
+#endif
+
 [Setup]
 AppId={code:InstallIdentity}
 AppName={#Product}
-AppVersion={#Version}
+AppVersion={#VersionLabel}
 AppPublisher=KOMI Report
-VersionInfoVersion={#Version}.0
-VersionInfoProductVersion={#Version}.0
+VersionInfoVersion={#Version}.{#VersionRevision}
+VersionInfoProductVersion={#Version}.{#VersionRevision}
 VersionInfoProductName={#Product}
 DefaultDirName={code:DefaultLocation}
 DefaultGroupName={#Product}

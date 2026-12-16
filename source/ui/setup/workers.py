@@ -223,63 +223,35 @@ class DeviceTestWorker(QObject):
                 identity_changed = True
                 raise ValueError("Serial ของเครื่องพิมพ์เปลี่ยนไป กรุณายืนยันเครื่องอีกครั้งก่อนใช้บัญชี")
 
-            def read_with_policy(policy: TlsPolicy):
-                nonlocal account_supplied
-                store = SessionCredentialStore()
-                restored = None
-                if self.use_factory:
-                    restored = AdminCredential(password=setup_lab_default.PUBLIC_DEFAULT)
+            # Use only the configured trust policy. A certificate observed on a
+            # failed connection must never become the trusted pin for a retry.
+            store = SessionCredentialStore()
+            restored = None
+            if self.use_factory:
+                restored = AdminCredential(password=setup_lab_default.PUBLIC_DEFAULT)
+                store.save(web_host, restored)
+            elif device.password and not public_only:
+                store.save(web_host, AdminCredential(username=device.username, password=device.password))
+            elif web_port == 443 and snmp_port == 161:
+                restored = self._remembered_account(device, probe_result, tls_policy, profile)
+                if restored:
                     store.save(web_host, restored)
-                elif device.password and not public_only:
-                    store.save(web_host, AdminCredential(username=device.username, password=device.password))
-                elif web_port == 443 and snmp_port == 161:
-                    # Never reuse the system-trust credential on a certificate fallback.
-                    restored = self._remembered_account(device, probe_result, policy, profile)
-                    if restored:
-                        store.save(web_host, restored)
-                account_supplied |= restored is not None
-                reader = MeterReader(
-                    store,
-                    tls_policy=policy,
-                    allow_implicit_name_export=True,
-                    allow_subject_export_fallback=True,
-                )
-                try:
-                    result = reader.read(web_host, model=meter_model, web_protocol=device.web_protocol,
-                                         serial=probe_result.serial if probe_result is not None else "")
-                    if restored and result.auth_state == WebAuthState.ADMIN:
-                        self._restored.save(device.host, restored)
-                    return result
-                except Exception as error:
-                    error.diagnostic_profile = profile.profile_id
-                    error.diagnostic_protocol = profile.web_protocol.value
-                    raise
-
+            account_supplied |= restored is not None
+            reader = MeterReader(
+                store,
+                tls_policy=tls_policy,
+                allow_implicit_name_export=True,
+                allow_subject_export_fallback=True,
+            )
             try:
-                reading = read_with_policy(tls_policy)
-            except WebConnectionCertificateError:
-                if tls_policy.mode != "system" or self.use_factory:
-                    raise
-                compatibility_policy = replace(
-                    tls_policy,
-                    compatibility=profile.tls_compatibility,
-                )
-                tls_fingerprint = (
-                    server_certificate_fingerprint(web_host)
-                    if profile.profile_id == "generic"
-                    else server_certificate_fingerprint(
-                        web_host,
-                        tls_policy=compatibility_policy,
-                    )
-                )
-                tls_mode = "fingerprint"
-                reading = read_with_policy(
-                    TlsPolicy(
-                        mode="fingerprint",
-                        fingerprint_sha256=tls_fingerprint,
-                        compatibility=profile.tls_compatibility,
-                    )
-                )
+                reading = reader.read(web_host, model=meter_model, web_protocol=device.web_protocol,
+                                      serial=probe_result.serial if probe_result is not None else "")
+            except Exception as error:
+                error.diagnostic_profile = profile.profile_id
+                error.diagnostic_protocol = profile.web_protocol.value
+                raise
+            if restored and reading.auth_state == WebAuthState.ADMIN:
+                self._restored.save(device.host, restored)
 
             # Virtual printer endpoints use a separate Web port. Bind verified
             # evidence to the configured device host, keeping unexpected hosts

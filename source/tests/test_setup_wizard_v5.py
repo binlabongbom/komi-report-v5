@@ -1153,117 +1153,74 @@ def test_setup_wizard_selects_scanned_rows_without_a_default_password(tmp_path):
         database.set_db_path(original_path)
 
 
-def test_device_test_worker_pins_first_self_signed_certificate(monkeypatch) -> None:
-    fingerprint = "ab" * 32
-    policies: list[str] = []
+@pytest.mark.parametrize("model,has_account", [
+    ("bizhub C450i", False),
+    ("bizhub C450i", True),
+    ("bizhub C458", True),
+])
+def test_device_test_worker_rejects_unknown_issuer_without_learning_a_pin(
+    monkeypatch, model, has_account,
+) -> None:
+    import ssl
+    from unittest.mock import Mock
 
-    monkeypatch.setattr(
-        "ui.setup.workers.SnmpTotalProbe.read",
-        lambda _probe, _host: SimpleNamespace(
-            model="KONICA MINOLTA bizhub C450i",
-            serial="SERIAL-1",
-            total=100,
-            total_oid="1.2.3",
-            oid_values=(("1.2.3", "100"),),
-        ),
-    )
-    monkeypatch.setattr(
-        "ui.setup.workers.server_certificate_fingerprint",
-        lambda _host: fingerprint,
-    )
+    from ui.setup import workers
 
-    def read(_reader, host: str):
-        policy = _reader.public_connector.tls_policy
-        policies.append(policy.mode)
-        if policy.mode == "system":
-            raise WebConnectionCertificateError("self-signed")
-        assert policy.fingerprint_sha256 == fingerprint
-        counter = WebCounterValue("counter.total.total", "Total", 100, "Total", "test")
-        return MeterReading.create(
-            host,
-            [counter],
-            "web_connection_admin_read_only",
-            WebAuthState.ADMIN,
-        )
+    probe = SimpleNamespace(model=model, serial="SERIAL-1", total=100, oid_values=())
+    monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
+    monkeypatch.setattr(workers.pipeline_log, "append", Mock())
+    lookup = Mock(return_value="ab" * 32)
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup)
+    policies = []
 
-    monkeypatch.setattr("ui.setup.workers.MeterReader.read", read)
-    result = DeviceTestWorker(
-        [
-            DeviceConfig(
-                0,
-                "MFP 1",
-                "192.0.2.10",
-                password=secrets.token_urlsafe(18),
-            )
-        ]
-    )._test(
-        DeviceConfig(
-            0,
-            "MFP 1",
-            "192.0.2.10",
-            password=secrets.token_urlsafe(18),
-        )
-    )
+    def untrusted(connector, host, *args, **kwargs):
+        policies.append(connector.tls_policy.mode)
+        cause = ssl.SSLCertVerificationError("self-signed certificate")
+        cause.verify_code = 18
+        raise WebConnectionCertificateError("untrusted") from cause
 
-    assert policies == ["system", "fingerprint"]
-    assert result["web_ok"] is True
-    assert result["tls_mode"] == "fingerprint"
-    assert result["tls_fingerprint"] == fingerprint
-    assert result["web_auth_state"] == "admin"
-    assert result["meter_reading"].host == "192.0.2.10"
-    assert result["meter_reading"].counters[0].count == 100
-
-
-def test_device_test_worker_passes_pinned_policy_to_legacy_admin_connector(monkeypatch) -> None:
-    fingerprint = "cd" * 32
-    policies: list[tuple[str, str]] = []
-
-    monkeypatch.setattr(
-        "ui.setup.workers.SnmpTotalProbe.read",
-        lambda _probe, _host: SimpleNamespace(
-            model="KONICA MINOLTA bizhub C458",
-            serial="C458-SERIAL",
-            total=27_467,
-            total_oid="1.2.3",
-            oid_values=(("1.2.3", "27467"),),
-        ),
-    )
-    monkeypatch.setattr(
-        "ui.setup.workers.server_certificate_fingerprint",
-        lambda _host, **_kwargs: fingerprint,
-    )
-
-    def read(reader, host: str, *, model: str = ""):
-        policy = reader.legacy_admin_connector.tls_policy
-        policies.append((policy.mode, policy.compatibility.value))
-        assert model.endswith("bizhub C458")
-        if policy.mode == "system":
-            raise WebConnectionCertificateError("self-signed")
-        assert policy.fingerprint_sha256 == fingerprint
-        counter = WebCounterValue("counter.total.total", "Total", 27_467, "Total", "test")
-        return MeterReading.create(
-            host,
-            [counter],
-            "web_connection_legacy_xml_admin",
-            WebAuthState.ADMIN,
-        )
-
-    monkeypatch.setattr("ui.setup.workers.MeterReader.read", read)
-    device = DeviceConfig(
-        0,
-        "bizhub C458",
-        "192.0.2.7",
-        password=secrets.token_urlsafe(18),
-        model="KONICA MINOLTA bizhub C458",
-    )
-
+    # Keep the real MeterReader.read dispatch for both modern and legacy profiles.
+    monkeypatch.setattr("komi_snmp_profiler.meter.WebConnectionCounterConnector.collect_result", untrusted)
+    monkeypatch.setattr("komi_snmp_profiler.meter.AuthenticatedWebConnectionCounterConnector.collect_with_credential", untrusted)
+    monkeypatch.setattr("komi_snmp_profiler.meter.LegacyAuthenticatedWebConnectionCounterConnector.collect_with_credential", untrusted)
+    device = DeviceConfig(0, "MFP", "192.0.2.10", model=model, serial=probe.serial,
+                          password="fixture" if has_account else "")
     result = DeviceTestWorker([device])._test(device)
+    lookup.assert_not_called()
+    assert policies and set(policies) == {"system"}
+    assert result["snmp_ok"] and not result["web_ok"] and not result["credential_required"]
+    assert result["tls_mode"] == "system" and result["tls_fingerprint"] == ""
+    assert "KOMI-TLS-007" in result["error"]
 
-    assert policies == [("system", "tls11_legacy"), ("fingerprint", "tls11_legacy")]
-    assert result["web_ok"] is True
-    assert result["tls_mode"] == "fingerprint"
-    assert result["tls_fingerprint"] == fingerprint
-    assert result["web_auth_state"] == "admin"
+
+def test_device_test_worker_keeps_preconfigured_pin_for_legacy_admin_connector(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from komi_snmp_profiler.connectors import WebCounterCollection
+    from ui.setup import workers
+
+    probe = SimpleNamespace(model="KONICA MINOLTA bizhub C458", serial="C458-SERIAL", total=100, oid_values=())
+    monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
+    monkeypatch.setattr(workers.pipeline_log, "append", Mock())
+    lookup = Mock()
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", lookup)
+    policies = []
+
+    def collect(connector, host, account, *, scheme):
+        policies.append(connector.tls_policy)
+        counter = WebCounterValue("counter.total.total", "Total", 100, "Total", "test")
+        return WebCounterCollection((counter,), "fixture", WebAuthState.ADMIN)
+
+    monkeypatch.setattr("komi_snmp_profiler.meter.LegacyAuthenticatedWebConnectionCounterConnector.collect_with_credential", collect)
+    device = DeviceConfig(0, "MFP", "192.0.2.7", model=probe.model, serial=probe.serial,
+                          tls_mode="fingerprint", tls_fingerprint="cd" * 32, password="fixture")
+    result = DeviceTestWorker([device])._test(device)
+    lookup.assert_not_called()
+    assert len(policies) == 1
+    assert policies[0].mode == "fingerprint"
+    assert policies[0].fingerprint_sha256 == device.tls_fingerprint
+    assert policies[0].compatibility.value == "tls11_legacy"
+    assert result["web_ok"] and result["web_auth_state"] == "admin"
 
 
 def test_device_test_worker_does_not_request_customer_password_for_tls_failure(monkeypatch) -> None:

@@ -211,7 +211,9 @@ class MeterReader:
             result = public_connector.collect_result(host)
         except WebConnectionAuthenticationError:
             if credential is not None:
-                if isinstance(admin_failure, WebConnectionAuthenticationError):
+                # Public access being disabled does not explain why the
+                # administrator read failed. Keep its original diagnostic.
+                if admin_failure is not None:
                     raise admin_failure from None
                 raise
             result = self._read_with_public_factory_credentials(

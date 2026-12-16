@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$NodeExe,
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$Output,
+    [string]$PrinterCertificates,
     [string]$IssuerPublicKeys = $env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_FILE,
     [string]$Compiler = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 )
@@ -34,7 +35,15 @@ if ($IssuerPublicKeys) {
 } else {
     Write-Warning 'Online registration only. No public issuer verification keys were supplied.'
 }
-& $Python -m PyInstaller @issuerOptions --noconfirm --name 'KOMI Report V5.3' --onedir --windowed --noupx @(
+$printerOptions = @()
+if ($PrinterCertificates) {
+    $printerHook = Join-Path $BuildRoot 'komi_printer_trust.py'
+    & $Python -I -B "$PSScriptRoot\stage_printer_trust.py" --certificates $PrinterCertificates --hook $printerHook
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid printer certificate bundle' }
+    $printerOptions += @('--runtime-hook', $printerHook)
+    Write-Warning 'Company-specific build with printer certificates. Keep this installer private.'
+}
+& $Python -m PyInstaller @issuerOptions @printerOptions --noconfirm --name 'KOMI Report V5.3' --onedir --windowed --noupx @(
     '--icon', "$source\Logo.ico",
     '--add-data', "$source/logo.png:.", '--add-data', "$source/Logo.ico:.",
     '--add-data', "$source/tools/default_profiles.json:tools",

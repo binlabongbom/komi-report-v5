@@ -35,6 +35,8 @@ class PrinterTarget:
     protocol: str
     public_only: bool
     keep_existing: bool
+    tls_mode: str = "system"
+    tls_fingerprint: str = ""
 
     @classmethod
     def from_entry(cls, entry: dict) -> PrinterTarget:
@@ -44,7 +46,8 @@ class PrinterTarget:
         public = (profile.web_protocol == WebMeterProtocol.LEGACY_XML_PUBLIC or profile.web_scheme != "https"
                   or entry.get("tls_mode") == "insecure" or bool(entry.get("is_virtual")))
         return cls(entry["host"], entry.get("serial") or "", entry["name"], model, protocol, public,
-                   bool(entry.get("password")) and not entry["result"].get("credential_required"))
+                   bool(entry.get("password")) and not entry["result"].get("credential_required"),
+                   entry.get("tls_mode", "system"), entry.get("tls_fingerprint", ""))
 
 
 def _password_field(name: str, hint: str) -> QLineEdit:
@@ -61,6 +64,21 @@ def verification_passed(result: dict) -> bool:
                 and result.get("web_auth_state") != "public_fallback")
 
 
+def account_rejected(result: dict) -> bool:
+    """Do not ask for another password on transport, policy or public access failures."""
+    if (not result.get("account_supplied") or not result.get("snmp_ok")
+            or result.get("identity_changed") or result.get("session_busy") or result.get("public_only")):
+        return False
+    if result.get("credential_required"):
+        reports = (result.get("error") or "",)
+    elif result.get("web_auth_state") == "public_fallback":
+        reports = result.get("web_warnings") or ()
+    else:
+        return False
+    return any(diagnose(str(report).rpartition("\n\nKOMI Diagnostic v1\n")[-1]).code
+               in {"password_rejected", "auth_rejected"} for report in reports)
+
+
 def factory_option(password: QLineEdit, remember: QCheckBox) -> QCheckBox:
     """The operator explicitly chooses the preset, never place it in an editor."""
     option = QCheckBox(tr("ใช้รหัสโรงงาน", "Use factory password"))
@@ -75,9 +93,11 @@ def factory_option(password: QLineEdit, remember: QCheckBox) -> QCheckBox:
 class PrinterAccessDialog(QDialog):
     """Existing account values are never copied into the shared editor."""
 
-    def __init__(self, targets: tuple[PrinterTarget, ...], parent: QWidget, *, offer_factory: bool = False) -> None:
+    def __init__(self, targets: tuple[PrinterTarget, ...], parent: QWidget, *, offer_factory: bool = False,
+                 manual_retry: bool = False) -> None:
         super().__init__(parent)
         self.targets = targets
+        self.manual_retry = manual_retry
         self.setWindowTitle(tr("ตรวจสอบเครื่องที่เลือก", "Verify selected printers"))
         self.setMinimumWidth(510)
         self.resize(570, 1)
@@ -85,6 +105,8 @@ class PrinterAccessDialog(QDialog):
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
         title = QLabel(tr("รหัสผ่านเครื่องพิมพ์", "Printer password"))
+        if manual_retry:
+            title.setText(tr("เครื่องพิมพ์ปฏิเสธการเข้าสู่ระบบ", "Printer sign-in failed"))
         self.title = title
         self.checking = False
         self.reviewing = False
@@ -172,7 +194,7 @@ class PrinterAccessDialog(QDialog):
                                      "Remember accounts on this computer for future setup"))
         self.remember.setToolTip(tr("จำเฉพาะบัญชีที่กรอกและตรวจสอบสำเร็จในครั้งนี้",
                                     "Only newly entered accounts verified successfully will be saved."))
-        self.factory = factory_option(self.shared, self.remember) if offer_factory else None
+        self.factory = factory_option(self.shared, self.remember) if offer_factory and not manual_retry else None
         if self.factory is not None:
             layout.addWidget(self.factory)
             self.factory.toggled.connect(self._refresh)
@@ -277,6 +299,12 @@ class PrinterAccessDialog(QDialog):
         return not (self.single or self.replace_existing.isChecked())
 
     def _refresh(self) -> None:
+        if self.manual_retry:
+            self.verify.setEnabled(bool(self.shared.text()))
+            self.hint.setText(tr("กรอกรหัส Administrator ของเครื่องนี้ แล้วกดตรวจสอบ",
+                                 "Enter the administrator password for this printer, then select Verify."))
+            self.status[self.targets[0].host].setText(tr("รอรหัสผ่าน", "Password required"))
+            return
         if self.factory is not None and self.factory.isChecked():
             self.hint.setText(tr("กดตรวจสอบเพื่อใช้รหัสโรงงานกับเครื่องนี้", "Verify to use the factory password for this printer."))
             self.status[self.targets[0].host].setText(tr("รหัสโรงงาน", "Factory password"))
