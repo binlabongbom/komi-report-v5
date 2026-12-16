@@ -61,10 +61,21 @@ def verification_passed(result: dict) -> bool:
                 and result.get("web_auth_state") != "public_fallback")
 
 
+def factory_option(password: QLineEdit, remember: QCheckBox) -> QCheckBox:
+    """The operator explicitly chooses the preset, never place it in an editor."""
+    option = QCheckBox(tr("ใช้รหัสโรงงาน", "Use factory password"))
+    option.setObjectName("use_factory_password")
+    option.setEnabled(not password.text())
+    password.textChanged.connect(lambda value: option.setEnabled(not value))
+    option.toggled.connect(password.setDisabled)
+    option.toggled.connect(remember.setDisabled)
+    return option
+
+
 class PrinterAccessDialog(QDialog):
     """Existing account values are never copied into the shared editor."""
 
-    def __init__(self, targets: tuple[PrinterTarget, ...], parent: QWidget) -> None:
+    def __init__(self, targets: tuple[PrinterTarget, ...], parent: QWidget, *, offer_factory: bool = False) -> None:
         super().__init__(parent)
         self.targets = targets
         self.setWindowTitle(tr("ตรวจสอบเครื่องที่เลือก", "Verify selected printers"))
@@ -161,6 +172,10 @@ class PrinterAccessDialog(QDialog):
                                      "Remember accounts on this computer for future setup"))
         self.remember.setToolTip(tr("จำเฉพาะบัญชีที่กรอกและตรวจสอบสำเร็จในครั้งนี้",
                                     "Only newly entered accounts verified successfully will be saved."))
+        self.factory = factory_option(self.shared, self.remember) if offer_factory else None
+        if self.factory is not None:
+            layout.addWidget(self.factory)
+            self.factory.toggled.connect(self._refresh)
         layout.addWidget(self.remember)
         actions = QHBoxLayout()
         actions.addStretch()
@@ -185,6 +200,8 @@ class PrinterAccessDialog(QDialog):
 
     def begin_checks(self) -> None:
         self.checking = True
+        if self.factory is not None:
+            self.factory.hide()
         self.title.setText(tr("กำลังตรวจสอบเครื่องพิมพ์", "Checking printers"))
         self.hint.setText(tr("กำลังอ่านมิเตอร์ผ่าน SNMP และ Web", "Reading SNMP and Web meters"))
         for widget in (self.shared, self.separate, self.replace_existing, self.remember,
@@ -260,6 +277,10 @@ class PrinterAccessDialog(QDialog):
         return not (self.single or self.replace_existing.isChecked())
 
     def _refresh(self) -> None:
+        if self.factory is not None and self.factory.isChecked():
+            self.hint.setText(tr("กดตรวจสอบเพื่อใช้รหัสโรงงานกับเครื่องนี้", "Verify to use the factory password for this printer."))
+            self.status[self.targets[0].host].setText(tr("รหัสโรงงาน", "Factory password"))
+            return
         uses_shared = False
         for target in self.targets:
             field = self.individual.get(target.host)

@@ -32,8 +32,13 @@ from komi_snmp_profiler.models import WebAuthState
 from services.device_config import DeviceConfig
 from services.pipeline_log import pipeline_log
 from services.secondary_setup import SecondaryPeerCandidate, SecondaryPeerClient
+from services import setup_lab_default
 from services.setup_connectivity import SetupConnectivityReport, check_setup_connectivity
 from services.snmp_probe import SnmpTotalProbe
+
+
+def is_konica_minolta(model: str) -> bool:
+    return any(token in (model or "").casefold() for token in ("konica", "minolta", "bizhub"))
 
 
 def device_test_key(device: DeviceConfig) -> str:
@@ -62,6 +67,7 @@ class DeviceTestResult:
     payload: dict
     connection_key: str = ""
     restored_account: AdminCredential | None = field(default=None, repr=False, compare=False)
+    used_factory: bool = False
 
 
 class DeviceTestWorker(QObject):
@@ -79,6 +85,7 @@ class DeviceTestWorker(QObject):
         restore_account: Callable[[], CredentialStore] | None = None,
         restore_hosts: frozenset[str] = frozenset(),
         lab_factory_host: str | None = None,
+        use_factory: bool = False,
     ) -> None:
         super().__init__()
         self.devices = devices
@@ -89,6 +96,7 @@ class DeviceTestWorker(QObject):
         self.restore_account = restore_account
         self.restore_hosts = restore_hosts
         self.lab_factory_host = lab_factory_host
+        self.use_factory = use_factory
         self._restored = SessionCredentialStore()
 
     def _remembered_account(self, device, probe_result, policy, profile) -> AdminCredential | None:
@@ -125,6 +133,7 @@ class DeviceTestWorker(QObject):
         session_busy = False
         public_only = False
         identity_changed = False
+        account_supplied = bool(device.password)
         pipeline_log.append(
             stage="POLICY",
             action="Setup Test All",
@@ -191,6 +200,16 @@ class DeviceTestWorker(QObject):
             meter_model = (probe_result.model if probe_result is not None else "") or device.model
             profile = resolve_device_meter_profile(meter_model, web_protocol=device.web_protocol)
             public_only = profile.web_scheme != "https" or profile.web_protocol == WebMeterProtocol.LEGACY_XML_PUBLIC
+            if self.use_factory:
+                # A user chose the preset for one selected printer. Recheck the
+                # same SNMP filter as discovery before using the account.
+                if (len(self.devices) != 1 or (snmp_port, web_port) != (161, 443)
+                        or public_only or device.web_protocol != "auto" or device.password
+                        or tls_policy.mode not in {"system", "fingerprint"} or probe_result is None
+                        or not is_konica_minolta(probe_result.model)
+                        or (device.serial and device.serial.strip() != probe_result.serial)):
+                    identity_changed = True
+                    raise ValueError("ยืนยันเครื่องพิมพ์ที่เลือกไม่ได้ กรุณาตรวจสอบเครื่องอีกครั้ง")
             if device.host == self.lab_factory_host:
                 # Do not send a candidate without a fresh identity match and a pre-approved HTTPS pin.
                 if (public_only or tls_policy.mode != "fingerprint" or not tls_fingerprint
@@ -205,15 +224,20 @@ class DeviceTestWorker(QObject):
                 raise ValueError("Serial ของเครื่องพิมพ์เปลี่ยนไป กรุณายืนยันเครื่องอีกครั้งก่อนใช้บัญชี")
 
             def read_with_policy(policy: TlsPolicy):
+                nonlocal account_supplied
                 store = SessionCredentialStore()
                 restored = None
-                if device.password and not public_only:
+                if self.use_factory:
+                    restored = AdminCredential(password=setup_lab_default.PUBLIC_DEFAULT)
+                    store.save(web_host, restored)
+                elif device.password and not public_only:
                     store.save(web_host, AdminCredential(username=device.username, password=device.password))
                 elif web_port == 443 and snmp_port == 161:
                     # Never reuse the system-trust credential on a certificate fallback.
                     restored = self._remembered_account(device, probe_result, policy, profile)
                     if restored:
                         store.save(web_host, restored)
+                account_supplied |= restored is not None
                 reader = MeterReader(
                     store,
                     tls_policy=policy,
@@ -234,7 +258,7 @@ class DeviceTestWorker(QObject):
             try:
                 reading = read_with_policy(tls_policy)
             except WebConnectionCertificateError:
-                if tls_policy.mode != "system":
+                if tls_policy.mode != "system" or self.use_factory:
                     raise
                 compatibility_policy = replace(
                     tls_policy,
@@ -334,6 +358,7 @@ class DeviceTestWorker(QObject):
             "identity_changed": identity_changed,
             "web_warnings": web_warnings,
             "credential_required": credential_required,
+            "account_supplied": account_supplied,
             "session_busy": session_busy,
         }
 
@@ -357,6 +382,7 @@ class DeviceTestWorker(QObject):
                         payload=payload,
                         connection_key=device_test_key(device),
                         restored_account=restored,
+                        used_factory=self.use_factory,
                     )
                 )
         self.finished.emit()
@@ -399,7 +425,7 @@ class NetworkDiscoveryWorker(QObject):
         except Exception:
             return None
         model = result.model.strip()
-        if not any(token in model.casefold() for token in ("konica", "minolta", "bizhub")):
+        if not is_konica_minolta(model):
             return None
         return {"host": host, "model": model, "serial": result.serial.strip(), "total": result.total}
 

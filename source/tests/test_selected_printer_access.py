@@ -251,6 +251,125 @@ def _finish_verification(wizard, dialog):
     assert wizard._thread is None
 
 
+def _setup_office(wizard, monkeypatch, model="KONICA MINOLTA bizhub C450i"):
+    import os
+    from services import setup_lab_default as defaults
+
+    for key in tuple(os.environ):
+        if key.startswith("KOMI_SETUP_LAB_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setattr(defaults, "PUBLIC_DEFAULT", "fixture-only")
+    wizard._set_device_selected(0, False)
+    wizard._set_device_selected(1, False)
+    row = wizard._selected_entries()[0]
+    wizard._discovery_result(dict(host=row["host"], serial=row["serial"], model=model, total=42))
+    return row
+
+
+@pytest.mark.parametrize("route", ["KONICA MINOLTA bizhub C450i", "bizhub C650i", "KONICAMINOLTA bizhub C360i", "rejected"])
+def test_company_factory_one_approved_device_without_typing(wizard, monkeypatch, route):
+    from komi_snmp_profiler.connectors import WebCounterCollection
+    row = _setup_office(wizard, monkeypatch, "bizhub C360i" if route == "rejected" else route)
+    monkeypatch.setattr(wizard, "_test_all", SetupWizardV5._test_all.__get__(wizard))
+    mock_review = Mock()
+    monkeypatch.setattr(wizard, "_show_review_step", mock_review)
+    probe = SimpleNamespace(oid_values=(), total=42, serial=row["serial"], model=row["model"])
+    monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
+    log = Mock()
+    monkeypatch.setattr(workers.pipeline_log, "append", log)
+    admin = Mock(return_value=WebCounterCollection(
+        (WebCounterValue("counter.total.total", "Total", 42, "Total", "fixture"),),
+        "fixture", WebAuthState.ADMIN))
+    if route == "rejected":
+        admin.side_effect = WebConnectionAuthenticationError("Rejected", diagnostic_code="password_rejected")
+    public = Mock(side_effect=WebConnectionAuthenticationError("Denied", diagnostic_code="admin_required"))
+    monkeypatch.setattr("komi_snmp_profiler.meter.WebConnectionCounterConnector.collect_result", public)
+    monkeypatch.setattr("komi_snmp_profiler.meter.AuthenticatedWebConnectionCounterConnector.collect_with_credential", admin)
+    assert not row["password"] and not admin.called
+    wizard._secondary_auto_review = True
+    wizard.secondary_candidate = SimpleNamespace()
+    wizard.secondary_enrollment = SimpleNamespace(payload={"devices": [dict(row)]}, close=Mock())
+    row["result"] = dict(synced_from_primary=True, online=False, web_ok=False,
+                         serial=row["serial"], model=row["model"])
+    wizard._test_all()
+    assert wizard._access_prompt is None
+    for _ in range(500):
+        if wizard._thread is None:
+            break
+        QTest.qWait(10)
+    assert wizard._thread is None
+    admin.assert_called_once()
+    assert "fixture-only" not in repr((wizard.results, log.call_args_list))
+    if route == "rejected":
+        assert not row["password"] and row["result"]["credential_required"]
+        assert _open(wizard).factory is None
+        admin.assert_called_once()
+    else:
+        assert row["password"] == "fixture-only" and row["result"]["web_ok"]
+        assert not row["remember_account"] and row["credential_origin"] == "public_factory_default"
+        mock_review.assert_called_once()
+
+
+@pytest.mark.parametrize("action", ["cancel", "verify", "row", "change", "multiple", "other_vendor"])
+def test_factory_option_only_for_explicit_single_printer(wizard, monkeypatch, action):
+    from PyQt6.QtWidgets import QCheckBox
+    row = _setup_office(wizard, monkeypatch)
+    if action == "row":
+        wizard._device_table_action(2, 5)
+        dialog = wizard._wizard_child_dialogs[-1]
+        option = dialog.findChild(QCheckBox, "use_factory_password")
+        assert option and not option.isChecked()
+        option.click()
+        wizard._test_all.assert_not_called()
+        dialog.accept()
+        wizard._test_all.assert_called_once_with(use_factory=True)
+        return
+    if action == "multiple":
+        wizard._set_device_selected(1, True)
+    if action == "other_vendor":
+        row["result"]["model"] = "Other vendor"
+    dialog = _open(wizard)
+    if action in ("multiple", "other_vendor"):
+        assert dialog.factory is None
+        return
+    assert dialog.factory and not dialog.factory.isChecked()
+    dialog.factory.click()
+    assert not dialog.shared.isEnabled() and not dialog.shared.text()
+    wizard._test_all.assert_not_called()
+    if action == "cancel":
+        dialog.reject()
+    else:
+        if action == "change":
+            row["serial"] = "OTHER"
+        dialog.verify.click()
+    if action == "verify":
+        wizard._test_all.assert_called_once_with(use_factory=True)
+    else:
+        wizard._test_all.assert_not_called()
+    assert not row["password"]
+
+
+@pytest.mark.parametrize("mismatch", ["vendor", "serial", "tls", "multiple", "public"])
+def test_factory_worker_requires_same_printer_and_secure_transport(monkeypatch, mismatch):
+    from komi_snmp_profiler.connectors import WebConnectionCertificateError
+    from services import setup_lab_default
+    monkeypatch.setattr(setup_lab_default, "PUBLIC_DEFAULT", "fixture-only")
+    device = DeviceConfig(0, "Fixture", "192.0.2.3", serial="QA", model="bizhub C450i")
+    model = {"vendor": "Unrelated", "public": "bizhub C3350i"}.get(mismatch, device.model)
+    probe = SimpleNamespace(model=model, serial="OTHER" if mismatch == "serial" else "QA", total=1, oid_values=())
+    monkeypatch.setattr(workers.SnmpTotalProbe, "read", Mock(return_value=probe))
+    monkeypatch.setattr(workers.pipeline_log, "append", Mock())
+    reader, tls = Mock(), Mock()
+    reader.return_value.read.side_effect = WebConnectionCertificateError("certificate")
+    monkeypatch.setattr(workers, "MeterReader", reader)
+    monkeypatch.setattr(workers, "server_certificate_fingerprint", tls)
+    devices = [device, device] if mismatch == "multiple" else [device]
+    result = workers.DeviceTestWorker(devices, use_factory=True)._test(device)
+    assert not result["web_ok"]
+    assert reader.call_count == int(mismatch == "tls")
+    tls.assert_not_called()
+
+
 def test_three_printer_verification_through_worker_with_one_different_password(wizard, monkeypatch):
     # Use the real setup worker and replace just the printer responses.
     network = Mock(side_effect=AssertionError("Unexpected network call"))
@@ -315,6 +434,46 @@ def test_three_printer_verification_through_worker_with_one_different_password(w
     network.assert_not_called()
     assert not any(value in repr((wizard.results, log.call_args_list))
                    for value in ("fixture-common", "fixture-different"))
+
+
+def test_all_selected_saved_accounts_skip_password_form(wizard):
+    from komi_snmp_profiler.credential_store import AdminCredential
+    entries = wizard._selected_entries()
+    for index, entry in enumerate(entries):
+        wizard.repository.credential_store.save(wizard._setup_account_ref(entry),
+                                               AdminCredential(password=f"fixture-local-{index}"))
+    wizard.test_button.click()
+    assert wizard._access_prompt is None
+    wizard._test_all.assert_called_once_with(allow_restore=True)
+    entries[1]["skip_restore"] = True
+    wizard._test_all.reset_mock()
+    assert _open(wizard).factory is None
+    wizard._test_all.assert_not_called()
+
+
+def test_selected_row_never_applies_preset_to_other_printers(wizard, monkeypatch):
+    from PyQt6.QtWidgets import QCheckBox
+    row = _setup_office(wizard, monkeypatch, "KONICA MINOLTA bizhub C360i")
+    wizard._set_device_selected(0, True)
+    wizard._device_table_action(2, 5)
+    dialog = wizard._wizard_child_dialogs[-1]
+    dialog.findChild(QCheckBox, "use_factory_password").click()
+    dialog.accept()
+    wizard._test_all.assert_called_once_with(use_factory=True, only_host=row["host"])
+
+
+def test_company_enrollment_does_not_match_discovery_or_changed_identity(wizard, monkeypatch):
+    row = _setup_office(wizard, monkeypatch, "KONICA MINOLTA bizhub C360i")
+    wizard._secondary_auto_review = True
+    wizard.secondary_enrollment = SimpleNamespace(payload={"devices": [dict(row)]}, close=Mock())
+    assert not wizard._enrolled_factory(row)
+    row["result"]["synced_from_primary"] = True
+    assert wizard._enrolled_factory(row)
+    for key in ("serial", "host", "tls_fingerprint"):
+        original = row[key]
+        row[key] = "OTHER"
+        assert not wizard._enrolled_factory(row)
+        row[key] = original
 
 
 def test_new_serial_requires_fresh_confirmation_before_using_web(wizard, monkeypatch):

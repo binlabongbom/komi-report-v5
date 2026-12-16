@@ -1,9 +1,11 @@
-"""Local, opt-in factory-candidate provisioning for an enrolled lab printer."""
+"""Factory password choices for explicitly approved printer setup."""
 from __future__ import annotations
 
 import hmac
 import re
 from collections.abc import Mapping
+
+PUBLIC_DEFAULT = "1234567812345678"
 
 
 def candidate(entry: Mapping, environ: Mapping[str, str]) -> str:
@@ -24,4 +26,4 @@ def candidate(entry: Mapping, environ: Mapping[str, str]) -> str:
         return ""
     # Use the public default only after the enrolled device is verified.
     # An explicitly empty value disables it.
-    return environ.get("KOMI_SETUP_LAB_FACTORY_PASSWORD", "1234567812345678")
+    return environ.get("KOMI_SETUP_LAB_FACTORY_PASSWORD", PUBLIC_DEFAULT)

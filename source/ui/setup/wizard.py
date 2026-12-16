@@ -62,7 +62,7 @@ from ui.policy import OFFLINE_ACTIVATION_ENABLED, configure_emergency_button
 from ui.setup.appearance import style_wizard_combo
 from ui.setup.controls import WizardComboBox
 from ui.setup.legacy_import import LegacyHistoryImportDialog
-from ui.setup.printer_access import PrinterAccessDialog, PrinterTarget, verification_passed
+from ui.setup.printer_access import PrinterAccessDialog, PrinterTarget, factory_option, verification_passed
 from ui.setup.steps.company import CompanyStep
 from ui.setup.steps.devices import DevicesStep
 from ui.setup.steps.meter import MeterReviewDevice, MeterStep
@@ -77,6 +77,7 @@ from ui.setup.workers import (
     SecondarySnapshotWorker,
     SetupConnectivityWorker,
     device_test_key,
+    is_konica_minolta,
     setup_account_ref,
 )
 from ui.shared_settings_confirmation import confirm_shared_settings
@@ -738,9 +739,9 @@ class SetupWizardV5(QDialog):
         copy = QLabel(
             tr(
                 "Secondary จะดึงเฉพาะชื่อบริษัท เครื่องพิมพ์ ราคา และรอบบิล "
-                "จากนั้นทดสอบเครื่องพิมพ์จากเครื่องนี้อีกครั้งก่อนบันทึก",
+                "ระบบใช้บัญชีที่จำไว้ก่อน หากมี Konica Minolta เครื่องเดียวและยังไม่มีบัญชี จะใช้รหัสโรงงานตรวจครั้งเดียว",
                 "The Secondary copies only company, printer, price and billing settings, "
-                "then verifies every printer from this computer before saving.",
+                "then uses saved accounts. For one Konica Minolta printer without a saved account, joining authorizes one check with the factory password.",
             )
         )
         copy.setWordWrap(True)
@@ -1506,6 +1507,56 @@ class SetupWizardV5(QDialog):
                            fingerprint_sha256=entry.get("tls_fingerprint", ""))
         return setup_account_ref(entry["host"], entry.get("serial") or "", policy)
 
+    def _saved_setup_account(self, entry: dict) -> bool:
+        if (entry.get("skip_restore") or self.lab_mode or entry.get("is_virtual")
+                or PrinterTarget.from_entry(entry).public_only):
+            return False
+        try:
+            reference = self._setup_account_ref(entry)
+            return bool(reference and self.repository.credential_store.load(reference) is not None)
+        except (CredentialStoreError, ValueError):
+            return False
+
+    def _offer_factory(self, entry: dict, *, synced: bool = False, row_only: bool = False) -> bool:
+        selected = self._selected_entries()
+        result = entry.get("result", {})
+        return bool(
+            not self.lab_mode and entry.get("selected") and (row_only or len(selected) == 1)
+            and entry["host"] not in self._lab_factory_attempted
+            and not entry.get("password") and not PrinterTarget.from_entry(entry).public_only
+            and entry.get("web_protocol", "auto") == "auto"
+            and (result.get("snmp_ok") or (synced and result.get("synced_from_primary")))
+            and is_konica_minolta(result.get("model"))
+            and not any(result.get(k) for k in ("account_supplied", "session_busy", "identity_changed", "web_ok"))
+            and not any(key.startswith("KOMI_SETUP_LAB_PRINTER_") or key == "KOMI_SETUP_LAB_FACTORY_PASSWORD"
+                        for key in environ)
+        )
+
+    def _enrolled_factory(self, entry: dict) -> bool:
+        # Only a confirmed join can provision a printer automatically. Discovery
+        # and manual entry never qualify as enrollment.
+        if (not self._secondary_auto_review or self.secondary_enrollment is None
+                or not entry["result"].get("synced_from_primary")
+                or not self._offer_factory(entry, synced=True)):
+            return False
+        devices = self.secondary_enrollment.payload.get("devices", ())
+        if len(devices) != 1 or not entry.get("serial"):
+            return False
+        return all(entry.get(k) == devices[0].get(k)
+                   for k in ("host", "model", "serial", "tls_mode", "tls_fingerprint"))
+
+    def _verify_factory(self, target: PrinterTarget) -> None:
+        selected = [e for e in self._selected_entries() if e["host"] == target.host]
+        if (self._thread is not None or self._scan_thread is not None or not selected
+                or not self._offer_factory(selected[0], row_only=True) or PrinterTarget.from_entry(selected[0]) != target):
+            self._show_wizard_message(tr("ตรวจสอบเครื่องที่เลือก", "Verify selected printers"),
+                                      tr("รายการเครื่องพิมพ์เปลี่ยนไป กรุณาเลือกอีกครั้ง", "Printer selection changed. Select again."))
+            return
+        if len(self._selected_entries()) == 1:
+            self._test_all(use_factory=True)
+        else:
+            self._test_all(use_factory=True, only_host=target.host)
+
     def _open_credentials(self, host: str) -> None:
         entry = next((item for item in self.discovered_devices if item["host"] == host), None)
         if entry is None:
@@ -1548,19 +1599,25 @@ class SetupWizardV5(QDialog):
             except CredentialStoreError:
                 pass
         remember.setChecked(known_account)
+        target = PrinterTarget.from_entry(entry)
+        factory = factory_option(password, remember) if self._offer_factory(entry, row_only=True) else None
+        if factory is not None:
+            layout.addWidget(factory)
         layout.addWidget(remember)
         hint = QLabel(
             tr(
-                "Auto เลือกวิธีอ่านตามรุ่นเครื่อง · หากเครื่องขอบัญชี Administrator "
-                "ให้กรอกบัญชีที่ผู้ดูแลอนุญาต แล้วกดตรวจสอบใน KOMI · ไม่ลองรหัสผ่านที่ไม่ได้กรอก",
-                "Auto selects the reading method for the model. If the printer requests an Administrator account, "
-                "enter an authorized account, then verify in KOMI. Unentered passwords are not tried.",
+                "Auto เลือกวิธีอ่านตามรุ่นเครื่อง · ใช้บัญชีที่ผู้ดูแลอนุญาต แล้วกดตรวจสอบใน KOMI",
+                "Auto selects the reading method for the model. Use an authorized account, then verify in KOMI.",
             )
         )
         auto_hint = hint.text()
         def protocol_changed() -> None:
             selected = protocol.currentData()
             public = selected == "legacy_xml_public"
+            if factory is not None:
+                factory.setVisible(selected == "auto")
+                if selected != "auto":
+                    factory.setChecked(False)
             username.setEnabled(not public)
             password.setEnabled(not public)
             remember.setEnabled(not public)
@@ -1581,6 +1638,11 @@ class SetupWizardV5(QDialog):
         actions.addStretch()
         cancel = btn("ยกเลิก", "outline")
         save = btn("บันทึก", "primary")
+        if factory is not None:
+            factory.toggled.connect(username.setDisabled)
+            factory.toggled.connect(protocol.setDisabled)
+            factory.toggled.connect(lambda chosen: save.setText(
+                tr("ตรวจสอบ", "Verify") if chosen else tr("บันทึก", "Save")))
         cancel.clicked.connect(dialog.reject)
         save.clicked.connect(dialog.accept)
         actions.addWidget(cancel)
@@ -1588,6 +1650,9 @@ class SetupWizardV5(QDialog):
         layout.addLayout(actions)
         def credentials_finished(result: int) -> None:
             if result == int(QDialog.DialogCode.Accepted):
+                if factory is not None and factory.isChecked():
+                    self._verify_factory(target)
+                    return
                 keep = can_remember and remember.isEnabled() and remember.isChecked() and bool(password.text())
                 if reference and known_account and not remember.isChecked():
                     try:
@@ -1935,7 +2000,7 @@ class SetupWizardV5(QDialog):
                 "name_is_default": True,
                 "is_virtual": is_virtual,
                 "found_in_registration_scan": True,
-                "result": {**result, "online": True, "web_ok": False},
+                "result": {**result, "online": True, "web_ok": False, "snmp_ok": True},
             },
             select=self.lab_mode and is_virtual,
         )
@@ -2096,6 +2161,9 @@ class SetupWizardV5(QDialog):
         if self.lab_mode:
             self._test_all()
             return
+        if all(self._saved_setup_account(entry) and not entry.get("password") for entry in selected):
+            self._test_all(allow_restore=True)
+            return
         if self.secondary_candidate is not None and len(targets) == 1:
             target = targets[0]
             if not target.public_only and target.host not in self._lab_factory_attempted:
@@ -2112,7 +2180,7 @@ class SetupWizardV5(QDialog):
                     selected[0].update(password="", credential_origin="")
                     self._lab_factory_pending = None
         public_only = all(target.public_only for target in targets)
-        prompt = PrinterAccessDialog(targets, self)
+        prompt = PrinterAccessDialog(targets, self, offer_factory=self._offer_factory(selected[0]))
         self._access_prompt = prompt
 
         def finished(result: int) -> None:
@@ -2141,6 +2209,13 @@ class SetupWizardV5(QDialog):
                         tr("ตรวจรายชื่อแล้วกดตรวจสอบเครื่องที่เลือกอีกครั้ง", "Review the list and verify again."),
                     )
                     return
+                if prompt.factory is not None and prompt.factory.isChecked():
+                    self._verify_factory(targets[0])
+                    if self._thread is None:
+                        prompt.reject()
+                    else:
+                        prompt.begin_checks()
+                    return
                 for entry, target in zip(current, targets, strict=True):
                     password = prompt.password_for(target)
                     if password:
@@ -2165,11 +2240,23 @@ class SetupWizardV5(QDialog):
         if public_only:
             verify()
 
-    def _test_all(self, *, allow_restore: bool = False) -> None:
+    def _test_all(self, *, allow_restore: bool = False, use_factory: bool = False,
+                  only_host: str | None = None) -> None:
         if self._thread is not None:
             return
+        selected = self._selected_entries()
+        if only_host:
+            selected = [e for e in selected if e["host"] == only_host]
+        if self._secondary_auto_review and not use_factory:
+            allow_restore = True
+            if selected and self._enrolled_factory(selected[0]) and not self._saved_setup_account(selected[0]):
+                use_factory = True
+        if use_factory:
+            if len(selected) != 1 or selected[0]["host"] in self._lab_factory_attempted:
+                return
+            self._lab_factory_attempted.add(selected[0]["host"])
         restore_hosts = set()
-        for entry in self._selected_entries():
+        for entry in selected:
             if entry.get("credential_origin") == "restored":
                 # Require a fresh identity match on every new verification.
                 entry["password"] = ""
@@ -2179,15 +2266,22 @@ class SetupWizardV5(QDialog):
                 restore_hosts.add(entry["host"])
         try:
             devices = self._configs()
+            if only_host:
+                devices = [device for device in devices if device.host == only_host]
         except ValueError as exc:
             self._show_wizard_message("ข้อมูลไม่ครบ", with_diagnostic(str(exc), exc, "ข้อมูลไม่ครบ"))
             return
         self._auto_advance_pending = False
         self._test_generation += 1
         generation = self._test_generation
-        self._meter_evidence.clear()
-        self.meter_step.invalidate()
-        for entry in self._selected_entries():
+        if only_host:
+            slot = devices[0].slot
+            self._meter_evidence.pop(slot, None)
+            self.meter_step.invalidate(slot)
+        else:
+            self._meter_evidence.clear()
+            self.meter_step.invalidate()
+        for entry in selected:
             entry["result"] = {"testing": True, "online": False, "web_ok": False}
             self._render_discovered_row(self.discovered_devices.index(entry))
         self.test_button.setEnabled(False)
@@ -2206,6 +2300,7 @@ class SetupWizardV5(QDialog):
             restore_account=lambda: self.repository.credential_store,
             restore_hosts=frozenset(restore_hosts),
             lab_factory_host=self._lab_factory_pending,
+            use_factory=use_factory,
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -2271,7 +2366,7 @@ class SetupWizardV5(QDialog):
         entry["tls_mode"] = payload.get("tls_mode") or entry.get("tls_mode", "system")
         entry["tls_fingerprint"] = payload.get("tls_fingerprint") or entry.get("tls_fingerprint", "")
         if payload.get("identity_changed") or (
-            entry.get("credential_origin") == "verification"
+            entry.get("credential_origin") in {"verification", "public_factory_default"}
             and (payload.get("public_only") or payload.get("credential_required")
                  or payload.get("web_auth_state") == "public_fallback")
         ):
@@ -2281,7 +2376,8 @@ class SetupWizardV5(QDialog):
         if payload.get("web_ok") and payload.get("web_auth_state") == "admin" and payload.get("serial"):
             if report.restored_account is not None:
                 entry.update(username=report.restored_account.username, password=report.restored_account.password,
-                             credential_origin="restored", remember_account=True)
+                             credential_origin="public_factory_default" if report.used_factory else "restored",
+                             remember_account=not report.used_factory)
             elif (entry.get("remember_account") and entry.get("password") and not self.lab_mode
                   and not entry.get("is_virtual")):
                 reference = self._setup_account_ref(entry)

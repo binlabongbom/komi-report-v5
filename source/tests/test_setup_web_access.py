@@ -95,9 +95,10 @@ def test_c450i_public_denied_then_explicit_setup_account(tmp_path, monkeypatch):
         wizard._upsert_discovered({"host": host, "model": model, "serial": "TEST01"}, select=True)
         assert not wizard._configs()[0].password
         wizard.test_button.click()
-        assert wizard._access_prompt is not None
-        assert wizard._thread is None
-        wizard._access_prompt.verify.click()
+        # This exact printer already has a verified account in the OS vault.
+        # Verify immediately, without a second blank password dialog.
+        assert wizard._access_prompt is None
+        assert wizard._thread is not None
         for _ in range(300):
             if wizard._thread is None:
                 break
