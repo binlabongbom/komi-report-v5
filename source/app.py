@@ -109,7 +109,7 @@ from ui.settings.page import PageSettingsV5
 from ui.setup.wizard import SetupWizardV5
 from ui.styles import shell as shell_styles
 from ui.styles import text as text_styles
-from ui.styles.application import build_qss
+from ui.styles.application import build_qss, configure_desktop_appearance
 from ui.styles.tokens import (
     F_LG,
     F_MD,
@@ -1672,6 +1672,7 @@ if __name__ == "__main__":
     # QApplication ต้องสร้างก่อนสิ่งอื่นใดทั้งหมด
     configure_numeric_locale()
     app = QApplication(sys.argv)
+    configure_desktop_appearance(app)
     configure_application_font(app)
     configure_qt_application_identity(app, version=APP_VER)
     app.setWindowIcon(load_application_icon())

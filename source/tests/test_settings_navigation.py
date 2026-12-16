@@ -2,17 +2,58 @@
 
 import pytest
 from PyQt6.QtCore import QPoint
-from PyQt6.QtWidgets import QApplication, QAbstractButton
+from PyQt6.QtWidgets import QAbstractButton, QApplication
+from test_settings_v5 import _WebServiceDouble
 
 import database
-from ui.settings import fleet as fleet_page
-from ui.settings import page as settings_page
 from i18n import apply_language, set_language
 from pages import PageSettings
-from test_settings_v5 import _WebServiceDouble
 from ui.cloud_reports import CloudReportsWidget
 from ui.page_tabs import PageTabs
+from ui.settings import fleet as fleet_page
+from ui.settings import page as settings_page
 from v5_pages import PageSettingsV5
+
+
+@pytest.mark.parametrize("background,foreground", [("#171717", "#eeeeee"), ("#ffffff", "#171717")])
+def test_windows_automation_contrast(request, monkeypatch, background, foreground):
+    from PyQt6.QtGui import QColor, QPalette
+
+    from ui.styles import tokens
+    from ui.styles.application import build_qss, configure_desktop_appearance
+
+    app = QApplication.instance() or QApplication([])
+    original = app.palette()
+    scheme = app.styleHints().colorScheme()
+    monkeypatch.setattr(tokens, "IS_WINDOWS", True)
+    role = QPalette.ColorRole
+    try:
+        simulated = QPalette(original)
+        for key in (role.Window, role.Base, role.Button):
+            simulated.setColor(key, QColor(background))
+        for key in (role.WindowText, role.Text, role.ButtonText):
+            simulated.setColor(key, QColor(foreground))
+        app.setPalette(simulated)
+        configure_desktop_appearance(app)
+        page = request.getfixturevalue("settings")
+        page.setStyleSheet(build_qss() + page.styleSheet())
+        page.section_tabs.setCurrentIndex(1)
+        app.processEvents()
+        host = page.schedule_page.widget()
+        panel = page.reader_members
+        assert host.isVisible() and panel.isVisible()
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+            assert host.palette().color(group, role.Window).lightness() > 215
+            assert panel.note.palette().color(group, role.WindowText).lightness() < 100
+            assert panel.table.palette().color(group, role.Base).lightness() > 215
+            assert panel.table.palette().color(group, role.Text).lightness() < 100
+        # Also render the area behind the member panel, where Windows previously
+        # painted a black rectangle behind the heading and checkbox.
+        assert host.grab().toImage().pixelColor(4, panel.y() + 4).lightness() > 215
+    finally:
+        if hasattr(app.styleHints(), "setColorScheme"):
+            app.styleHints().setColorScheme(scheme)
+        app.setPalette(original)
 
 
 @pytest.fixture
@@ -39,8 +80,8 @@ def settings(monkeypatch, tmp_path):
 def test_sections_use_one_tab_shell_and_share_the_schedule(settings, language):
     set_language(language)
     apply_language(settings)
-    expected = ["ทั่วไป", "การทำงานอัตโนมัติ", "สถานะและประวัติ", "การตั้งค่าเครือข่าย", "ขั้นสูง", "Error list"] if language == "th" else [
-        "General", "Automation", "Status and history", "Network settings", "Advanced", "Error list",
+    expected = ["ทั่วไป", "การทำงานอัตโนมัติ", "สถานะและประวัติ", "การตั้งค่าเครือข่าย", "ขั้นสูง", "รหัสข้อผิดพลาด"] if language == "th" else [
+        "General", "Automation", "Status and history", "Network settings", "Advanced", "Error codes",
     ]
     assert [settings.section_tabs.tabText(i) for i in range(6)] == expected
     assert isinstance(settings.section_tabs, PageTabs)
@@ -50,21 +91,23 @@ def test_sections_use_one_tab_shell_and_share_the_schedule(settings, language):
     QApplication.processEvents()
     assert settings.activity.timeline_page.isVisibleTo(settings)
     assert settings.fleet_content.schedule_task_editor.isVisibleTo(settings)
-    assert settings.activity.tabs.count() == 4
+    assert settings.activity.views.count() == settings.activity.view_mode.count() == 5
     assert not settings.fleet_content.billing_editor.isVisibleTo(settings)
     settings.section_tabs.setCurrentIndex(2)
     assert settings.activity.isVisibleTo(settings)
-    settings.activity.tabs.setCurrentWidget(settings.activity.counter_review_page)
+    settings.activity.view_mode.setCurrentIndex(settings.activity.views.indexOf(settings.activity.counter_review_page))
     assert settings.activity.counter_reviews.isVisibleTo(settings)
     settings.section_tabs.setCurrentIndex(3)
     assert settings.fleet_content.web_task_editor.isVisibleTo(settings)
     assert not settings.fleet_content.support_task_editor.isVisibleTo(settings)
     settings.section_tabs.setCurrentIndex(4)
-    assert settings.fleet_content.support_task_editor.isVisibleTo(settings)
+    assert settings.advanced_tools.isVisibleTo(settings)
+    assert not settings.fleet_content.support_task_editor.isVisibleTo(settings)
 
 
 def test_schedule_shortcut_opens_editor_in_the_same_settings_window(settings):
     settings.show_activity()
+    settings.activity.view_mode.setCurrentIndex(0)
     button = next(button for button in settings.activity.findChildren(QAbstractButton)
                   if button.text() == "ตั้งเวลาอ่านข้อมูล" and button.isVisibleTo(settings))
     button.click()
@@ -105,6 +148,7 @@ def test_embedded_plan_still_refreshes_when_status_tab_is_hidden(settings, monke
 
 
 def test_unchanged_refresh_preserves_schedule_controls_and_cancel_restores_edits(settings):
+    settings.section_tabs.setCurrentIndex(1)
     content = settings.fleet_content
     original_controls = tuple(content._schedule_row_controls)
     original_name = original_controls[0][0].text()
@@ -123,7 +167,7 @@ def test_settings_and_report_tabs_start_at_the_left_edge(settings, width):
     reports.resize(width, 768)
     reports.show()
     QApplication.processEvents()
-    for tab in (settings.section_tabs, settings.activity.tabs, reports.tabs, reports.usage_tabs):
+    for tab in (settings.section_tabs, reports.tabs, reports.usage_tabs):
         assert isinstance(tab, PageTabs)
         assert tab.tabPosition() == tab.TabPosition.North
         assert not tab.tabBar().expanding()
