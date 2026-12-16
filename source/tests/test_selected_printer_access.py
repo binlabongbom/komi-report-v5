@@ -510,7 +510,63 @@ def test_rejection_requires_an_actual_authentication_failure(code, supplied, exp
         assert account_rejected(dict(snmp_ok=True, account_supplied=supplied, **outcome)) == expect
 
 
-def test_rejection_closes_progress_then_verifies_only_typed_replacement(wizard, monkeypatch):
+@pytest.mark.parametrize("model", ["C450i", "C360i", "C650i"])
+def test_first_primary_one_click_is_explicit_and_bound_to_selection(wizard, monkeypatch, model):
+    row = _setup_office(wizard, monkeypatch, "KONICA MINOLTA bizhub " + model)
+    wizard._enter_device_step()
+    button = wizard.factory_button
+    assert not button.isHidden() and button.isEnabled() and not button.autoDefault()
+    assert "รหัสโรงงาน" in button.text() or "factory password" in button.text()
+    assert not row["password"] and wizard._access_prompt is None
+    wizard._test_all.assert_not_called()
+    button.click()
+    wizard._test_all.assert_called_once_with(use_factory=True)
+    assert wizard._access_prompt is None and not row["password"]
+
+
+@pytest.mark.parametrize("change", ["serial", "multiple", "busy", "saved", "enrolled", "edit", "attempted", "other"])
+def test_first_primary_never_applies_one_click_to_another_target(wizard, monkeypatch, change):
+    from komi_snmp_profiler.credential_store import AdminCredential
+    row = _setup_office(wizard, monkeypatch)
+    wizard._enter_device_step()
+    assert wizard.factory_button.isEnabled()
+    if change == "serial":
+        row["serial"] = "CHANGED"
+    elif change == "multiple":
+        wizard._set_device_selected(0, True)
+    elif change == "busy":
+        row["result"]["session_busy"] = True
+    elif change == "saved":
+        wizard.repository.credential_store.save(wizard._setup_account_ref(row), AdminCredential(password="fixture"))
+    elif change == "enrolled":
+        wizard.secondary_candidate = SimpleNamespace()
+    elif change == "edit":
+        wizard.edit_mode = True
+    elif change == "attempted":
+        wizard._lab_factory_attempted.add(row["host"])
+    else:
+        row["result"]["model"] = "Other"
+    wizard.factory_button.click()
+    wizard._test_all.assert_not_called()
+    assert wizard._access_prompt is None
+    if change != "serial":
+        assert wizard.factory_button.isHidden()
+    if change == "saved":
+        wizard.test_button.click()
+        wizard._test_all.assert_called_once_with(allow_restore=True)
+
+
+def test_first_primary_other_options_keeps_manual_and_public_paths(wizard, monkeypatch):
+    _setup_office(wizard, monkeypatch)
+    wizard._enter_device_step()
+    dialog = _open(wizard)
+    assert dialog.factory is None
+    dialog.verify.click()
+    wizard._test_all.assert_called_once_with(allow_restore=True)
+
+
+@pytest.mark.parametrize("first_run", [False, True])
+def test_rejection_closes_progress_then_verifies_only_typed_replacement(wizard, monkeypatch, first_run):
     from komi_snmp_profiler.connectors import WebCounterCollection
     row = _setup_office(wizard, monkeypatch)
     monkeypatch.setattr(wizard, "_test_all", SetupWizardV5._test_all.__get__(wizard))
@@ -525,9 +581,22 @@ def test_rejection_closes_progress_then_verifies_only_typed_replacement(wizard, 
     public = Mock(side_effect=WebConnectionAuthenticationError("Denied", diagnostic_code="admin_required"))
     monkeypatch.setattr("komi_snmp_profiler.meter.WebConnectionCounterConnector.collect_result", public)
     monkeypatch.setattr("komi_snmp_profiler.meter.AuthenticatedWebConnectionCounterConnector.collect_with_credential", admin)
-    original = _open(wizard)
-    original.factory.click()
-    _finish_verification(wizard, original)
+    if first_run:
+        wizard._enter_device_step()
+        wizard.factory_button.click()
+        original = wizard._access_prompt
+        assert original.checking and original.shared.isHidden() and original.factory is None
+        assert not wizard.factory_button.isEnabled()
+        wizard.factory_button.click()
+        for _ in range(500):
+            if wizard._thread is None:
+                break
+            QTest.qWait(10)
+        assert wizard._thread is None
+    else:
+        original = _open(wizard)
+        original.factory.click()
+        _finish_verification(wizard, original)
     manual = wizard._access_prompt
     assert manual is not None and manual is not original and not original.isVisible()
     assert manual.manual_retry and not manual.verify.isEnabled()

@@ -145,6 +145,7 @@ class SetupWizardV5(QDialog):
         self._lab_factory_attempted: set[str] = set()
         self._lab_factory_pending: str | None = None
         self._password_retry_target: PrinterTarget | None = None
+        self._factory_button_target: PrinterTarget | None = None
         self._setup_connectivity_thread: QThread | None = None
         self._setup_connectivity_worker: SetupConnectivityWorker | None = None
         self.pricing = PricingRepository()
@@ -478,6 +479,13 @@ class SetupWizardV5(QDialog):
         nav.addWidget(self.back_button)
         nav.addWidget(self.test_button)
         self.test_button.setVisible(False)
+        self.factory_button = btn("", "primary")
+        self.factory_button.setAutoDefault(False)
+        self.factory_button.setDefault(False)
+        self.factory_button.hide()
+        self.factory_button.clicked.connect(self._verify_one_with_factory)
+        nav.addWidget(self.factory_button)
+        self.stack.currentChanged.connect(self._refresh_factory_button)
         self.next_button = btn("ค้นหาเครื่องพิมพ์ →", "primary")
         self.next_button.clicked.connect(self._next)
         nav.addWidget(self.next_button)
@@ -1536,6 +1544,43 @@ class SetupWizardV5(QDialog):
                         for key in environ)
         )
 
+    def _first_printer_target(self) -> PrinterTarget | None:
+        """Offer the explicit one-printer action only on the new primary's device page."""
+        if (self.stack.currentIndex() != 1 or self.edit_mode or self.lab_mode
+                or self.secondary_candidate is not None or self.secondary_enrollment is not None
+                or self._thread is not None or self._scan_thread is not None):
+            return None
+        selected = self._selected_entries()
+        if len(selected) != 1 or not self._offer_factory(selected[0]):
+            return None
+        entry = selected[0]
+        if self.repository.setup_complete() or self._saved_setup_account(entry):
+            return None
+        return PrinterTarget.from_entry(entry)
+
+    def _refresh_factory_button(self) -> None:
+        target = self._first_printer_target()
+        self._factory_button_target = target
+        self.factory_button.setVisible(target is not None)
+        self.factory_button.setEnabled(target is not None)
+        if target:
+            self.factory_button.setText(tr("ตรวจสอบด้วยรหัสโรงงาน", "Verify with factory password"))
+            self.factory_button.setToolTip(tr(f"ตรวจสอบเฉพาะ {target.host} หนึ่งครั้ง", f"Verify only {target.host} once"))
+            self.test_button.setText(tr("วิธีอื่น", "Other options"))
+        elif self._thread is None:
+            self.test_button.setText(tr("ตรวจสอบเครื่องที่เลือก", "Verify selected printers"))
+
+    def _verify_one_with_factory(self) -> None:
+        # Discovery and selection only update the button. Only its explicit click
+        # can invoke this action, and only for the same single printer.
+        target = self._factory_button_target
+        if self._access_prompt is not None or target is None:
+            return
+        if self._first_printer_target() != target:
+            self._update_device_actions()
+            return
+        self._confirm_printer_access(factory_target=target)
+
     def _enrolled_factory(self, entry: dict) -> bool:
         # Only a confirmed join can provision a printer automatically. Discovery
         # and manual entry never qualify as enrollment.
@@ -2148,8 +2193,9 @@ class SetupWizardV5(QDialog):
         for entry, slot in zip(pending, available, strict=False):
             entry["slot"] = slot
 
-    def _confirm_printer_access(self, *, retry: PrinterTarget | None = None) -> None:
-        """Ask for an explicit password when a selected printer rejected its account."""
+    def _confirm_printer_access(self, *, retry: PrinterTarget | None = None,
+                                factory_target: PrinterTarget | None = None) -> None:
+        """Show progress for an explicit preset choice, or collect manual credentials."""
         if self._thread is not None or self._scan_thread is not None or self._access_prompt is not None:
             return
 
@@ -2166,6 +2212,8 @@ class SetupWizardV5(QDialog):
             )
             return
         targets = tuple(PrinterTarget.from_entry(entry) for entry in selected)
+        if factory_target is not None and (retry is not None or targets != (factory_target,)):
+            return
         if retry is not None and (targets != (retry,) or retry.public_only or self.lab_mode):
             return
         if self.lab_mode:
@@ -2190,8 +2238,9 @@ class SetupWizardV5(QDialog):
                     selected[0].update(password="", credential_origin="")
                     self._lab_factory_pending = None
         public_only = all(target.public_only for target in targets)
-        prompt = PrinterAccessDialog(targets, self, offer_factory=retry is None and self._offer_factory(selected[0]),
-                                     manual_retry=retry is not None)
+        offer_factory = (retry is None and factory_target is None and self._factory_button_target is None
+                         and self._offer_factory(selected[0]))
+        prompt = PrinterAccessDialog(targets, self, offer_factory=offer_factory, manual_retry=retry is not None)
         self._access_prompt = prompt
 
         def finished(result: int) -> None:
@@ -2226,7 +2275,7 @@ class SetupWizardV5(QDialog):
                         tr("ตรวจรายชื่อแล้วกดตรวจสอบเครื่องที่เลือกอีกครั้ง", "Review the list and verify again."),
                     )
                     return
-                if prompt.factory is not None and prompt.factory.isChecked():
+                if factory_target is not None or (prompt.factory is not None and prompt.factory.isChecked()):
                     self._verify_factory(targets[0])
                     if self._thread is None:
                         prompt.reject()
@@ -2256,7 +2305,7 @@ class SetupWizardV5(QDialog):
 
         prompt.verify.clicked.connect(verify)
         self._open_wizard_child(prompt, finished)
-        if public_only:
+        if public_only or factory_target is not None:
             verify()
 
     def _test_all(self, *, allow_restore: bool = False, use_factory: bool = False,
@@ -2546,6 +2595,7 @@ class SetupWizardV5(QDialog):
             self.next_button.setEnabled(all_ready)
         if self._thread is None:
             self.test_button.setEnabled(bool(selected) and self._scan_thread is None)
+        self._refresh_factory_button()
         if not selected:
             text = tr(
                 "ยังไม่ได้เลือกเครื่องพิมพ์ · เลือกเครื่องแล้วกดตรวจสอบเครื่องที่เลือก",
@@ -2560,6 +2610,8 @@ class SetupWizardV5(QDialog):
                 tr("กำลังตรวจสอบเครื่องที่เลือก…", "Verifying selected printers…") if self._thread is not None else
                 tr("รอค้นหาเสร็จ แล้วตรวจสอบเครื่องที่เลือก", "Wait for discovery to finish, then verify selected printers.") if self._scan_thread is not None else
                 tr("ผ่าน SNMP และ Web ครบแล้ว · กดถัดไป", "SNMP and Web verified. Choose Next.") if all_ready else
+                tr("กด “ตรวจสอบด้วยรหัสโรงงาน” หรือตั้งรหัสเองที่ “วิธีอื่น”",
+                   "Verify with the factory password, or choose Other options to enter your own.") if self._factory_button_target else
                 tr("กด “ตรวจสอบเครื่องที่เลือก” เพื่อกรอกรหัสร่วม หรือเลือก “ใส่รหัส” ท้ายแถว",
                    "Choose Verify selected printers to enter a shared password, or Enter credentials on a printer row.") if counts["access"] else
                 tr("แก้รายการที่ยังไม่พร้อม แล้วกดตรวจสอบเครื่องที่เลือก", "Resolve the pending rows, then choose Verify selected printers.")

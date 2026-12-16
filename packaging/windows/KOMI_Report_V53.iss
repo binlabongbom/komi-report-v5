@@ -3,8 +3,8 @@
 #define Runtime BuildRoot + "\dist\" + Product
 
 #if Version == "5.3.6"
-  #define VersionLabel Version + "-fix2"
-  #define VersionRevision "2"
+  #define VersionLabel Version + "-fix3"
+  #define VersionRevision "3"
 #else
   #define VersionLabel Version
   #define VersionRevision "0"
