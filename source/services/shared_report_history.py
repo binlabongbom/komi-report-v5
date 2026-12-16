@@ -12,6 +12,7 @@ from fractions import Fraction
 
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
+from services.roaming_report import AccountWindow, account_windows
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
 
@@ -41,6 +42,7 @@ class SharedCounterDay:
     billing_safe: bool
     estimated: bool = False
     gaps: tuple[UsageInterval, ...] = ()
+    account_window: AccountWindow | None = None
 
 
 def _settled_device_gaps(conn, slots):
@@ -144,12 +146,13 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
         epoch_issues = set(json.loads(raw_issues))
         from services.roaming_report import DROP, history
         proof = None
-        if DROP in epoch_issues and report_only:
+        if report_only and (DROP in epoch_issues or kind != 'device'):
             proof = history(conn, epoch)
-            if proof and proof.drops and all(k[1] for k in proof.drops):
+            if DROP in epoch_issues and proof and proof.drops and all(k[1] for k in proof.drops):
                 epoch_issues.remove(DROP)
         from services.shared_report_index import epoch_calendar
-        offset = int(epoch_calendar(conn, epoch).utcoffset(None).total_seconds())
+        zone = epoch_calendar(conn, epoch)
+        offset = int(zone.utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
             FROM slot_meter_assignments a JOIN web_observations w ON w.event_id=a.event_id
             LEFT JOIN shared_report_events s ON s.epoch_id=a.epoch_id AND s.event_id=a.event_id
@@ -185,6 +188,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             report_read_checkpoint()
             field, subject_type, subject_id = json.loads(key)
             by_time, details, issues = {}, {}, set(epoch_issues)
+            windows = account_windows(proof, (field, subject_type, subject_id), zone)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]
@@ -251,12 +255,17 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 metadata = metadata_item['metadata']
                 flags = holds | set(projection.issues) | issues
                 closing = _number(item['high']['value']) if item else None
-                if proof and subject_type and DROP in flags and item:
+                # ผูกช่วงที่อ่านได้กับวันและบัญชีจริงเท่านั้น ยอดตามบัญชีเรียกเก็บยังคงเดิม
+                window = windows.get(day) if item else None
+                if window:
+                    closing = _number(item['last']['value'])
+                    remarks = remarks | {window.note}
+                elif proof and subject_type and DROP in flags and item:
                     from services.roaming_report import interval_note
                     # The high watermark still determines conserved usage. It
                     # must not be presented as the last observed account value.
                     closing = _number(item['last']['value'])
-                    note = interval_note(proof.points.get((field, subject_type, subject_id), {}), day, epoch_calendar(conn, epoch))
+                    note = interval_note(proof.points.get((field, subject_type, subject_id), {}), day, zone)
                     if note:
                         remarks = remarks | {note}
                 result.append(SharedCounterDay(slot, serial, epoch_id, day, field, subject_type, subject_id,
@@ -266,7 +275,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
                     tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered_days)),
-                    billing_safe, estimated, tuple(gaps)))
+                    billing_safe, estimated, tuple(gaps), window))
     return tuple(result)
 
 
@@ -315,13 +324,14 @@ def raw_records(conn, slots, *, start=None, end=None, existing=()):
         device_slot=r.slot, record_date=r.day, canonical_field=r.field,
         label=r.metadata['label'], source_path=r.metadata['source_path'],
         subject_type=r.subject_type or '', subject_id=r.subject_id or '',
-        subject_name=r.metadata['subject_name'] or '',
+        subject_name=(r.account_window.name or r.subject_id) if r.account_window else r.metadata['subject_name'] or '',
+        account_window=r.account_window,
         opening_value=float(r.opening) if r.opening is not None else None,
         closing_value=float(r.closing) if r.closing is not None else None,
         delta_value=float(r.delta), reset_count=0, sample_count=r.count,
         first_success=r.first_at, last_success=r.last_at, source_name='shared-web',
         device_name_snapshot=r.metadata['printer_name'], device_serial_snapshot=r.serial,
-        incomplete=bool(r.issues), pending_review=bool(r.issues),
+        incomplete=bool(r.issues or r.account_window), pending_review=bool(r.issues or r.account_window),
         remarks=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
     ) for r in rows if not any((r.slot, d) in archived for d in r.covered_days)
         if not blocked.get((r.slot, r.serial, r.field, r.subject_type, r.subject_id), set()).intersection(r.covered_days))
@@ -339,13 +349,14 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
     archived = _blocked_source_days(conn, rows, 'subject', blocked)
     return tuple(SubjectDailyRecord(
         device_slot=r.slot, record_date=r.day, subject_type=r.subject_type,
-        subject_id=r.subject_id, subject_name=r.metadata['subject_name'] or r.subject_id,
+        subject_id=r.subject_id, subject_name=(r.account_window.name if r.account_window else r.metadata['subject_name']) or r.subject_id,
         opening_total=float(r.opening) if r.opening is not None else None,
         closing_total=float(r.closing) if r.closing is not None else None,
-        delta_total=float(r.delta), reset_count=0,
+        delta_total=0.0 if r.account_window else float(r.delta), reset_count=0,
         missing_baseline='counter_without_reviewed_baseline' in r.issues,
         sample_count=r.count, first_success=r.first_at, last_success=r.last_at,
-        incomplete=bool(r.issues), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
+        incomplete=bool(r.issues or r.account_window), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
+        account_window=r.account_window,
         device_identity=f'serial:{r.serial}', device_name_snapshot=r.metadata['printer_name'],
         device_serial_snapshot=r.serial,
     ) for r in rows if not any((r.slot, d) in archived for d in r.covered_days)

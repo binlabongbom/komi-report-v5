@@ -109,7 +109,7 @@ def test_account_interval_uses_source_midnight(offset):
     assert "(+1)" in interval_note(values, midnight.date(), zone)
 
 
-def grouped_day(*, account_drop=False, printer_drop=False):
+def grouped_day(*, account_drop=False, printer_drop=False, account_names=None, account_values=(1, 0, 1, 2)):
     import database
     from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
     from services.device_config import DeviceConfig, DeviceConfigRepository
@@ -130,17 +130,20 @@ def grouped_day(*, account_drop=False, printer_drop=False):
         }
         counters = [WebCounterValue(k, k, v, "Meter", "fixture") for k, v in counts.items()]
         if account_drop:
+            name = "sample-team"
+            if account_names:
+                name = account_names[1] if day == 16 and hour >= 14 else account_names[0]
             for field in ("total.total", "print.full_color"):
                 counters.append(
                     WebCounterValue(
                         f"counter.account.{field}",
                         field,
-                        0 if hour == 14 else 1,
+                        account_values[{14: 1, 16: 3}.get(hour, 0)],
                         "Account",
                         field,
                         subject_type="account",
                         subject_id="1",
-                        subject_name="sample-team",
+                        subject_name=name,
                     )
                 )
         reading = MeterReading("192.0.2.10", at.isoformat(), tuple(counters), "fixture", WebAuthState.ADMIN)
@@ -169,11 +172,134 @@ def grouped_day(*, account_drop=False, printer_drop=False):
         if counter["count"] == 7813:
             counter["count"] = 7812 if printer_drop else 7814
         elif counter["subject_type"] == "account":
-            counter["count"] = 1
+            counter["count"] = account_values[2]
     next_event = {"id": hashlib.sha256(_json(payload).encode()).hexdigest(), "payload": payload}
     for _ in range(2):
         WebObservationStore().receive([next_event], expected_slot=0, expected_serial="SER-1", expected_epoch=epoch)
+    if account_names:
+        event(16, 7815, epoch, hour=16)
     return date(2026, 9, 16)
+
+
+@pytest.mark.parametrize("previous", ["Sample", "SAMPLE", "Different"])
+def test_account_reset_keeps_interval_out_of_daily_usage_and_cost(previous):
+    import database
+    from services.subject_history import load_subject_history
+    from services.roaming_report import window_label
+
+    day = grouped_day(account_drop=True, account_names=(previous, "Sample"))
+    with database.report_read_database(database.get_db_path()):
+        record, = load_subject_history([0], today=day, period_start=day, period_end=day)
+    assert record.subject_name == "Sample" and record.latest_total == 2
+    assert record.needs_review and record.incomplete_days == 1 and record.period_usage == 0
+    assert window_label(record.account_windows) == "ช่วง +2"
+    assert "0 → 2 (+2)" in record.account_windows[0].note
+
+
+def test_account_scope_changes_without_counter_reset_and_missing_observations():
+    from services.roaming_report import EpochHistory, account_windows, read_neighbors, window_label
+
+    key = ("counter.account.total.total", "account", "7")
+    times = [datetime(2026, 9, 16, h, tzinfo=UTC) for h in range(5)]
+
+    def windows(names, values):
+        stamps = times[:len(names)]
+        points = {t: v for t, v in zip(stamps, values) if v is not None}
+        proof = EpochHistory({key: points}, set(), {key: sorted(points)},
+                             {("7", t): n for t, n in zip(stamps, names)}, read_neighbors(stamps))
+        return tuple(account_windows(proof, key, UTC).values())
+
+    assert windows(["new", "new"], [7, 10]) == ()
+    for initial in ("NEW", "other"):
+        assert window_label(windows([initial, "new"], [7, 10])) == "รอตรวจ"
+        assert window_label(windows([initial, "new", "new"], [7, 10, 13])) == "ช่วง +3"
+    assert window_label(windows(["new", None, "new"], [1, None, 9])) == "รอตรวจ"
+    assert window_label(windows([None, "new"], [None, 9])) == "รอตรวจ"
+    assert window_label(windows(["new", "new", None], [4, 6, None])) == "ช่วง +2"
+    assert window_label(windows(["new", "new", "new", "new"], [7, 1, 4, 0])) == "รอตรวจ"
+    assert window_label(windows(["new", "new", None], [7, 1, 4])) == "รอตรวจ"
+    assert window_label(windows(["new", "NEW", "NEW"], [3, 3, 5]), english=True) == "Interval +2"
+    assert window_label(windows(["new", "NEW", "NEW"], [3, 3, 5]) * 2) == "รอตรวจ"
+
+
+def test_pending_account_never_absorbs_similarly_named_account():
+    from services.report_subject_names import build_subject_name_index
+    from services.roaming_report import AccountWindow
+
+    def account(slot, sid, name, window=None):
+        return SimpleNamespace(device_slot=slot, subject_type="account", subject_id=sid,
+                               subject_name=name, account_window=window)
+
+    # แถวแรกกับแถวสองเป็นคนละตัวนับในบัญชีเดียวกัน แถวอื่นเพียงชื่อคล้ายกัน
+    rows = [account(0, "7", "team"), account(0, "7", "team", AccountWindow("team", None, "")),
+            account(0, "8", "TEAM"), account(1, "7", "team")]
+    names = build_subject_name_index((), rows)
+    cache = {}
+    first, second, other, another_printer = [names.presentation(row, cache=cache)[0] for row in rows]
+    assert first == second
+    assert first != other and first != another_printer
+
+
+@pytest.mark.parametrize("counts, label", [
+    ((1, 0, 1, 2), "ช่วง +2"),
+    ((1, 2, 3, 4), "ช่วง +2"),
+    ((1, 2, 2, 2), "รอตรวจ"),
+])
+def test_account_window_is_labelled_equally_on_screen_and_in_excel(tmp_path, counts, label):
+    import database
+    from openpyxl import load_workbook
+    from threading import Event
+    from services.daily_cache import DailyCacheStore
+    from services.device_config import DeviceConfigRepository
+    from services.report_export_job import export_report_selection
+    from services.report_snapshot import load_report_snapshot
+    from services.subject_history import SubjectDailyCacheStore
+    from ui.cloud_reports import CloudReportsWidget
+
+    day = grouped_day(account_drop=True, account_names=("TEAM", "team"), account_values=counts)
+    path = database.get_db_path()
+    data = load_report_snapshot(1, (str(day), str(day)), cache=DailyCacheStore(),
+                                subject_cache=SubjectDailyCacheStore(), repository=DeviceConfigRepository(),
+                                cancelled=Event(), database_path=path).data
+    view = CloudReportsWidget()
+    try:
+        view.tabs.setCurrentIndex(1)
+        view.set_data(**data, tab_index=1)
+        for button in (view.user_overview_button, view.user_printers_button):
+            button.click()
+            view._render_users_table()
+            table = view.users_table
+            assert table.item(0, 0).text() == "team"
+            if label == "ช่วง +2":
+                assert "(+2)" in table.item(0, 0).toolTip()
+            assert table.item(0, table.columnCount() - 2).text() == label
+            assert table.item(0, table.columnCount() - 1).text() == "—"
+        legacy = load_report_snapshot(4, (str(day), str(day)), cache=DailyCacheStore(),
+                                      subject_cache=SubjectDailyCacheStore(), repository=DeviceConfigRepository(),
+                                      cancelled=Event(), database_path=path).data
+        view.tabs.setCurrentIndex(4)
+        view.set_data(**legacy, tab_index=4)
+        view.legacy_view.setCurrentIndex(3)
+        table = view.legacy_user_table
+        assert table.item(0, 0).text() == "team (account)"
+        assert [table.item(0, i).text() for i in (1, 2)] == [label, label]
+    finally:
+        view.close()
+    outfile = tmp_path / "interval.xlsx"
+    export_report_selection(outfile, day, day, database_path=path, devices=data["devices"],
+                            cancelled=Event(), progress=lambda *args: None)
+    book = load_workbook(outfile, data_only=True)
+    try:
+        sheet = book["มุมมองผู้ใช้"]
+        row, = [r for r in sheet.iter_rows(min_row=5) if r[0].value == "team"]
+        assert row[-4].value == row[-2].value == label
+        assert row[-3].value is None and row[-1].value == "ตรวจสอบ"
+        if label == "ช่วง +2":
+            assert "(+2)" in row[-2].comment.text
+        assert list(book["Legacy-ผู้ใช้"].values)[4] == ("team (account)", label, label)
+        assert list(book["การใช้งานรายเครื่อง"].values)[4][24] == 4
+    finally:
+        book.close()
 
 
 def test_account_issue_cannot_clear_printer_or_billing_holds():

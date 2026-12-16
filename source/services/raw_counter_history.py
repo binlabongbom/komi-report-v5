@@ -19,6 +19,7 @@ from komi_snmp_profiler.models import MeterReading
 from komi_snmp_profiler.subject_identity import prefer_subject_name
 from services.counter_evidence import require_consistent_counters
 from services.observation_time import compare_observation_time, observation_stamp
+from services.roaming_report import AccountWindow
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class RawCounterDailyRecord:
     pending_review: bool = False
     baseline_reviewed: bool = False
     remarks: tuple[str, ...] = ()
+    account_window: AccountWindow | None = None
 
     @property
     def needs_review(self) -> bool:

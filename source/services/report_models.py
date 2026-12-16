@@ -31,6 +31,7 @@ def cooperate(cancelled, index=0):
 class RawCell:
     total: float
     needs_review: bool
+    account_windows: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -62,8 +63,11 @@ def build_legacy_raw_tables(records, devices, *, cancelled=None):
     subject_records, user_device_names = [], {}
     machine, users, daily = {}, {}, {}
     def add(bucket, key, item):
-        total, review = bucket.get(key, (0.0, False))
-        bucket[key] = (total + float(getattr(item, "delta_value", 0.0)), review or bool(getattr(item, "needs_review", False)))
+        total, review, windows = bucket.get(key, (0.0, False, ()))
+        if window := getattr(item, "account_window", None):
+            windows += (window,)
+        bucket[key] = (total + float(getattr(item, "delta_value", 0.0)),
+                       review or bool(getattr(item, "needs_review", False)), windows)
     for index, item in enumerate(records):
         cooperate(cancelled, index)
         slot = int(item.device_slot)
@@ -185,15 +189,21 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         )
         identity = names.key(item)[1]
         row["source_accounts"].add((slot, identity, str(item.subject_type), str(item.subject_id)))
+        windows = getattr(item, "account_windows", ())
+        if windows:
+            # ยอดที่ยืนยันได้เฉพาะช่วงไม่ใช่ยอดรวมสำหรับกราฟ การคิดราคา หรือรายงานทั้งวัน
+            row.setdefault("account_windows", []).extend(windows)
+            row["by_slot"][slot].setdefault("account_windows", []).extend(windows)
         row["quantity_verified"] = row["quantity_verified"] and bool(
             getattr(item, "sample_count", 0) > 0 and item.latest_total is not None
             and not getattr(item, "incomplete_days", 0) and not item.needs_review
         )
-        row["usage"] += float(item.period_usage)
+        usage = 0.0 if windows else float(item.period_usage)
+        row["usage"] += usage
         if item.latest_total is not None:
             row["latest"] = max(row["latest"], float(item.latest_total))
-        row["printers"][identity] += float(item.period_usage)
-        row["by_slot"][slot]["total"] += float(item.period_usage)
+        row["printers"][identity] += usage
+        row["by_slot"][slot]["total"] += usage
         row["review"] = row["review"] or bool(item.needs_review)
         if item.needs_review:
             from services.roaming_report import INTERVAL_PREFIX
@@ -214,7 +224,7 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         cooperate(cancelled, group_index)
         key = subject_group_keys.get((slot, identity, subject_type, subject_id))
         row = grouped.get(key)
-        if row is None:
+        if row is None or row.get("account_windows"):
             continue
         breakdown = breakdown_from_raw_records(raw_records)
         slot_row = row["by_slot"][slot]

@@ -67,6 +67,7 @@ def _keep_name(names, key, name, rank):
 class SubjectNameIndex:
     names: dict
     slot_identities: dict
+    pending: frozenset = frozenset()
 
     def compatible_device_evidence(self, evidence):
         """Fill missing physical device-day keys from unambiguous legacy keys.
@@ -113,7 +114,10 @@ class SubjectNameIndex:
                 return cached
         slot, identity, kind, subject_id = key
         name = self._name(record, key)
-        if not subject_name_is_placeholder(subject_id, name):
+        if key in self.pending:
+            # ชื่อที่ยังต้องตรวจไม่ใช้จับคู่ข้ามบัญชีหรือข้ามเครื่อง แม้สะกดเหมือนกัน
+            group = f"pending:{key!r}"
+        elif not subject_name_is_placeholder(subject_id, name):
             group = f"{kind}:name:{name.casefold()}"
         else:
             group = f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
@@ -132,6 +136,7 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     an identity across slots or printer replacements.
     """
     names, identities, physical = {}, {}, {}
+    pending = set()
     for source_rank, records in ((1, subjects), (0, raw_records)):
         previous_witness = None
         for index, record in enumerate(records):
@@ -145,6 +150,9 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
             subject_id = str(getattr(record, "subject_id", "") or "")
             if not kind or not subject_id:
                 continue
+            key = slot, identity, kind, subject_id
+            if getattr(record, "account_window", None) or getattr(record, "account_windows", ()):
+                pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()
             observed = _name_observation(record)
             # Native dates and strings compare exactly as their day text does.
@@ -156,15 +164,17 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
             if witness == previous_witness:
                 continue
             previous_witness = witness
-            key = slot, identity, kind, subject_id
             # Counter fields do not affect a name witness. Skip only adjacent
             # duplicates, retaining later A→B→A ties and every source record.
             _keep_name(names, key, name, (str(observed)[:10], source_rank))
     slot_identities = {slot: next(iter(values)) for slot, values in identities.items() if len(values) == 1}
-    resolved = {}
+    resolved, isolated = {}, set()
     for key, (name, rank) in names.items():
         slot, identity, kind, subject_id = key
         if identity == f"slot:{slot}":
             identity = slot_identities.get(slot, identity)
-        _keep_name(resolved, (slot, identity, kind, subject_id), name, rank)
-    return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities)
+        target = slot, identity, kind, subject_id
+        if key in pending:
+            isolated.add(target)
+        _keep_name(resolved, target, name, rank)
+    return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities, frozenset(isolated))

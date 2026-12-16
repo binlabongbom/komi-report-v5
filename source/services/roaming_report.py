@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime
@@ -20,6 +21,14 @@ class EpochHistory(NamedTuple):
     points: dict
     drops: set
     timestamps: dict
+    account_names: dict
+    neighbors: dict
+
+
+def read_neighbors(observed):
+    # ใช้รอบอ่านทั้งหมด รวมรอบที่ไม่มีบัญชีนี้ และนับเวลาที่ซ้ำกันครั้งเดียว
+    times = [None, *sorted(set(observed)), None]
+    return {times[i]: (times[i - 1], times[i + 1]) for i in range(1, len(times) - 1)}
 
 
 def _key(c):
@@ -50,6 +59,7 @@ def _history(conn, epoch):
     base = epoch["document"]["baseline_event"]
     anchor = base["payload"]
     points = defaultdict(dict)
+    account_names, observed = {}, set()
     drops, sources, seen = set(), set(), set()
     for event_id, source, stamp, raw in conn.execute(
         """
@@ -78,8 +88,15 @@ def _history(conn, epoch):
         at = datetime.fromisoformat(stamp)
         if at.tzinfo is None or at < datetime.fromisoformat(anchor["observed_at"]):
             return None
+        observed.add(at)
         for c in p["reading"]["counters"]:
             k = _key(c)
+            if k[1] == "account":
+                # ชื่อเล็กใหญ่ต่างกันอาจเป็นคนละบัญชี แม้เครื่องจะใช้รหัสเดิม
+                name = (c.get("subject_name") or "").strip()
+                entry = (k[2], at)
+                if account_names.setdefault(entry, name) != name:
+                    account_names[entry] = None
             value = Fraction(str(c["count"]))
             if value < 0 or (at in points[k] and points[k][at] != value):
                 return None  # A clock tie cannot prove which reading came last.
@@ -92,7 +109,58 @@ def _history(conn, epoch):
         times = timestamps[k] = sorted(values)
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
-    return EpochHistory(points, drops, timestamps)
+    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed))
+
+
+@dataclass(frozen=True)
+class AccountWindow:
+    name: str
+    increase: Fraction | None
+    note: str
+
+
+def account_windows(proof, key, zone):
+    """แยกเฉพาะวันซึ่งนำยอดจากชื่อหรือรอบก่อนหน้ามารวมไม่ได้"""
+    if not proof or key[1] != "account" or not key[2]:
+        return {}
+    values = proof.points.get(key, {})
+    windows = {}
+    previous = None
+    times = proof.timestamps.get(key, ())
+    for index, at in enumerate(times):
+        day = at.astimezone(zone).date()
+        name = proof.account_names.get((key[2], at))
+        value = values[at]
+        before, after = proof.neighbors[at]
+        new_day = previous is None or previous.astimezone(zone).date() != day
+        if new_day:
+            pending = before is not None and before.astimezone(zone).date() == day
+        # ไม่ต่อช่วงข้ามการรีเซ็ต การเปลี่ยนชื่อ หรือรอบที่ไม่มีตัวนับนี้
+        interrupted = previous is not None and (
+            not name or name != proof.account_names.get((key[2], previous))
+            or value < values[previous]
+            or before != previous
+        )
+        if new_day or interrupted:
+            opening = value
+        if value == opening:
+            first = at
+        pending = pending or interrupted or not name
+        last_today = index + 1 == len(times) or times[index + 1].astimezone(zone).date() != day
+        if last_today and (pending or (after is not None and after.astimezone(zone).date() == day)):
+            increase = value - opening if name and value > opening else None
+            note = (_note(first, at, opening, value) if increase is not None else
+                    "ข้อมูลบัญชีขาดช่วงหรือเปลี่ยนชื่อ ยังไม่ยืนยันยอดรายวัน")
+            windows[day] = AccountWindow(name or "", increase, note)
+        previous = at
+    return windows
+
+
+def window_label(windows, *, english=False):
+    # ค่าเป็นข้อความเพื่อไม่ให้ Excel รวมยอดช่วงนี้เป็นยอดรายวันโดยอัตโนมัติ
+    if len(windows) == 1 and windows[0].increase is not None:
+        return ("Interval +" if english else "ช่วง +") + str(windows[0].increase)
+    return "Review" if english else "รอตรวจ"
 
 
 def accepts_local(witness, proof, epoch, key, first, last, opening, closing, delta, resolutions, *, held=False):
@@ -174,10 +242,12 @@ def project_record(row, replacements):
     r = replacements.get(key)
     if r is None:
         return row
-    pending = bool(r.issues)
+    pending = bool(r.issues or r.account_window)
     return replace(
         row,
-        opening_value=float(r.opening if DROP in r.issues else r.closing - r.delta),
+        opening_value=float(r.opening if DROP in r.issues or r.account_window else r.closing - r.delta),
+        subject_name=(r.account_window.name or r.subject_id) if r.account_window else row.subject_name,
+        account_window=r.account_window,
         closing_value=float(r.closing),
         delta_value=float(r.delta),
         sample_count=r.count,
@@ -187,7 +257,7 @@ def project_record(row, replacements):
         incomplete=pending,
         pending_review=pending,
         baseline_reviewed=False,
-        remarks=r.remarks + ((review_labels(r.issues),) if pending else ()),
+        remarks=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
     )
 
 
@@ -204,7 +274,11 @@ def interval_note(points, day, zone):
     last, closing = readings[-1]
     if closing > opening:
         first = max(t for t, v in readings[start:] if v == opening)
-        return (
-            f"{INTERVAL_PREFIX}{first.astimezone():%d/%m/%Y %H:%M:%S}–{last.astimezone():%H:%M:%S %z} "
-            f"{opening} → {closing} (+{closing - opening}) ยังไม่ยืนยันยอดรายวัน"
-        )
+        return _note(first, last, opening, closing)
+
+
+def _note(first, last, opening, closing):
+    return (
+        f"{INTERVAL_PREFIX}{first.astimezone():%d/%m/%Y %H:%M:%S}–{last.astimezone():%H:%M:%S %z} "
+        f"{opening} → {closing} (+{closing - opening}) ยังไม่ยืนยันยอดรายวัน"
+    )

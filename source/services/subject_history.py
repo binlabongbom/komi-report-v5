@@ -16,6 +16,7 @@ from services.billing_periods import billing_month_range
 from services.counter_evidence import require_consistent_counters
 from services.daily_cache import DailyCacheStore
 from services.observation_time import compare_observation_time, observation_stamp
+from services.roaming_report import AccountWindow
 
 
 def _timestamp(value: str) -> float:
@@ -109,11 +110,12 @@ class SubjectDailyRecord:
     device_identity: str = ""
     device_name_snapshot: str = ""
     device_serial_snapshot: str = ""
+    account_window: AccountWindow | None = None
 
 
 # Report aggregation only needs immutable attribute access. Keep its temporary
 # daily rows compact without changing the public dataclass used by collectors.
-_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)))
+_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None,))
 
 
 @dataclass(frozen=True)
@@ -137,12 +139,13 @@ class SubjectPeriodUsage:
     device_serial_snapshot: str = ""
     name_observed_on: date | None = None
     observed_days: tuple[date, ...] | None = None
+    account_windows: tuple[AccountWindow, ...] = ()
 
     @property
     def needs_review(self) -> bool:
         from services.shared_report_history import SHARED_REMARK
 
-        return bool(self.reset_count or self.missing_baseline_days or any(
+        return bool(self.account_windows or self.reset_count or self.missing_baseline_days or any(
             note != SHARED_REMARK and not note.startswith(
                 ('ฉบับแก้ไขจากหลักฐาน Web', 'ยอดสะสมช่วงขาดการอ่าน:')) for note in self.warnings))
 
@@ -873,6 +876,8 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
         if "observed_days" in bucket:
             bucket["observed_days"].append(record.record_date.isoformat())
         bucket["period_usage"] += record.delta_total
+        if getattr(record, "account_window", None) is not None:
+            bucket.setdefault("account_windows", []).append(record.account_window)
         bucket["reset_count"] += record.reset_count
         bucket["missing_baseline_days"] += int(record.missing_baseline)
         bucket["incomplete_days"] += int(record.incomplete)
@@ -907,6 +912,7 @@ def subject_period_results(buckets):
             sample_count=bucket["sample_count"],
             latest_at=bucket["latest_at"],
             warnings=tuple(sorted(bucket["warnings"])),
+            account_windows=tuple(bucket.get("account_windows", ())),
             observed_days=(tuple(date.fromisoformat(day) for day in sorted(set(bucket["observed_days"])))
                            if "observed_days" in bucket else None),
             device_identity=device_identity,

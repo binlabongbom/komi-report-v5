@@ -530,6 +530,10 @@ def _raw_total(records) -> float | str:
     values = tuple(records)
     if not values:
         return "—"
+    windows = tuple(w for item in values if (w := getattr(item, "account_window", None)))
+    if windows:
+        from services.roaming_report import window_label
+        return window_label(windows, english=_export_language.get() == "en")
     total = sum(float(item.delta_value) for item in values)
     if any(item.needs_review for item in values):
         return f"{total:g} · {_export_text('รอตรวจสอบยอดมิเตอร์', 'Meter review required')}"
@@ -989,6 +993,10 @@ def _write_user_sheet(
     }
     for row_index, (group_key, group) in enumerate(ordered_groups, start=first_user):
         subject_records = tuple(group["records"])
+        windows = tuple(w for record in subject_records for w in getattr(record, "account_windows", ()))
+        if windows:
+            from services.roaming_report import window_label
+            interval = window_label(windows, english=_export_language.get() == "en")
         subject_keys_by_device = defaultdict(set)
         subject_usage = defaultdict(float)
         for record in subject_records:
@@ -1009,6 +1017,11 @@ def _write_user_sheet(
         for device in devices:
             if device.key not in subject_keys_by_device:
                 row.extend([None] * len(OPERATION_DEVICE_SUBHEADERS))
+                continue
+            if windows:
+                # แยกข้อความบอกช่วงออกจากยอดรายวันและยอดเงิน ไม่ให้สูตรรวมซ้ำ
+                row.extend([None] * (len(OPERATION_DEVICE_SUBHEADERS) - 2))
+                row.extend((interval, None))
                 continue
             usage = sum(
                 subject_usage[(*device.key, kind, subject_id)]
@@ -1061,11 +1074,14 @@ def _write_user_sheet(
             )
         row.extend(
             (
-                sum(record.period_usage for record in subject_records),
+                interval if windows else sum(record.period_usage for record in subject_records),
                 _export_text("ตรวจสอบ", "Review") if needs_review else _export_text("พร้อมใช้", "Ready"),
             )
         )
         _write_row(worksheet, row_index, row, currency_columns=currency_columns)
+        if windows:
+            worksheet.cell(row_index, total_columns - 1).comment = Comment(
+                "\n".join(w.note for w in windows), "KOMI Report")
         if len(ids) > 1:
             for column, local_id in enumerate(ids, start=3):
                 slots = sorted({item.device_slot + 1 for item in subject_records if str(item.subject_id) == local_id})

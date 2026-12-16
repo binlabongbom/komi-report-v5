@@ -2000,6 +2000,9 @@ class CloudReportsWidget(QWidget):
             if value is None:
                 return "—"
             if isinstance(value, RawCell):
+                if value.account_windows:
+                    from services.roaming_report import window_label
+                    return window_label(value.account_windows, english=get_language() == ENGLISH)
                 suffix = " · " + tr("รอตรวจสอบ", "Review") if value.needs_review else ""
                 return _number(value.total) + suffix
             return value
@@ -2319,6 +2322,13 @@ class CloudReportsWidget(QWidget):
                 displayed = tuple(row['by_slot'].get(slot, {}) for slot in slots)
             for (_, _, expanded), slot_row in zip(groups, displayed, strict=True):
                 fields = detail_fields if expanded else ('print', 'copy', 'scan', 'total', 'cost')
+                windows = (row if overview else slot_row).get('account_windows')
+                if windows:
+                    from services.roaming_report import window_label
+                    # แสดงช่วงในช่องรวมเท่านั้น ไม่ใส่ยอดแยกประเภทหรือราคาที่หลักฐานยังไม่ครบ
+                    label = window_label(windows, english=get_language() == ENGLISH)
+                    values.extend(label if field == 'total' else '—' for field in fields)
+                    continue
                 for field in fields:
                     available = bool(slot_row)
                     if field in ('print', 'copy', 'scan', 'cost'):
