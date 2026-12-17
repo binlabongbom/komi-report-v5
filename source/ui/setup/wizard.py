@@ -286,6 +286,7 @@ class SetupWizardV5(QDialog):
         *,
         icon: QStyle.StandardPixmap = QStyle.StandardPixmap.SP_MessageBoxWarning,
         notice_details: str | None = None,
+        extra_action: QPushButton | None = None,
     ) -> QDialog:
         """Build a stable cross-platform alert instead of a native QMessageBox.
 
@@ -372,6 +373,8 @@ class SetupWizardV5(QDialog):
         copy_diagnostic = btn(tr('คัดลอกรายละเอียด', 'Copy details'), 'outline')
         copy_diagnostic.clicked.connect(lambda: QApplication.clipboard().setText(report))
         actions.addWidget(copy_diagnostic)
+        if extra_action is not None:
+            actions.addWidget(extra_action)
         actions.addStretch()
         confirm = btn(tr("ตกลง", "OK"), "primary")
         confirm.setAccessibleName(tr("ปิดข้อความ", "Close message"))
@@ -502,6 +505,10 @@ class SetupWizardV5(QDialog):
         step.privacy_notice_requested.connect(self._show_privacy_notice)
         # Explicit aliases preserve integrations that access wizard controls.
         self.company_scroll = step.company_scroll
+        if not self.lab_mode and not self.edit_mode:
+            from ui.setup.enrollment_database import offer_previous_database
+
+            offer_previous_database(self)
         self.secondary_join_card = step.secondary_join_card
         self.secondary_join_title = step.secondary_join_title
         self.secondary_join_status = step.secondary_join_status
@@ -650,6 +657,8 @@ class SetupWizardV5(QDialog):
 
     def _secondary_join_clicked(self) -> None:
         if self.secondary_candidates:
+            if not self._enrollment_database_ready():
+                return
             self._show_secondary_candidate_dialog(self.secondary_candidates)
             return
         self._start_secondary_discovery()
@@ -798,11 +807,29 @@ class SetupWizardV5(QDialog):
 
         return self._open_wizard_child(dialog, candidate_finished)
 
+    def _enrollment_database_ready(self) -> bool:
+        from services.peer_enrollment import EnrollmentDatabaseInUse, check_enrollment_database
+        from ui.setup.enrollment_database import show_existing_database
+
+        try:
+            check_enrollment_database()
+        except EnrollmentDatabaseInUse as error:
+            show_existing_database(self, error)
+            return False
+        except Exception as error:
+            title = tr("ตรวจฐานข้อมูลไม่สำเร็จ", "Database check failed")
+            self._show_wizard_message(title, with_diagnostic(str(error), error, title))
+            return False
+        return True
+
     def _start_secondary_snapshot(
         self,
         candidate: SecondaryPeerCandidate,
     ) -> None:
         if self._secondary_sync_thread is not None:
+            return
+        # ตรวจอีกครั้งหลังยืนยัน ก่อนคัดลอกฐานหรือเปลี่ยนตำแหน่งที่ใช้งาน
+        if not self._enrollment_database_ready():
             return
         try:
             self._activate_selected_database_path()
@@ -874,7 +901,12 @@ class SetupWizardV5(QDialog):
                 tr("ยกเลิกการ Sync แล้ว · ยังไม่มีการเปลี่ยนแปลง", "Sync cancelled · no changes were made")
             )
             return
-        from services.peer_enrollment import EnrollmentPreview
+        from services.peer_enrollment import EnrollmentDatabaseInUse, EnrollmentPreview
+        if isinstance(snapshot, EnrollmentDatabaseInUse):
+            from ui.setup.enrollment_database import show_existing_database
+
+            show_existing_database(self, snapshot)
+            return
         if isinstance(snapshot, EnrollmentPreview):
             if self.secondary_enrollment is not None:
                 self.secondary_enrollment.close()
@@ -1044,9 +1076,16 @@ class SetupWizardV5(QDialog):
         target = plain_path(self.selected_database_path.expanduser())
         if target == active:
             return
+        from services.peer_reinstallation import enrollment_return_path
+
+        previous = enrollment_return_path(active, self.runtime_config_path)
         created = copy_database_for_first_run(target)
         try:
-            save_runtime_database_path(created, config_path=self.runtime_config_path)
+            if previous is None:
+                save_runtime_database_path(created, config_path=self.runtime_config_path)
+            else:
+                # การเลือกที่เก็บใหม่ระหว่างตั้งค่าต้องไม่ทำให้ปุ่มกลับฐานเดิมหาย
+                save_runtime_database_path(created, config_path=self.runtime_config_path, enrollment_previous=previous)
         except Exception:
             created.unlink(missing_ok=True)
             raise

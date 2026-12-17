@@ -122,7 +122,9 @@ def load_runtime_settings(
 RUNTIME_SETTINGS = load_runtime_settings()
 
 
-def save_runtime_database_path(path: Path, *, config_path: Path | None = None) -> Path:
+def save_runtime_database_path(
+    path: Path, *, config_path: Path | None = None, enrollment_previous: Path | None = None
+) -> Path:
     """Persist the database selected during first-run setup without losing other TOML keys."""
     from services.side_by_side import plain_path, require_owned_database
     destination = plain_path(Path(path).expanduser())
@@ -137,9 +139,17 @@ def save_runtime_database_path(path: Path, *, config_path: Path | None = None) -
         current = ""
 
     assignment = f"db_path = {json.dumps(str(destination), ensure_ascii=False)}"
+    # จดทางกลับเฉพาะการแยกฐานเข้ากลุ่ม ผูกกับปลายทางและบันทึกพร้อม db_path ในครั้งเดียว
+    if enrollment_previous is not None:
+        previous = require_owned_database(enrollment_previous)
+        require_owned_database(destination)
+        if previous == destination:
+            raise ValueError("ต้องเลือกฐานแยกจากฐานเดิม")
+        pair = json.dumps([str(destination), str(previous)], ensure_ascii=False)
+        assignment += f"\nenrollment_return = {pair}"
     runtime_match = re.search(r"(?ms)^\[runtime\]\s*$.*?(?=^\[|\Z)", current)
     if runtime_match:
-        block = runtime_match.group(0)
+        block = re.sub(r"(?m)^[ \t]*enrollment_return[ \t]*=.*(?:\n|$)", "", runtime_match.group(0))
         if re.search(r"(?m)^\s*db_path\s*=.*$", block):
             updated_block = re.sub(
                 r"(?m)^\s*db_path\s*=.*$", lambda _match: assignment, block, count=1
@@ -151,6 +161,11 @@ def save_runtime_database_path(path: Path, *, config_path: Path | None = None) -
         separator = "" if not current or current.endswith("\n") else "\n"
         updated = f"{current}{separator}[runtime]\n{assignment}\n"
 
+    # อ่านกลับก่อนแทนที่ไฟล์ เพื่อไม่ทิ้งไฟล์ตั้งค่าที่เปิดโปรแกรมครั้งถัดไปไม่ได้
+    if enrollment_previous is not None or "enrollment_return" in current:
+        saved = tomllib.loads(updated)["runtime"]
+        if Path(saved["db_path"]) != destination:
+            raise ValueError("ตำแหน่งฐานข้อมูลไม่ตรงกับที่เลือก")
     temporary = selected_config.with_name(f".{selected_config.name}.tmp")
     temporary.write_text(updated, encoding="utf-8")
     temporary.replace(selected_config)

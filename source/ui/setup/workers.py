@@ -512,9 +512,13 @@ class SecondarySnapshotWorker(QObject):
 
     @pyqtSlot()
     def run(self) -> None:
+        from services.peer_enrollment import EnrollmentDatabaseInUse
+
         try:
             preview = SecondaryPeerClient().prepare_enrollment(self.candidate, cancelled=self.cancelled.is_set)
             self.finished.emit(preview, "")
+        except EnrollmentDatabaseInUse as exc:
+            self.finished.emit(exc, "")
         except Exception as exc:
             self.finished.emit({}, str(exc))
 

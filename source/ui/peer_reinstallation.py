@@ -13,15 +13,33 @@ from widgets import btn
 
 
 class PeerReinstallationDialog(QDialog):
-    def __init__(self,parent=None):
+    def __init__(self, parent=None, *, enrollment_config=None, return_to=None):
         super().__init__(parent)
+        self.enrollment_config = enrollment_config
+        self.returning = return_to is not None
         self.source = Path(get_db_path()).resolve()
         self.future = self.target = None
         self.setWindowTitle(tr('เริ่มสมาชิกใหม่โดยเก็บฐานเดิม', 'Start a new member and keep the old database'))
         self.setMinimumSize(640,420)
         layout = QVBoxLayout(self)
-        layout.addWidget(plain(tr(
-            'ใช้เมื่อทีมติดตั้งยืนยันว่ากู้กุญแจเดิมไม่ได้ จะสร้างฐานว่างอีกไฟล์และเริ่ม Wizard ใหม่เมื่อเปิดโปรแกรมครั้งถัดไป ฐานเดิมและ Archive ยังอยู่ครบ แต่ประวัติเดิมจะไม่ถูกนำเข้าฐานใหม่อัตโนมัติ\n\nเครื่องในกลุ่มเดิมเปิดรับสมาชิกไว้ตลอด ถ้าไม่พบกลุ่ม ให้ทีมติดตั้งค้นซ้ำหรือกรอก IP เครื่องที่แชร์ การลงทะเบียน Host ของการติดตั้งใหม่ยังเป็นขั้นตอนปกติ',
+        if self.returning:
+            self.setWindowTitle(tr('กลับไปใช้ฐานเดิม', 'Return to the previous database'))
+            layout.addWidget(plain(tr(
+                'เมื่อยืนยัน โปรแกรมจะปิด เปิดอีกครั้งเพื่อใช้ฐานเดิม ทั้งสองไฟล์จะยังอยู่ครบ',
+                'Confirm to close the app. Reopen it to use the previous database. Both files are kept.')))
+        elif enrollment_config is not None:
+            layout.addWidget(plain(tr(
+                'ใช้เมื่อต้องการเข้ากลุ่มอื่นเป็นสมาชิกใหม่เท่านั้น ฐานเดิมและประวัติยังอยู่ที่เดิม '
+                'ฐานใหม่จะไม่รับประวัติ ตัวตน หรือสิทธิ์ลงทะเบียนเดิม ต้องตั้งค่าและลงทะเบียนตามปกติ\n\n'
+                'เลือกชื่อไฟล์ที่ยังไม่มีอยู่ แล้วสร้างฐานว่าง เมื่อยืนยันให้ใช้ฐานใหม่ ให้เปิดโปรแกรมอีกครั้ง '
+                'หากต้องการย้อนกลับ ให้กด “กลับไปใช้ฐานเดิม” ที่หน้าองค์กรก่อนบันทึกการตั้งค่า',
+                'Use only to join another group as a new member. The original database and history stay in place. '
+                'The new database starts without the old history, identity or registration. Normal setup and registration are required.\n\n'
+                'Create a separate file, confirm the switch and reopen the app. To undo, choose Return to the previous database '
+                'on the Organization page before saving setup.')))
+        else:
+            layout.addWidget(plain(tr(
+                'ใช้เมื่อทีมติดตั้งยืนยันว่ากู้กุญแจเดิมไม่ได้ จะสร้างฐานว่างอีกไฟล์และเริ่ม Wizard ใหม่เมื่อเปิดโปรแกรมครั้งถัดไป ฐานเดิมและ Archive ยังอยู่ครบ แต่ประวัติเดิมจะไม่ถูกนำเข้าฐานใหม่อัตโนมัติ\n\nเครื่องในกลุ่มเดิมเปิดรับสมาชิกไว้ตลอด ถ้าไม่พบกลุ่ม ให้ทีมติดตั้งค้นซ้ำหรือกรอก IP เครื่องที่แชร์ การลงทะเบียน Host ของการติดตั้งใหม่ยังเป็นขั้นตอนปกติ',
             'Use after the installation team confirms the original key cannot be restored. Create a separate empty database and run the Wizard on next launch. The old database and archives remain intact; old history is not automatically merged.\n\nExisting computers keep joining enabled. If the group is not found, the installation team can retry discovery or enter its IP. Normal Host registration still applies to the new installation.')))
         layout.addWidget(plain(str(self.source)))
         self.path = QLineEdit()
@@ -37,6 +55,15 @@ class PeerReinstallationDialog(QDialog):
         self.ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.ok.setText(tr('สร้างฐานใหม่', 'Create new database'))
         self.ok.setEnabled(False)
+        if self.returning:
+            self.target = return_to
+            self.path.setText(str(return_to))
+            choose.hide()
+            self.ok.setText(tr('ใช้ฐานเดิมและปิดโปรแกรม', 'Use previous database and close'))
+            self.ok.setEnabled(True)
+        self.ok.setAutoDefault(False)
+        if self.enrollment_config is not None:
+            self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         self.buttons.accepted.connect(self.run)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -55,12 +82,18 @@ class PeerReinstallationDialog(QDialog):
             self.ok.setEnabled(True)
 
     def run(self):
-        if self.future is not None:
+        if self.future is not None or self.result() == QDialog.DialogCode.Accepted:
             return
         if self.target is not None:
             from runtime_config import save_runtime_database_path
             try:
-                save_runtime_database_path(self.target)
+                if self.enrollment_config is None:
+                    save_runtime_database_path(self.target)
+                else:
+                    from services.peer_reinstallation import select_enrollment_database
+
+                    select_enrollment_database(self.source, self.target, self.enrollment_config,
+                                               returning=self.returning)
             except Exception as error:
                 self.status.setText(str(error))
                 return
@@ -85,6 +118,8 @@ class PeerReinstallationDialog(QDialog):
             self.status.setText(tr('สร้างฐานว่างแล้ว ยืนยันเพื่อปิดโปรแกรม จากนั้นเปิดใหม่เพื่อเริ่ม Wizard ฐานเดิมยังเก็บอยู่ที่ตำแหน่งเดิม',
                 'Empty database created. Confirm to close the app, then launch it again for the Wizard. The original database is preserved.'))
             self.ok.setText(tr('ใช้ฐานใหม่และปิดโปรแกรม', 'Use new database and close'))
+            if self.enrollment_config is not None:
+                self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setFocus()
         self.ok.setEnabled(True)
 
     def reject(self):
