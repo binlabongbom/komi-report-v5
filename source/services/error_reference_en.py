@@ -199,6 +199,18 @@ REFERENCE_EN = {
         "Under Settings, Automation, check the latest computer roles alongside the reported reading scope.",
         "Enable reading on an authorized group computer and allow the next reader selection to run.",
     ),
+    "peer_database_in_use": (
+        "Existing database in use",
+        "First-time enrollment needs an empty database to preserve existing membership, settings and history.",
+        "Check for a group, pending enrollment, configured printers or existing records in this database.",
+        "Reconnect existing members in Network settings. For a different group, keep this database and use a separate new one.",
+    ),
+    "web_session_redirect": (
+        "Web Connection returned to the start page",
+        "The printer returned its start page instead of the meter report.",
+        "Check whether the response is the Web Connection start page.",
+        "Wait for the next reading. If it happens again, check Web Connection access.",
+    ),
     "slot_baseline_missing": (
         "Shared meter baseline missing",
         "This LAN group slot is enabled but lacks a confirmed baseline. Reading stopped before contacting the printer.",

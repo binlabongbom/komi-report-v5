@@ -55,13 +55,40 @@ def _state(conn):
     return digest.hexdigest()
 
 
+class EnrollmentDatabaseInUse(ValueError):
+    diagnostic_code = 'peer_database_in_use'
+
+    def __init__(self, reason):
+        from services.error_codes import ERROR_CODES
+        self.reason = reason
+        # รหัสคงที่ช่วยให้หน้าจอจำแนกเหตุได้แม้ worker ส่งกลับได้เฉพาะข้อความ
+        super().__init__(f"ฐานข้อมูลนี้มีข้อมูลอยู่แล้ว จึงหยุดการเข้ากลุ่มเพื่อเก็บข้อมูลเดิมไว้\n"
+                         f"Error Code: {ERROR_CODES[self.diagnostic_code]}")
+
+
 def _fresh(conn):
-    for table in ('lan_peer_group', 'peer_settings_revisions', 'web_observations',
-                  'billing_ledger', 'daily_meter_records', 'report_detail_archives', 'readings'):
+    # ใช้เงื่อนไขเดียวกันก่อนขอสิทธิ์ ก่อนดูตัวอย่าง และในธุรกรรมบันทึก
+    if conn.execute("SELECT 1 FROM settings WHERE key='peer_enrollment_pending' AND value<>''").fetchone():
+        raise EnrollmentDatabaseInUse('pending')
+    if conn.execute('SELECT 1 FROM lan_peer_group LIMIT 1').fetchone():
+        raise EnrollmentDatabaseInUse('group')
+    for table in ('peer_settings_revisions', 'web_observations', 'billing_ledger',
+                  'daily_meter_records', 'report_detail_archives', 'readings',
+                  'slot_meter_epochs', 'shared_report_days', 'shared_report_months',
+                  'price_history', 'lan_peer_members'):
         if conn.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone():
-            raise ValueError('ใช้ฐานข้อมูลใหม่สำหรับเข้ากลุ่ม เก็บฐานเดิมไว้ตรวจสอบและให้ทีมติดตั้งช่วยกู้ข้อมูล')
-    if conn.execute('SELECT 1 FROM devices WHERE enabled=1').fetchone():
-        raise ValueError('ฐานนี้ตั้งค่าแล้ว ให้ใช้ฐานข้อมูลใหม่เพื่อเข้ากลุ่มโดยไม่เขียนทับข้อมูลเดิม')
+            raise EnrollmentDatabaseInUse('history')
+    # การรับกลุ่มแทนที่ทั้งตาราง จึงต้องรักษาเครื่องที่ปิดใช้งานไว้ด้วย
+    if conn.execute('SELECT 1 FROM devices LIMIT 1').fetchone():
+        raise EnrollmentDatabaseInUse('devices')
+
+
+def check_enrollment_database(path=None):
+    """ตรวจฐานที่ใช้อยู่ก่อนเลือกปลายทางหรือขอสิทธิ์ โดยไม่สร้างไฟล์ฐานใหม่"""
+    uri = Path(path or get_db_path()).resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as conn:
+        conn.execute('BEGIN')
+        _fresh(conn)
 
 
 def prepare_enrollment_source(access, *, runtime_root=None, host=None, port=PEER_PORT):
@@ -191,6 +218,7 @@ class EnrollmentPreview:
     contact: dict = field(repr=False)
     committed: bool = False
     candidate: dict | None = None
+    _confirmed: bool = field(default=False, init=False, repr=False)
 
     def snapshot(self):
         """Compatibility view for the existing Wizard; history stays complete."""
@@ -225,12 +253,16 @@ class EnrollmentPreview:
             raise ValueError('Invalid local enrollment settings')
         if local_settings.get('installation_id', self.identity.installation_id) != self.identity.installation_id:
             raise ValueError('Installation changed after review')
+        # หากคำตอบหาย ยังต้องส่งยืนยันอีกครั้ง แต่หลังได้รับคำตอบแล้วไม่ส่งซ้ำ
+        if self._confirmed:
+            return self.head
         if not self.committed:
+            check_enrollment_database(self.path)
             self.vault.save(f'komi-report-v5:lan:{self.identity.installation_id}:{self.invitation["group_id"]}', self.invitation['capability'])
             def install(conn):
+                _fresh(conn)
                 if _state(conn) != self.expected:
                     raise ValueError('Local setup changed; review enrollment again')
-                _fresh(conn)
                 conn.execute('PRAGMA defer_foreign_keys=ON')
                 for table in reversed(TABLES):
                     conn.execute(f'DELETE FROM {table}')
@@ -258,6 +290,7 @@ class EnrollmentPreview:
             raise ValueError('Source did not confirm the enrolled member; retry')
         with config_write_transaction() as conn:
             conn.execute("DELETE FROM settings WHERE key='peer_enrollment_pending'")
+        self._confirmed = True
         from services.peer_change_events import committed
         committed(self.path)
         return self.head

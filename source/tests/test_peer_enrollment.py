@@ -43,6 +43,7 @@ def test_first_install_preserves_source_ancestry_and_commits_membership_once(tmp
             assert conn.execute('SELECT COUNT(*) FROM devices WHERE enabled=1').fetchone()[0] == 0
         preview.commit(local_settings={'v52_registration_mode': 'offline'})
         assert preview.commit() == preview.head
+        assert calls.count('begin') == calls.count('finish') == 1
         local = local_membership(vault=vault)
         assert local.authorize_session(access.member_id)
         assert access.authorize_session(local.member_id)
@@ -126,7 +127,9 @@ def test_new_source_bootstraps_on_join_without_approval_button(tmp_path,monkeypa
 def test_lost_finish_response_resumes_without_rewriting_setup(tmp_path, monkeypatch):
     access, endpoint, path, token = source(tmp_path, monkeypatch)
     lost = [True]
+    calls = []
     def request(op, data):
+        calls.append(op)
         result = endpoint.call(token,'127.0.0.2',op,data)
         if op == 'finish' and lost[0]:
             lost[0] = False
@@ -141,6 +144,8 @@ def test_lost_finish_response_resumes_without_rewriting_setup(tmp_path, monkeypa
         with database._open(commit=False) as conn:
             before = conn.execute('SELECT * FROM peer_settings_revisions').fetchall()
         p.commit()
+        assert p.commit() == p.head
+        assert calls.count('begin') == 1 and calls.count('finish') == 2
         with database._open(commit=False) as conn:
             assert before == conn.execute('SELECT * FROM peer_settings_revisions').fetchall()
         assert access.authorize_session(p.identity.installation_id)

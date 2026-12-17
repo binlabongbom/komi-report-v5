@@ -461,7 +461,14 @@ class SecondaryPeerClient:
         return validate_setup_snapshot(self._fetch_authorized(candidate, "/api/v1/peer/setup-snapshot"))
 
     def prepare_enrollment(self, candidate, *, cancelled=lambda: False):
-        from services.peer_enrollment import MAX_BYTES, ROUTE, prepare_enrollment
+        from concurrent.futures import CancelledError
+
+        from services.peer_enrollment import MAX_BYTES, ROUTE, check_enrollment_database, prepare_enrollment
+
+        # ตรวจฐานก่อนใช้สิทธิ์ของต้นทาง รวมถึงกรณีเรียกจากภายนอก Wizard
+        check_enrollment_database()
+        if cancelled():
+            raise CancelledError()
         token = self._claim_authorization(candidate)
         host, port = self._peer_endpoint(candidate)
         binding = None
