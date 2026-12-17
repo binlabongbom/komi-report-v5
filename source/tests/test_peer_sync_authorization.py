@@ -10,7 +10,7 @@ from services import peer_sync_authorization as authorization
 @pytest.fixture
 def isolated_state(tmp_path, monkeypatch):
     path = tmp_path / "peer-sync.json"
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(path))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(path))
     return path
 
 
