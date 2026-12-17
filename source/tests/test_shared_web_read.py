@@ -1,17 +1,17 @@
-from concurrent.futures import ThreadPoolExecutor, CancelledError
+import sqlite3
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-from datetime import datetime, UTC
-import sqlite3
+from datetime import UTC, datetime
 from threading import Event
 
 import pytest
+from test_reader_election import cluster
+from test_subject_history import _reading
 
 import database
 from services.shared_web_read import SharedWebRead
 from services.web_observations import WebObservationStore
-from test_reader_election import cluster
-from test_subject_history import _reading
 
 
 def network(tmp_path):
@@ -104,6 +104,7 @@ def test_status_snapshot_never_probes_and_does_not_claim_expired_job_is_live(tmp
     clock = [0.0]
     runtime.clock = lambda: clock[0]
     prepared = runtime.prepare(0, manual=True, request_id="status")
+    assert prepared.job["can_read"]
     runtime.router.election.probe = lambda *args: pytest.fail("Status must not probe peers")
     first = runtime.snapshot()[0]
     assert first["authority"] == "A" and first["reader"] == "B" and first["phase"] == "reading"
@@ -111,6 +112,23 @@ def test_status_snapshot_never_probes_and_does_not_claim_expired_job_is_live(tmp
     assert runtime.snapshot()[0]["reader"] == "B"
     clock[0] = 301
     assert runtime.snapshot()[0]["phase"] == "expired"
+
+
+def test_handoff_expires_activity_on_old_reader_even_if_it_immediately_takes_over_again(tmp_path):
+    runtimes, _, _, _, _ = network(tmp_path)
+    a, b = runtimes['A'], runtimes['B']
+    first = a.prepare(0, manual=False, request_id='old', probe_only=True)
+    assert first.job['can_read'] and a.snapshot()[0]['phase'] == 'reading'
+    a.router.election.ready = lambda slot: False
+    active = b.prepare(0, manual=False, request_id='active', probe_only=True)
+    a.router.election.ready = lambda slot: True
+    assert not a.scheduled_owner(0)
+    assert a.snapshot()[0]['phase'] == 'expired'
+    assert b.snapshot()[0]['phase'] == 'reading'
+    assert b.finish_probe(active, request_web=False) is None
+    b.router.election.ready = lambda slot: False
+    assert a.scheduled_owner(0)
+    assert a.snapshot()[0]['phase'] == 'expired'
 
 
 def test_scope_change_during_web_rejects_commit(tmp_path):
@@ -137,7 +155,7 @@ def test_storage_failure_never_publishes_and_preserves_previous_web(tmp_path):
 
 def test_wrong_job_event_is_rejected_before_import(tmp_path):
     runtimes, stores, _, _, _ = network(tmp_path)
-    original = collect(runtimes["B"])
+    assert collect(runtimes["B"]).local
     runtimes["B"].fetch = lambda *args: stores["A"].page()["events"][0]  # valid hash, wrong job
     with pytest.raises(ValueError, match="granted job"):
         collect(runtimes["B"], read=lambda: pytest.fail("No new read"))
@@ -160,9 +178,10 @@ def test_wait_is_bounded_and_cancellation_never_reads_or_changes_success(tmp_pat
 
 
 def test_polling_worker_uses_shared_web_result_once_and_skips_foreign_schedule(tmp_path, monkeypatch):
+    from test_background_polling import FakeProbe, FakeReader
+
     from services.background_polling import BackgroundPollingCoordinator
     from services.device_config import DeviceConfigRepository
-    from test_background_polling import FakeProbe, FakeReader
     runtimes, stores, _, _, _ = network(tmp_path)
     original_path = database.get_db_path()
     workers = []
@@ -301,10 +320,11 @@ def test_recovery_does_not_cross_a_changed_slot_scope(tmp_path):
 
 @pytest.mark.parametrize("manual_joins", [False, True])
 def test_scheduled_snmp_reservation_prevents_manual_overlap_without_forcing_quiet_web(tmp_path, manual_joins):
+    from test_background_polling import FakeProbe
+
     from services.background_polling import BackgroundPollingCoordinator
     from services.device_config import DeviceConfigRepository
     from services.polling import DevicePollState
-    from test_background_polling import FakeProbe
     runtimes, stores, _, scope, _ = network(tmp_path)
     original_path = database.get_db_path()
     entered, release, joined = Event(), Event(), Event()
@@ -356,9 +376,10 @@ def test_scheduled_snmp_reservation_prevents_manual_overlap_without_forcing_quie
 
 
 def test_joined_manual_polling_worker_skips_both_snmp_and_web(tmp_path):
+    from test_background_polling import FakeReader
+
     from services.background_polling import BackgroundPollingCoordinator
     from services.device_config import DeviceConfigRepository
-    from test_background_polling import FakeReader
     runtimes, stores, _, _, _ = network(tmp_path)
     original_path = database.get_db_path()
     entered, release, joined = Event(), Event(), Event()

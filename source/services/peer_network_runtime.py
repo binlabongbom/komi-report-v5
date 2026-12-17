@@ -212,7 +212,7 @@ class PeerNetworkRuntime(QObject):
             self._digest = result['digest']
             self.state, self.error = 'connected', ''
             if refreshing:
-                self._refresh_roles()
+                self.refresh_roles()
             if self.polling._scheduler_initialized and not self.polling.is_paused:
                 QTimer.singleShot(0, self.polling.tick)
         except Exception as error:
@@ -225,10 +225,10 @@ class PeerNetworkRuntime(QObject):
         if self._stopped.is_set() or member not in self._sessions:
             return
         self.polling.peer_history.peer_reconnected(member)
-        self._refresh_roles()
+        self.refresh_roles()
 
-    def _refresh_roles(self):
-        """On reconnect, settle the role without issuing a meter request."""
+    def refresh_roles(self):
+        """ตรวจบทบาทหลังเชื่อมต่อหรือกลับจากพัก โดยไม่สั่งอ่านมิเตอร์"""
         if (not self._sessions or self._stopped.is_set() or self.polling.is_paused
                 or self.polling.active_slots() or self.state != 'connected'
                 or (self._role_check is not None and not self._role_check.done())):

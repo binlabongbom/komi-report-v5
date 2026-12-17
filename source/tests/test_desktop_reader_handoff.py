@@ -109,6 +109,22 @@ def test_enrolled_desktop_takes_over_and_keeps_role_after_source_restarts(tmp_pa
         assert local.election.owner(scope) == remote.election.owner(scope) == 'TARGET'
         assert not local.election.partial(0) and not remote.election.partial(0)
         assert probe.call_count == 2
+
+        # พักแล้วกลับมาโดยไม่ปิดโปรแกรม ต้องเคารพงานที่เครื่องคู่รับไประหว่างพัก
+        polling.pause('temporary')
+        assert local.election.owner(scope) is None
+        current = remote.shared_reads.prepare(0, manual=False, request_id='takeover', probe_only=True)
+        assert current and current.job['can_read']
+        polling.resume()
+        deadline = monotonic() + 10
+        while local.election.owner(scope) is None and monotonic() < deadline:
+            QTest.qWait(10)
+        assert local.election.owner(scope) == remote.election.owner(scope) == 'SOURCE'
+        now += timedelta(minutes=5)
+        polling._poll_device(device, force_web=False)
+        assert probe.call_count == 2
+        web = remote.shared_reads.finish_probe(current, request_web=True)
+        assert remote.shared_reads.router.status(web)['can_read']
         polling.reader.read.assert_not_called()
     finally:
         polling.stop(wait=True)

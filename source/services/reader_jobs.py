@@ -59,12 +59,17 @@ class ReaderJobs:
         if authority_ready is not None and not callable(authority_ready):
             raise TypeError("Reader authority check must be callable")
         self.authority_ready = authority_ready
+        self.authority_term = None
         self.boot_id = uuid.uuid4().hex
         # One instance per authority lifetime, constructed only after runtime
         # ownership is acquired. Fence an accidentally surviving old instance.
         with closing(sqlite3.connect(self.path, timeout=30)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("INSERT OR REPLACE INTO reader_authority_state VALUES(1,?)", (self.boot_id,))
+
+    def _lease_id(self, slot):
+        # แยกรอบรับหน้าที่ แม้สลับกลับก่อนงานรอบเดิมหมดอายุในโปรเซสเดิม
+        return self.boot_id if self.authority_term is None else f"{self.boot_id}:{self.authority_term(slot)}"
 
     @contextmanager
     def _write(self, scope):
@@ -75,9 +80,11 @@ class ReaderJobs:
             current = conn.execute("SELECT boot_id FROM reader_authority_state WHERE singleton_id=1").fetchone()
             if current is None or current[0] != self.boot_id:
                 raise ValueError("Reader authority ownership changed")
+            lease = self._lease_id(scope.slot)
             yield conn
             if (self.current_scope(scope.slot).document() != scope.document()
-                    or (self.authority_ready is not None and self.authority_ready(scope) is not True)):
+                    or (self.authority_ready is not None and self.authority_ready(scope) is not True)
+                    or lease != self._lease_id(scope.slot)):
                 raise PermissionError("Reader authority or scope changed during transaction")
             self._active_epoch(conn, scope)
 
@@ -114,7 +121,7 @@ class ReaderJobs:
         conn.execute("""UPDATE reader_jobs SET phase='expired',reason='authority_restart_or_scope_or_deadline'
             WHERE device_slot=? AND phase='reading'
               AND (authority_boot!=? OR scope_json!=? OR deadline<=?)""",
-            (slot, self.boot_id, scope, now))
+            (slot, self._lease_id(slot), scope, now))
 
     @staticmethod
     def _result(row, member_id, now, *, granted=False):
@@ -154,7 +161,7 @@ class ReaderJobs:
                 job_id = uuid.uuid4().hex
                 conn.execute("""INSERT INTO reader_jobs(id,authority_boot,scope_json,device_slot,reader_id,reader_origin,
                     created_at,deadline,phase) VALUES(?,?,?,?,?,?,?,?, 'reading')""",
-                    (job_id, self.boot_id, encoded, scope.slot, member_id, member.observation_origin,
+                    (job_id, self._lease_id(scope.slot), encoded, scope.slot, member_id, member.observation_origin,
                      datetime.now(UTC).isoformat(), now + lease_seconds))
                 row = conn.execute("SELECT * FROM reader_jobs WHERE id=?", (job_id,)).fetchone()
                 if probe_only:
@@ -213,7 +220,8 @@ class ReaderJobs:
                 raise PermissionError("Only the granted reader may complete this job")
             if row["phase"] == "complete" and row["event_id"] == event_id:
                 return self._result(row, member_id, now)
-            if row["phase"] != "reading" or row["authority_boot"] != self.boot_id or row["deadline"] <= now:
+            if (row["phase"] != "reading" or row["authority_boot"] != self._lease_id(scope.slot)
+                    or row["deadline"] <= now):
                 raise ValueError("Reader grant expired or was already completed")
             event = conn.execute("SELECT origin_id,read_id,device_slot,device_serial FROM web_observations WHERE event_id=?",
                 (event_id,)).fetchone()
@@ -235,5 +243,5 @@ class ReaderJobs:
             row = conn.execute("SELECT * FROM reader_jobs WHERE id=? AND scope_json=?", (job_id, encoded)).fetchone()
             if row is None or row["reader_id"] != member_id:
                 raise PermissionError("Only the granted reader may fail this job")
-            if row["phase"] == "reading" and row["authority_boot"] == self.boot_id:
+            if row["phase"] == "reading" and row["authority_boot"] == self._lease_id(scope.slot):
                 conn.execute("UPDATE reader_jobs SET phase='failed',reason=? WHERE id=?", (reason, job_id))

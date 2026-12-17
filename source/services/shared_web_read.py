@@ -57,8 +57,10 @@ class SharedWebRead:
     def _remember(self, routed, job):
         self._job(job, routed.scope)
         now = self.clock()
+        term = self.router.election.authority_term(routed.scope.slot)
         with self._status_lock:
             self._status[routed.scope.slot] = {"slot": routed.scope.slot, "authority": routed.authority,
+                "term": term, "scope": routed.scope,
                 "reader": job["reader_id"], "job_id": job["job_id"], "phase": job["phase"],
                 "observed_at": datetime.now().astimezone().isoformat(),
                 "deadline": now + job["remaining_seconds"], "event_id": job["event_id"]}
@@ -69,9 +71,12 @@ class SharedWebRead:
         with self._status_lock:
             rows = [dict(row) for _, row in sorted(self._status.items())]
         for row in rows:
-            if row["phase"] == "reading" and row.pop("deadline") <= now:
+            # ใช้บทบาทที่ตรวจไว้แล้วในหน่วยความจำ ป้องกันหน้าสมาชิกแสดงงานรอบเก่าค้าง
+            deadline, term, scope = row.pop("deadline"), row.pop("term"), row.pop("scope")
+            if row["phase"] == "reading" and (
+                    deadline <= now or term != self.router.election.authority_term(row["slot"])
+                    or self.router.election.owner(scope) != row["authority"]):
                 row["phase"] = "expired"
-            row.pop("deadline", None)
             row['coordination_partial'] = self.router.election.partial(row['slot'])
         return rows
 

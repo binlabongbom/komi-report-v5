@@ -25,6 +25,7 @@ class ReaderAuthority:
         if jobs.authority_ready is None:
             raise ValueError("Durable reader jobs require an elected-authority fence")
         self.election, self.jobs = election, jobs
+        jobs.authority_term = election.authority_term
 
     def request(self, requester, request_id, scope, *, cancelled=lambda: False, probe_only=False):
         # Authenticate before discovery; an unauthorized caller must not trigger
@@ -36,7 +37,17 @@ class ReaderAuthority:
         return self.jobs.request(requester, request_id, scope, probe_only=probe_only)
 
     def finish_probe(self, requester, job_id, scope, *, request_web):
-        return self.jobs.finish_probe(requester, job_id, scope, request_web=request_web)
+        result = self.jobs.finish_probe(requester, job_id, scope, request_web=request_web)
+        if result is None:
+            return None
+        # เครื่องอาจหลับระหว่างตรวจ SNMP จนคู่รับหน้าที่ไปแล้ว ตรวจอีกครั้ง
+        # เฉพาะงานที่ต้องอ่าน Web และไม่ถือธุรกรรมฐานข้อมูลระหว่างรอเครื่องคู่
+        if self.election.select(scope).member_id != self.election.member_id:
+            raise PermissionError("This member no longer owns reader coordination")
+        current = self.jobs.status(requester, job_id, scope)
+        if not current["can_read"]:
+            raise TimeoutError("Reader grant expired while confirming Web access")
+        return current
 
     def status(self, requester, job_id, scope):
         return self.jobs.status(requester, job_id, scope)

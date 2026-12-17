@@ -249,6 +249,10 @@ class BackgroundPollingCoordinator(QObject):
         self.timer.stop()
         with self._lock:
             self._paused_reason = reason.strip() or "registration_ineligible"
+            # ปล่อยทุกช่องทันที แม้ไม่มีเครื่องอื่นมาถามระหว่างพัก
+            # ผลการเลือกที่เริ่มก่อนพักจะกลับมาตั้งเครื่องนี้เป็นผู้อ่านไม่ได้
+            if self.peer_network is not None:
+                self.peer_network.election.invalidate()
             cancelled = sum(future.cancel() for future in list(self._futures.values()))
         log.info(
             "background polling paused: %s",
@@ -273,6 +277,8 @@ class BackgroundPollingCoordinator(QObject):
             self._paused_reason = ""
         if not was_paused or not self._started:
             return
+        if self.peer_network is not None:
+            self.peer_network_runtime.refresh_roles()
         self._activate_scheduler()
         log.info("background polling resumed")
 

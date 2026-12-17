@@ -1,15 +1,16 @@
+import sqlite3
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-import sqlite3
+from threading import Barrier
 
 import pytest
+from test_reader_jobs import fixture
 
 import database
 from services.reader_election import ReaderElection, ReaderUnavailable
 from services.reader_jobs import ReaderJobs
 from services.shared_reader import ReaderAuthority, SharedReaderCoordinator
-from test_reader_jobs import fixture
 
 
 def test_offline_roster_cannot_exhaust_budget_before_checking_available_local_reader(tmp_path):
@@ -99,6 +100,170 @@ def test_power_loss_takes_over_at_next_request_and_restart_does_not_steal(tmp_pa
     assert elections["A"].owner(scope[0]) == "B"
     with pytest.raises(PermissionError, match="no longer owns"):
         authorities["A"].jobs.request("A", "stale-authority", scope[0])
+
+
+def test_resumed_incumbent_follows_live_reader_until_it_pauses(tmp_path):
+    elections, authorities, clients, _, ready, _, _, scopes, clock, _ = cluster(tmp_path)
+    scope = scopes[0]
+    ready.remove('C')
+    assert elections['A'].select(scope).member_id == elections['B'].select(scope).member_id == 'A'
+    for previous, current in [('A', 'B'), ('B', 'A')]:
+        ready.remove(previous)
+        read = clients[current].request(scope, 'round', manual=False, probe_only=True)
+        assert read.authority == current and read.job['can_read']
+        clock[0] += 1
+        ready.add(previous)  # กลับมาในโปรเซสเดิม ระหว่างอีกเครื่องกำลังตรวจมิเตอร์
+        assert not elections[previous].owns(scope)
+        assert clients[previous].request(scope, 'resume', manual=False, probe_only=True) is None
+        assert elections[previous].owner(scope) == elections[current].owner(scope) == current
+        joined = clients[previous].request(scope, 'manual', manual=True)
+        assert joined.job['job_id'] == read.job['job_id'] and not joined.job['can_read']
+        authority = authorities[current]
+        job_id = read.job['job_id']
+        assert authority.finish_probe(current, job_id, scope, request_web=True)['can_read']
+        authority.fail(current, job_id, scope, reason='web')
+
+
+def test_returning_reader_cannot_promote_a_probe_from_before_pause(tmp_path):
+    _, authorities, clients, _, ready, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    first = clients['A'].request(scope, 'first', manual=False, probe_only=True)
+    ready.remove('A')
+    second = clients['B'].request(scope, 'next', manual=False, probe_only=True)
+    ready.add('A')
+    with pytest.raises(PermissionError, match='no longer owns'):
+        authorities['A'].finish_probe('A', first.job['job_id'], scope, request_web=True)
+    assert authorities['B'].finish_probe('B', second.job['job_id'], scope, request_web=True)['can_read']
+
+
+@pytest.mark.parametrize('silent', [False, True], ids=['paused', 'sleep'])
+def test_old_probe_cannot_return_after_two_quick_handoffs(tmp_path, silent):
+    elections, authorities, clients, online, ready, _, _, scopes, clock, _ = cluster(tmp_path)
+    scope = scopes[0]
+    first = clients['A'].request(scope, 'first', manual=False, probe_only=True)
+    available = online if silent else ready
+    available.remove('A')
+    second = clients['B'].request(scope, 'next', manual=False, probe_only=True)
+    clock[0] += 1
+    available.add('A')
+    # เครื่องที่กลับมาหลังหลับอาจยังจำบทบาทเดิม เพราะไม่มีใครติดต่อได้ระหว่างหลับ
+    assert clients['A'].request(scope, 'return', manual=False, probe_only=True) is None
+    assert elections['A'].owner(scope) == elections['B'].owner(scope) == 'B'
+    assert authorities['B'].finish_probe('B', second.job['job_id'], scope, request_web=False) is None
+    ready.remove('B')
+    third = clients['A'].request(scope, 'back', manual=False, probe_only=True)
+    assert third.job['granted'] and third.job['job_id'] != first.job['job_id']
+    assert clients['A'].status(first)['phase'] == 'expired'
+    with pytest.raises(TimeoutError):
+        authorities['A'].finish_probe('A', first.job['job_id'], scope, request_web=True)
+    assert clients['A'].status(third)['can_read']
+
+
+def test_sleep_mid_probe_cannot_promote_after_another_reader_took_over(tmp_path):
+    _, authorities, clients, online, _, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    first = clients['A'].request(scope, 'first', manual=False, probe_only=True)
+    online.remove('A')
+    second = clients['B'].request(scope, 'next', manual=False, probe_only=True)
+    online.add('A')
+    with pytest.raises(PermissionError):
+        authorities['A'].finish_probe('A', first.job['job_id'], scope, request_web=True)
+    assert authorities['B'].finish_probe('B', second.job['job_id'], scope, request_web=True)['can_read']
+
+
+def test_simultaneous_reconnect_resolves_conflicting_claims_in_one_round(tmp_path):
+    elections, _, _, online, _, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    elections['A'].select(scope)
+    online.remove('A')
+    assert elections['B'].select(scope).member_id == 'B'
+    online.add('A')
+    barrier = Barrier(2)
+
+    def simultaneous(probe):
+        def check(member, requested):
+            result = probe(member, requested)
+            if member in ('A', 'B'):
+                # ทั้งสองฝั่งเห็นสิทธิ์เก่าของกันและกันก่อนประกาศผล
+                barrier.wait(timeout=10)
+            return result
+        return check
+
+    for key in 'AB':
+        elections[key].probe = simultaneous(elections[key].probe)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        chosen = list(pool.map(lambda key: elections[key].select(scope).member_id, 'AB'))
+    assert chosen == ['A', 'A']
+    assert elections['A'].owns(scope) and not elections['B'].owns(scope)
+
+
+def test_conflicting_peer_must_answer_before_local_reader_can_reclaim(tmp_path):
+    elections, _, _, online, _, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    elections['A'].select(scope)
+    online.remove('A')
+    elections['B'].select(scope)
+    online.add('A')
+    probe = elections['A'].probe
+
+    def gone_after_claim(member, requested):
+        result = probe(member, requested)
+        if member == 'B':
+            online.remove('B')
+        return result
+
+    elections['A'].probe = gone_after_claim
+    with pytest.raises(ReaderUnavailable):
+        elections['A'].select(scope)
+    assert not elections['A'].owns(scope)
+
+
+def test_other_slot_change_keeps_lease_and_same_request_id(tmp_path):
+    elections, _, clients, _, _, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    original = clients['A'].request(scope, 'scheduled', manual=False, probe_only=True)
+    elections['A'].invalidate(1)
+    elections['A'].invalidate(2)
+    retry = clients['A'].request(scope, 'scheduled', manual=False, probe_only=True)
+    assert retry.job['can_read'] and not retry.job['granted']
+    assert retry.job['job_id'] == original.job['job_id']
+
+
+def test_pause_and_reacquire_during_final_check_rolls_back_old_grant(tmp_path):
+    elections, authorities, _, _, _, _, _, scopes, _, _ = cluster(tmp_path)
+    scope = scopes[0]
+    election = elections['A']
+    election.select(scope)
+    jobs = authorities['A'].jobs
+    checks = []
+
+    def resume_at_commit(requested):
+        checks.append(requested)
+        if len(checks) == 2:
+            election.invalidate()
+            election.select(requested)
+        return election.owns(requested)
+
+    jobs.authority_ready = resume_at_commit
+    with pytest.raises(PermissionError, match='during transaction'):
+        jobs.request('A', 'in-flight', scope)
+    assert jobs.request('A', 'in-flight', scope)['granted']
+
+
+def test_expiring_during_peer_confirmation_cannot_start_web(tmp_path):
+    elections, authorities, clients, _, _, _, _, scopes, clock, _ = cluster(tmp_path)
+    scope = scopes[0]
+    read = clients['A'].request(scope, 'start', manual=False, probe_only=True)
+    probe = elections['A'].probe
+
+    def delay(member, requested):
+        clock[0] += 121
+        return probe(member, requested)
+
+    elections['A'].probe = delay
+    with pytest.raises(TimeoutError):
+        authorities['A'].finish_probe('A', read.job['job_id'], scope, request_web=True)
+    assert clients['A'].status(read)['phase'] == 'expired'
 
 
 def test_manual_reader_does_not_take_over_scheduled_owner(tmp_path):

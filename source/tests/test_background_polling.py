@@ -168,7 +168,8 @@ def test_pause_blocks_scheduled_and_manual_polling_then_resume_reuses_executor(t
     assert coordinator.is_paused is False
     assert coordinator._scheduler_initialized is True
     assert submissions == [(0, True)]
-    coordinator.stop()
+    # รอให้งานเบื้องหลังจบก่อนคืนฐานจำลองให้การทดสอบถัดไป
+    coordinator.stop(wait=True)
 
 
 def test_poll_device_updates_identity_and_persistent_cache(tmp_path):
