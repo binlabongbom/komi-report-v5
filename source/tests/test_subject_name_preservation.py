@@ -84,8 +84,8 @@ def test_daily_cache_keeps_real_name_when_later_sample_only_has_an_id(
     assert subject["latest_total"] == 125
     assert subject["delta_total"] == 25
     assert subject["sample_count"] == state["sample_count"] == 2
-    assert subject["first_success"] == first.isoformat()
-    assert subject["last_success"] == state["last_success"] == latest.isoformat()
+    assert subject["first_success"] == first.isoformat(timespec="microseconds")
+    assert subject["last_success"] == state["last_success"] == latest.isoformat(timespec="microseconds")
 
 
 def test_daily_cache_accepts_a_real_rename_after_placeholder_samples(tmp_path):
@@ -104,7 +104,7 @@ def test_daily_cache_accepts_a_real_rename_after_placeholder_samples(tmp_path):
         100, 140, 40
     )
     assert subject["sample_count"] == 5
-    assert subject["last_success"] == first.replace(hour=12).isoformat()
+    assert subject["last_success"] == first.replace(hour=12).isoformat(timespec="microseconds")
 
 
 @pytest.mark.parametrize(

@@ -221,7 +221,8 @@ def test_subject_counter_reset_preserves_usage_and_requires_review(tmp_path):
             {
                 "before": 125.0,
                 "after": 5.0,
-                "at": "2026-07-16T10:00:00+00:00",
+                # ตัวอย่างใหม่ต้องเก็บไมโครวินาที แม้เวลาจะตรงวินาทีพอดี
+                "at": "2026-07-16T10:00:00.000000+00:00",
             }
         ]
         history = load_subject_history([0], today=date(2026, 7, 16), cache=cache)
@@ -280,7 +281,7 @@ def test_subject_cache_rejects_late_sample_without_treating_it_as_reset(tmp_path
         assert subject["latest_total"] == 125
         assert subject["delta_total"] == 25
         assert subject["reset_count"] == 0
-        assert subject["last_success"] == latest.isoformat(timespec="seconds")
+        assert subject["last_success"] == latest.isoformat(timespec="microseconds")
         assert "out_of_order_sample" in subject["warnings"]
         assert state["ordering_issues"][-1]["reason"] == "late_sample"
     finally:
