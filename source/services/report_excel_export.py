@@ -995,8 +995,10 @@ def _write_user_sheet(
         subject_records = tuple(group["records"])
         windows = tuple(w for record in subject_records for w in getattr(record, "account_windows", ()))
         if windows:
-            from services.roaming_report import window_label
-            interval = window_label(windows, english=_export_language.get() == "en")
+            from services.roaming_report import report_usage, window_label
+            # แถวที่รอตรวจผูกกับบัญชีบนเครื่องเดียว ยอดนี้ใช้แสดงผลโดยไม่จัดสรรราคา
+            interval = sum(report_usage(record) for record in subject_records) or window_label(
+                windows, english=_export_language.get() == "en")
         subject_keys_by_device = defaultdict(set)
         subject_usage = defaultdict(float)
         for record in subject_records:
@@ -1019,7 +1021,7 @@ def _write_user_sheet(
                 row.extend([None] * len(OPERATION_DEVICE_SUBHEADERS))
                 continue
             if windows:
-                # แยกข้อความบอกช่วงออกจากยอดรายวันและยอดเงิน ไม่ให้สูตรรวมซ้ำ
+                # ไม่อนุมานประเภทงานหรือราคาจากช่วงที่ยืนยันได้เพียงบางส่วน
                 row.extend([None] * (len(OPERATION_DEVICE_SUBHEADERS) - 2))
                 row.extend((interval, None))
                 continue

@@ -39,6 +39,7 @@ from services.report_scope import report_slots
 from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
+from services.roaming_report import report_usage
 from services.secondary_setup import (
     PEER_SYNC_TOKEN_HEADER,
     primary_discovery_payload,
@@ -1010,7 +1011,7 @@ def report_overview(
                 "device_identities": [item.device_identity],
             },
         )
-        entry["usage"] += item.period_usage
+        entry["usage"] += report_usage(item)
         entry["needs_review"] = entry["needs_review"] or item.needs_review
 
     last_sync = max((device.last_success_at for device in devices if device.last_success_at), default=None)
@@ -1221,7 +1222,7 @@ def report_users(
                 "subject_name": names.name(item),
                 "report_user_key": names.group_key(item),
                 "report_device_identity": names.key(item)[1],
-                "usage": item.period_usage,
+                "usage": report_usage(item),
                 "latest_total": item.latest_total,
                 "needs_review": item.needs_review,
                 "warnings": list(item.warnings),

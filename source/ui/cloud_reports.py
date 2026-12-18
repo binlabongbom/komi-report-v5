@@ -2126,7 +2126,8 @@ class CloudReportsWidget(QWidget):
             self.overview_users,
             [
                 (row["name"], " / ".join(reported_subject_ids(s[3] for s in row.get("source_accounts", ()))) or "—",
-                 "User" if row["type"] == "user" else "Account Track", _number(row["usage"]))
+                 "User" if row["type"] == "user" else "Account Track",
+                 _number(row["usage"]) + (tr(" · รอตรวจ", " · Review") if row.get("account_windows") else ""))
                 for row in self._user_rows[:10]
             ],
             empty="ยังไม่มีข้อมูล User / Account ในช่วงนี้",
@@ -2326,7 +2327,8 @@ class CloudReportsWidget(QWidget):
                 if windows:
                     from services.roaming_report import window_label
                     # แสดงช่วงในช่องรวมเท่านั้น ไม่ใส่ยอดแยกประเภทหรือราคาที่หลักฐานยังไม่ครบ
-                    label = window_label(windows, english=get_language() == ENGLISH)
+                    usage = row["usage"] if overview else slot_row["total"]
+                    label = _number(usage) if usage else window_label(windows, english=get_language() == ENGLISH)
                     values.extend(label if field == 'total' else '—' for field in fields)
                     continue
                 for field in fields:

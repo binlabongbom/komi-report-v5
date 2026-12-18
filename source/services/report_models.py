@@ -8,6 +8,7 @@ from types import MappingProxyType
 from services.report_operation_breakdown import breakdown_from_raw_records, raw_operation_label
 from services.report_raw_identity import raw_device_key
 from services.report_subject_names import build_subject_name_index
+from services.roaming_report import report_usage
 
 
 def freeze(value):
@@ -198,7 +199,7 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
             getattr(item, "sample_count", 0) > 0 and item.latest_total is not None
             and not getattr(item, "incomplete_days", 0) and not item.needs_review
         )
-        usage = 0.0 if windows else float(item.period_usage)
+        usage = report_usage(item)
         row["usage"] += usage
         if item.latest_total is not None:
             row["latest"] = max(row["latest"], float(item.latest_total))

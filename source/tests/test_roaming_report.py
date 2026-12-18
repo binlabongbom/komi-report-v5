@@ -240,6 +240,42 @@ def test_pending_account_never_absorbs_similarly_named_account():
     assert first != other and first != another_printer
 
 
+def test_partial_report_counts_only_adjacent_increases_inside_the_same_day():
+    from services.roaming_report import EpochHistory, account_windows, read_neighbors
+
+    zone = timezone(timedelta(hours=7))
+    key = ("counter.account.total.total", "account", "7")
+    midnight = datetime(2026, 9, 16, tzinfo=zone)
+
+    def windows(counts, names=None, *, partial_name=None):
+        times = [(midnight + timedelta(hours=i - 1)).astimezone(UTC) for i in range(len(counts))]
+        points = {t: n for t, n in zip(times, counts) if n is not None}
+        names = names or ["Group"] * len(counts)
+        observed_names = {("7", t): name for t, name in zip(times, names) if t in points}
+        if partial_name:
+            observed_names["7", times[counts.index(None)]] = partial_name
+        proof = EpochHistory({key: points}, set(), {key: sorted(points)}, observed_names,
+                             read_neighbors(times + times[::-1]))
+        return account_windows(proof, key, zone)[midnight.date()]
+
+    def usage(window):
+        return window.increase if window.reportable else 0
+
+    # ค่าก่อนเที่ยงคืนสูงกว่าและรอบแรกขาดบัญชี ไม่ลบจากวันเก่าหรือจากศูนย์
+    opening = windows([8, None, 1, 1, 2, 3])
+    assert usage(opening) == 2
+    split = windows([0, 1, 2, None, 9, 10])
+    assert usage(split) == 2 and split.note.count("(+1)") == 2
+    assert usage(windows([0, 1, 2, None, 9, 10], partial_name="GROUP")) == 0
+    assert usage(windows([0, 1, None, 10])) == 0
+    assert usage(windows([0, 1, 3, None])) == 2
+    assert usage(windows([1, None, 5])) == 0
+    # การขาดรอบไม่ปลดข้อห้ามเมื่อพบรีเซ็ต ชื่อเปลี่ยน หรือชื่อขัดแย้งในวันเดียวกัน
+    assert usage(windows([0, None, 7, 1, 4])) == 0
+    for old in ("GROUP", "Other", None):
+        assert usage(windows([0, None, 1, 3, 5], ["Group", None, old, "Group", "Group"])) == 0
+
+
 @pytest.mark.parametrize("counts, label", [
     ((1, 0, 1, 2), "ช่วง +2"),
     ((1, 2, 3, 4), "ช่วง +2"),

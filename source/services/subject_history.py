@@ -140,6 +140,8 @@ class SubjectPeriodUsage:
     name_observed_on: date | None = None
     observed_days: tuple[date, ...] | None = None
     account_windows: tuple[AccountWindow, ...] = ()
+    # ยอดในตารางผู้ใช้เมื่อหลักฐานไม่ครบ ไม่ใช้แทน period_usage สำหรับการจัดสรร
+    observed_usage: float | None = None
 
     @property
     def needs_review(self) -> bool:
@@ -833,6 +835,7 @@ def update_subject_bucket_name(bucket, subject_id, candidate_name, candidate_dat
 
 def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=None, only_period=None, only_periods=None, buckets=None):
     buckets = {} if buckets is None else buckets
+    observed_by_name = {}
     selected_periods = set(only_periods) if only_periods is not None else None
     for record, frozen_period in daily:
         if period_start is not None and record.record_date < period_start:
@@ -875,9 +878,24 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
             }
         if "observed_days" in bucket:
             bucket["observed_days"].append(record.record_date.isoformat())
+        window = getattr(record, "account_window", None)
+        if window is not None:
+            bucket.setdefault("account_windows", []).append(window)
+        # แยกชื่อเดิมตั้งแต่ครั้งแรกที่เปลี่ยนชื่อ แม้วันขาดช่วงจะตามมาภายหลัง
+        if record.subject_type == "account" and (
+            window or key in observed_by_name or record.subject_name != bucket["name"]
+        ):
+            if key not in observed_by_name:
+                observed_by_name[key] = {bucket["name"]: bucket["period_usage"]}
+            usage = observed_by_name[key]
+            if window is None:
+                amount = record.delta_total
+            elif window.reportable and window.name == record.subject_name:
+                amount = float(window.increase)
+            else:
+                amount = 0.0
+            usage[record.subject_name] = usage.get(record.subject_name, 0.0) + amount
         bucket["period_usage"] += record.delta_total
-        if getattr(record, "account_window", None) is not None:
-            bucket.setdefault("account_windows", []).append(record.account_window)
         bucket["reset_count"] += record.reset_count
         bucket["missing_baseline_days"] += int(record.missing_baseline)
         bucket["incomplete_days"] += int(record.incomplete)
@@ -892,6 +910,10 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
             bucket["device_name_snapshot"] = record.device_name_snapshot
             bucket["device_serial_snapshot"] = record.device_serial_snapshot
 
+    for key, usage in observed_by_name.items():
+        bucket = buckets[key]
+        if bucket.get("account_windows"):
+            bucket["observed_usage"] = usage.get(bucket["name"], 0.0)
     return buckets
 
 
@@ -913,6 +935,7 @@ def subject_period_results(buckets):
             latest_at=bucket["latest_at"],
             warnings=tuple(sorted(bucket["warnings"])),
             account_windows=tuple(bucket.get("account_windows", ())),
+            observed_usage=bucket.get("observed_usage"),
             observed_days=(tuple(date.fromisoformat(day) for day in sorted(set(bucket["observed_days"])))
                            if "observed_days" in bucket else None),
             device_identity=device_identity,

@@ -57,6 +57,25 @@ def _aggregate(records, *, buckets=None):
     )
 
 
+@pytest.mark.parametrize("previous, expected", [("Blue", 6), ("BLUE", 2), ("Other", 2)])
+def test_observed_usage_keeps_only_matching_days_without_repricing(previous, expected):
+    from services.report_models import build_user_rows
+    from services.roaming_report import AccountWindow, report_usage
+    from services.users_visualization import account_snapshot
+
+    complete = replace(_day(1, previous, delta=4), subject_type="account")
+    partial = replace(_day(2, "Blue", delta=0), subject_type="account", incomplete=True,
+                      account_window=AccountWindow("Blue", 2, "ช่วงที่อ่านได้", reportable=True))
+    for records in permutations([complete, partial]):
+        item, = subject_period_results(_aggregate(records))
+        assert item.needs_review and item.period_usage == 4
+        assert item.subject_name == "Blue" and report_usage(item) == expected
+        row, = build_user_rows([item], [])
+        assert row["usage"] == expected and row["review"] and not row["quantity_verified"]
+        assert not row["by_slot"][0]["cost_available"]
+        assert account_snapshot([row], PERIOD).rows[0].total is None
+
+
 @pytest.mark.parametrize(
     ("subject_id", "placeholder"),
     [("39", "39"), ("039", "39"), ("39", "00039"), ("39", ""), ("39", None), ("39", "  ")],

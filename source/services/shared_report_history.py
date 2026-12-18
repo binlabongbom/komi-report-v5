@@ -6,13 +6,13 @@ take priority; overlapping closed days are never summed with this projection.
 import hashlib
 import json
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from fractions import Fraction
 
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
-from services.roaming_report import AccountWindow, account_windows
+from services.roaming_report import SUBJECT_HOLDS, AccountWindow, account_day_names, account_windows
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
 
@@ -152,6 +152,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 epoch_issues.remove(DROP)
         from services.shared_report_index import epoch_calendar
         zone = epoch_calendar(conn, epoch)
+        day_names = account_day_names(proof, zone)
         offset = int(zone.utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
             FROM slot_meter_assignments a JOIN web_observations w ON w.event_id=a.event_id
@@ -188,7 +189,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             report_read_checkpoint()
             field, subject_type, subject_id = json.loads(key)
             by_time, details, issues = {}, {}, set(epoch_issues)
-            windows = account_windows(proof, (field, subject_type, subject_id), zone)
+            windows = account_windows(proof, (field, subject_type, subject_id), zone, day_names=day_names)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]
@@ -258,6 +259,9 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # ผูกช่วงที่อ่านได้กับวันและบัญชีจริงเท่านั้น ยอดตามบัญชีเรียกเก็บยังคงเดิม
                 window = windows.get(day) if item else None
                 if window:
+                    # อนุญาตเฉพาะช่องว่างของบัญชี อย่าผ่อนข้อจำกัดของดัชนีหรือหลักฐานอื่น
+                    if window.reportable and (not billing_safe or flags - SUBJECT_HOLDS):
+                        window = replace(window, reportable=False)
                     closing = _number(item['last']['value'])
                     remarks = remarks | {window.note}
                 elif proof and subject_type and DROP in flags and item:

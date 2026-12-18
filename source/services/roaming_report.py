@@ -117,12 +117,33 @@ class AccountWindow:
     name: str
     increase: Fraction | None
     note: str
+    # เฉพาะยอดที่ขาดบางรอบ แต่ตัวนับและชื่อคงเดิมตลอดวันที่มีหลักฐาน
+    reportable: bool = False
 
 
-def account_windows(proof, key, zone):
+def report_usage(record):
+    """ยอดแสดงผลเท่านั้น คงยอดจัดสรรและหลักฐานเรียกเก็บเดิมไว้"""
+    observed = getattr(record, "observed_usage", None)
+    return float(record.period_usage) if observed is None else observed
+
+
+def account_day_names(proof, zone):
+    # แม้รอบที่ขาดตัวนับรวมก็อาจพบชื่อบัญชีจากตัวนับย่อย
+    names = {}
+    if proof:
+        for (account, at), name in proof.account_names.items():
+            key = (account, at.astimezone(zone).date())
+            if names.setdefault(key, name) != name:
+                names[key] = None
+    return names
+
+
+def account_windows(proof, key, zone, *, day_names=None):
     """แยกเฉพาะวันซึ่งนำยอดจากชื่อหรือรอบก่อนหน้ามารวมไม่ได้"""
     if not proof or key[1] != "account" or not key[2]:
         return {}
+    if day_names is None:
+        day_names = account_day_names(proof, zone)
     values = proof.points.get(key, {})
     windows = {}
     previous = None
@@ -133,26 +154,44 @@ def account_windows(proof, key, zone):
         value = values[at]
         before, after = proof.neighbors[at]
         new_day = previous is None or previous.astimezone(zone).date() != day
-        if new_day:
-            pending = before is not None and before.astimezone(zone).date() == day
-        # ไม่ต่อช่วงข้ามการรีเซ็ต การเปลี่ยนชื่อ หรือรอบที่ไม่มีตัวนับนี้
-        interrupted = previous is not None and (
-            not name or name != proof.account_names.get((key[2], previous))
-            or value < values[previous]
-            or before != previous
+        changed = previous is not None and (
+            not name or name != proof.account_names.get((key[2], previous)) or value < values[previous]
         )
-        if new_day or interrupted:
+        skipped = previous is not None and before != previous
+        if new_day:
+            gap = before is not None and before.astimezone(zone).date() == day
+            # ปัญหาของวันก่อนยังต้องเตือน แต่ไม่ตัดช่วงที่อ่านครบภายในวันใหม่
+            boundary = changed or skipped
+            ambiguous = not name or day_names.get((key[2], day)) != name
+            segments = []
+        elif changed or skipped:
+            if values[previous] > opening:
+                segments.append((first, previous, opening, values[previous]))
+            gap = gap or skipped
+            ambiguous = ambiguous or changed
+        if new_day or changed or skipped:
             opening = value
         if value == opening:
             first = at
-        pending = pending or interrupted or not name
-        last_today = index + 1 == len(times) or times[index + 1].astimezone(zone).date() != day
-        if last_today and (pending or (after is not None and after.astimezone(zone).date() == day)):
-            increase = value - opening if name and value > opening else None
+        previous = at
+        if index + 1 < len(times) and times[index + 1].astimezone(zone).date() == day:
+            continue
+        gap = gap or (after is not None and after.astimezone(zone).date() == day)
+        if not (boundary or ambiguous or gap):
+            continue
+
+        # รวมเฉพาะผลต่างในช่วงที่ติดกัน ไม่ลบข้ามรอบหาย ชื่อใหม่ หรือการรีเซ็ต
+        increase = value - opening if name and value > opening else None
+        if increase is not None:
+            segments.append((first, at, opening, value))
+        if gap and not ambiguous and segments:
+            increase = sum(end - start for _, _, start, end in segments)
+            note = "\n".join(_note(*part) for part in segments)
+            windows[day] = AccountWindow(name, increase, note, reportable=True)
+        else:
             note = (_note(first, at, opening, value) if increase is not None else
                     "ข้อมูลบัญชีขาดช่วงหรือเปลี่ยนชื่อ ยังไม่ยืนยันยอดรายวัน")
             windows[day] = AccountWindow(name or "", increase, note)
-        previous = at
     return windows
 
 
