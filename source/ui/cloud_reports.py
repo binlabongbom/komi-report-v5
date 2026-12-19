@@ -457,7 +457,7 @@ class CloudReportsWidget(QWidget):
         heading.setContentsMargins(0, 0, 0, 0)
         heading.setSpacing(12)
         self._header_grid = heading
-        self._header_title = PageHeading("Reports", "ภาพรวมการใช้งานจากเครื่องพิมพ์ทั้งหมด")
+        self._header_title = PageHeading("รายงาน", "ภาพรวมการใช้งานจากเครื่องพิมพ์ทั้งหมด")
         title = self._header_title.title
         title.setObjectName("cloud_title")
         subtitle = self._header_title.description
@@ -581,7 +581,7 @@ class CloudReportsWidget(QWidget):
         self.tab_scrolls: list[QScrollArea] = []
         self._built_tabs.add(0)
         if self._staged:
-            for index, title in enumerate(("Overview", "Users", "Printers", "Usage", "Legacy · ค่าที่อ่านจากเครื่อง")):
+            for index, title in enumerate(("ภาพรวม", "ผู้ใช้", "เครื่องพิมพ์", "การใช้งาน", "ค่าที่อ่านจากเครื่อง")):
                 host = QWidget(self.tabs)
                 layout = QVBoxLayout(host)
                 layout.setContentsMargins(0, 0, 0, 0)
@@ -600,9 +600,9 @@ class CloudReportsWidget(QWidget):
             self.usage_page = self._build_usage()
             self.legacy_raw_page = self._build_legacy_raw()
             for page, title in (
-                (self.overview_page, "Overview"), (self.users_page, "Users"),
-                (self.printers_page, "Printers"), (self.usage_page, "Usage"),
-                (self.legacy_raw_page, "Legacy · ค่าที่อ่านจากเครื่อง"),
+                (self.overview_page, "ภาพรวม"), (self.users_page, "ผู้ใช้"),
+                (self.printers_page, "เครื่องพิมพ์"), (self.usage_page, "การใช้งาน"),
+                (self.legacy_raw_page, "ค่าที่อ่านจากเครื่อง"),
             ):
                 self.tabs.addTab(self._scrolling_tab(page), title)
             self._built_tabs.update(range(5))
@@ -1076,13 +1076,13 @@ class CloudReportsWidget(QWidget):
         layout.addWidget(self.overview_kpi_panel)
         grid = QGridLayout()
         grid.setSpacing(12)
-        trend, trend_layout = _panel("Print / Copy timeline", "14 วันล่าสุดในช่วงรายงาน · Print และ Copy ซ้อนยอด A4/A3")
+        trend, trend_layout = _panel("แนวโน้มการพิมพ์และถ่ายเอกสาร", "14 วันล่าสุดในช่วงรายงาน · เปรียบเทียบยอดพิมพ์และถ่ายเอกสาร A4/A3")
         self.overview_trend = self._chart_view()
         trend_layout.addWidget(self.overview_trend)
         self.overview_trend_legend = FlowWidget()
         trend_layout.addWidget(self.overview_trend_legend)
         grid.addWidget(trend, 0, 0)
-        mix, mix_layout = _panel("Print / Copy / Scan", "A4 สีเข้ม · A3 สีอ่อน")
+        mix, mix_layout = _panel("พิมพ์ / ถ่ายเอกสาร / สแกน", "A4 สีเข้ม · A3 สีอ่อน")
         self.overview_mix = self._chart_view()
         mix_layout.addWidget(self.overview_mix)
         self.overview_mix_legend = FlowWidget()
@@ -1092,16 +1092,16 @@ class CloudReportsWidget(QWidget):
         trend_layout.addStretch(1)
         mix_layout.addStretch(1)
         grid.addWidget(mix, 0, 1)
-        users, users_layout = _panel("Top users", "ยอดจาก User Authentication / Account Track")
+        users, users_layout = _panel("ผู้ใช้และบัญชีที่ใช้งานสูงสุด", "ยอดจากการยืนยันตัวผู้ใช้หรือบัญชีงานพิมพ์")
         self.overview_users = _table(
-            ("User / Account", "User ID / Account ID", "ประเภท", "หน้า"), text_columns=(0, 1, 2)
+            ("ผู้ใช้ / บัญชี", "รหัสผู้ใช้ / บัญชี", "ประเภท", "หน้า"), text_columns=(0, 1, 2)
         )
         self.overview_users.setFixedHeight(190)
         users_layout.addWidget(self.overview_users)
         grid.addWidget(users, 1, 0)
-        printers, printers_layout = _panel("Top printers", "ยอดตาม Physical identity ของเครื่อง")
+        printers, printers_layout = _panel("เครื่องพิมพ์ที่ใช้งานสูงสุด", "สรุปยอดตามเครื่องจริง ไม่รวมซ้ำจากชื่อคิว")
         self.overview_printers = _table(
-            ("เครื่องพิมพ์", "Print", "Copy", "Scan", "รวม")
+            ("เครื่องพิมพ์", "พิมพ์", "ถ่ายเอกสาร", "สแกน", "รวม")
         )
         self.overview_printers.setFixedHeight(190)
         printers_layout.addWidget(self.overview_printers)
@@ -1241,14 +1241,14 @@ class CloudReportsWidget(QWidget):
         layout.setSpacing(12)
         self._add_period_toolbar(layout)
         charts = QGridLayout()
-        trend, trend_layout = _panel("Usage timeline", "14 วันล่าสุดในช่วงรายงาน · วันละหนึ่งแท่ง ซ้อน Color/B&W ของทุกเครื่อง")
+        trend, trend_layout = _panel("แนวโน้มการใช้งาน", "14 วันล่าสุดในช่วงรายงาน · เปรียบเทียบยอดสีและขาวดำของทุกเครื่อง")
         self.printer_trend = self._chart_view()
         trend_layout.addWidget(self.printer_trend)
         self.printer_trend_legend = FlowWidget()
         trend_layout.addWidget(self.printer_trend_legend)
         charts.addWidget(trend, 0, 0)
         mix, mix_layout = _panel(
-            "Print / Copy / Scan", "A4 สีเข้ม · A3 สีอ่อน"
+            "พิมพ์ / ถ่ายเอกสาร / สแกน", "A4 สีเข้ม · A3 สีอ่อน"
         )
         self.printer_mix = self._chart_view()
         mix_layout.addWidget(self.printer_mix)
@@ -1264,7 +1264,7 @@ class CloudReportsWidget(QWidget):
         self._responsive_grids.append((charts, (trend, mix), 410, 2))
         layout.addLayout(charts)
         bottom = QVBoxLayout()
-        list_panel, list_layout = _panel("Printers", "ยอดรายเครื่องในช่วงที่เลือก")
+        list_panel, list_layout = _panel("เครื่องพิมพ์", "ยอดรายเครื่องในช่วงที่เลือก")
         self.printers_table = _table(
             ("เครื่องพิมพ์", "สถานะ", "Print Color", "Print B&W", "Copy Color", "Copy B&W", "Scan", "รวม", "ค่าใช้จ่าย"),
             text_columns=(0, 1),

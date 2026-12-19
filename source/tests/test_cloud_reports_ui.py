@@ -261,11 +261,11 @@ def test_cloud_reports_share_period_and_cross_filter_users_and_printers():
 
     app.processEvents()
     assert [widget.tabs.tabText(index) for index in range(widget.tabs.count())] == [
-        "Overview",
-        "Users",
-        "Printers",
-        "Usage",
-        "Legacy",
+        "ภาพรวม",
+        "ผู้ใช้",
+        "เครื่องพิมพ์",
+        "การใช้งาน",
+        "ค่าที่อ่านจากเครื่อง",
     ]
     assert widget.current_period() == periods[0]
     assert widget.export_button.text() == "ส่งออก Excel"

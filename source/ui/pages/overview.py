@@ -751,9 +751,9 @@ class PageOverviewV2(QWidget):
         provisional_total = float(metrics.get("provisional_total", 0) or 0)
         online = int((quality.get("status_counts") or {}).get("online") or 0)
         last_sync = quality.get("last_sync_at")
-        last_sync_text = display_time(last_sync) if last_sync else tr("ยังไม่เคย Sync สำเร็จ", "No successful sync yet")
+        last_sync_text = display_time(last_sync) if last_sync else tr("ยังไม่มีข้อมูลล่าสุด", "No successful sync yet")
         self.overview_status.setText(tr(
-            "Online {online}/{total} เครื่อง · Sync ล่าสุด {time}",
+            "ออนไลน์ {online}/{total} เครื่อง · ข้อมูลล่าสุด {time}",
             "Online {online}/{total} printers · Last sync {time}",
         ).format(online=online, total=len(devices), time=last_sync_text))
 
@@ -782,9 +782,9 @@ class PageOverviewV2(QWidget):
         unavailable = tr('ยังไม่มีข้อมูลการใช้งานในช่วงที่เลือก', 'No usage data for the selected period')
         self.card_total_usage.lbl_val.setText(fn(display_total) if metrics_available else '—')
         usage_detail = (
-            tr("ยืนยัน {confirmed} · วันนี้ +{pending}", "Confirmed {confirmed} · Today +{pending}")
+            tr("บันทึกแล้ว {confirmed} · วันนี้รอตรวจ +{pending}", "Recorded {confirmed} · Today pending review +{pending}")
             if self._ov_filter == "day"
-            else tr("ยืนยัน {confirmed} · ยังไม่ลงบัญชี +{pending}", "Confirmed {confirmed} · Unposted +{pending}")
+            else tr("บันทึกแล้ว {confirmed} · รอตรวจ +{pending}", "Recorded {confirmed} · Pending review +{pending}")
         )
         if not metrics_available:
             self.card_total_usage.lbl_diff.setText(unavailable)
@@ -821,7 +821,7 @@ class PageOverviewV2(QWidget):
         # Indicator colours work well as large dots, but need more contrast as text.
         pending_text = QColor(C_STATUS_PENDING).darker(195).name()
         state_labels = {
-            "online": ("Online", QColor(C_STATUS_ONLINE).darker(145).name(),
+            "online": (tr("ออนไลน์", "Online"), QColor(C_STATUS_ONLINE).darker(145).name(),
                        tr("เชื่อมต่อและอ่านข้อมูลได้", "Connected and reading successfully")),
             "offline": (tr("ไม่เชื่อมต่อ", "Offline"), C_STATUS_OFFLINE,
                         tr("ตรวจสอบเครือข่ายหรือดูสถานะการอ่านใน Settings", "Check the network or reading status in Settings")),

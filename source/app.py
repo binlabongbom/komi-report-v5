@@ -981,11 +981,11 @@ class MainWindow(QMainWindow):
             # งานอาจจบเร็วกว่า Qt ส่ง device_updated มาถึงหน้าต่าง
             if complete and not self._refresh_timer.isActive():
                 self._schedule_refresh_all()
-            text = tr('Web รอบใหม่ยืนยันแล้ว {count}/{total} เครื่อง', 'New Web reads confirmed: {count}/{total} printers').format(count=complete, total=len(slots))
+            text = tr('อ่านรายละเอียดจากเครื่องแล้ว {count}/{total} เครื่อง', 'Printer details read: {count}/{total} printers').format(count=complete, total=len(slots))
             if failed:
                 text += tr(' · ต้องตรวจสอบ: ', ' · Needs review: ') + ', '.join(failed)
             elif complete < len(slots):
-                text += tr(' · ที่เหลือยังไม่มี Web รอบใหม่ที่ยืนยัน', ' · No confirmed new Web read from the remaining printers')
+                text += tr(' · บางเครื่องยังไม่ได้ข้อมูลรายละเอียดรอบใหม่', ' · No new detail from some printers')
             if complete < len(slots):
                 text += tr(' · ดูยอด SNMP แยกที่อุปกรณ์', ' · See SNMP totals separately in Devices')
             text += ' · ' + datetime.now().strftime('%H:%M:%S')
