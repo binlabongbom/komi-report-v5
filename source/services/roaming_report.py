@@ -117,8 +117,10 @@ class AccountWindow:
     name: str
     increase: Fraction | None
     note: str
-    # เฉพาะยอดที่ขาดบางรอบ แต่ตัวนับและชื่อคงเดิมตลอดวันที่มีหลักฐาน
+    # แสดงเฉพาะผลต่างที่มีหลักฐานต่อเนื่องและชื่อเดียวกัน
     reportable: bool = False
+    # วันที่อ่านครบหลังตัวนับเคยลด อาจมียอดจัดสรรบางส่วนอยู่แล้ว
+    preserve_allocation: bool = False
 
 
 def report_usage(record):

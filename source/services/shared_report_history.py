@@ -61,6 +61,23 @@ def _settled_device_gaps(conn, slots):
     return bounds
 
 
+def _observed_account_window(proof, key, item, name, note, allocated):
+    """แสดงส่วนเพิ่มที่ค่าสูงสุดก่อนรีเซ็ตกลบไว้ เฉพาะวันที่อ่านบัญชีเดิมครบทุกครั้ง"""
+    if not name or name != item['metadata']['subject_name'] or key not in proof.drops:
+        return None
+    # ตรวจจุดต้นและปลายกับประวัติจริงอีกครั้ง ค่าศูนย์ต้องมาจากตัวนับที่อ่านได้
+    values = proof.points[key]
+    first, last = item['first'], item['last']
+    start, end = datetime.fromisoformat(first['at']), datetime.fromisoformat(last['at'])
+    opening, closing = _number(first['value']), _number(last['value'])
+    if start >= end or values.get(start) != opening or values.get(end) != closing:
+        return None
+    if closing - opening > allocated:
+        # ใช้แทนยอดแสดงผล ไม่บวกซ้ำกับส่วนที่จัดสรรแล้วและไม่คิดราคาเพิ่ม
+        return AccountWindow(name, closing - opening, note, reportable=True, preserve_allocation=True)
+    return None
+
+
 def _restore_settled_endpoints(by_time, gaps, field, issues):
     if not by_time:
         return ()
@@ -272,6 +289,13 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     note = interval_note(proof.points.get((field, subject_type, subject_id), {}), day, zone)
                     if note:
                         remarks = remarks | {note}
+                        # account_windows แยกวันที่เปลี่ยนชื่อ รีเซ็ต หรือขาดรอบออกไปก่อนแล้ว
+                        if (kind == 'subject' and subject_type == 'account' and subject_id
+                                and billing_safe and flags <= SUBJECT_HOLDS and not estimated
+                                and covered_days == {day} and item['count'] >= 2):
+                            window = _observed_account_window(
+                                proof, (field, subject_type, subject_id), item,
+                                day_names.get((subject_id, day)), note, amount)
                 result.append(SharedCounterDay(slot, serial, epoch_id, day, field, subject_type, subject_id,
                     metadata, _number(item['first']['value']) if item else None,
                     closing, amount,
@@ -356,7 +380,8 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         subject_id=r.subject_id, subject_name=(r.account_window.name if r.account_window else r.metadata['subject_name']) or r.subject_id,
         opening_total=float(r.opening) if r.opening is not None else None,
         closing_total=float(r.closing) if r.closing is not None else None,
-        delta_total=0.0 if r.account_window else float(r.delta), reset_count=0,
+        delta_total=float(r.delta) if not r.account_window or r.account_window.preserve_allocation else 0.0,
+        reset_count=0,
         missing_baseline='counter_without_reviewed_baseline' in r.issues,
         sample_count=r.count, first_success=r.first_at, last_success=r.last_at,
         incomplete=bool(r.issues or r.account_window), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
