@@ -2207,6 +2207,9 @@ class CloudReportsWidget(QWidget):
         if getattr(self, "_shows_print_total", False) and self._user_table_mode == "overview":
             notes[0] += tr(" · Total = Print สะสม ณ รอบที่อ่าน · รวม = หน้าที่ใช้ในช่วงที่เลือก",
                            " · Total = cumulative Print at the reading · Period total = pages used in the selected dates")
+        if any(row.get("gap_intervals") for row in self._user_rows):
+            notes.append(tr("ยอดช่วงขาดการอ่านไม่รวมในยอดรายวัน ดูจำนวนและช่วงเวลาที่ชื่อบัญชี",
+                            "Reading-gap usage is excluded from daily usage. See the account name for the amount and interval."))
         if self._show_public_users and self._public_user_rows:
             names = sorted({name for row in self._public_user_rows for name in row.get("source_names", ())})
             if names:
@@ -2230,6 +2233,10 @@ class CloudReportsWidget(QWidget):
                          'observed usage; the full-period total is not verified.')
             if row.get("review_intervals"):
                 warning += "\n" + "\n".join(row["review_intervals"])
+            for start, end, pages, serial in sorted(row.get("gap_intervals", ())):
+                warning += "\n" + tr("ยอดช่วงขาดการอ่าน", "Usage during reading gap") + (
+                    f": {_number(pages)} · {format_report_timestamp(start)}–{format_report_timestamp(end)}"
+                    + (f" · {serial}" if serial else ""))
             item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning))
             item.setToolTip(item.text() + '\n' + warning)
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, warning)

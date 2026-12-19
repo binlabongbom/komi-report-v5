@@ -259,6 +259,19 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     bucket[5].update((*interval.empty_days, interval.end.at.date()))
                     if kind == 'device' and not graph and interval.empty_days:
                         bucket[6].append(interval)
+                if report_only and kind == 'subject' and interval.empty_days and interval.amount > 0:
+                    # Expose the whole evidence interval wherever it overlaps the
+                    # filter. A context-only row must not allocate any pages.
+                    left, right = interval.start.at.date(), interval.end.at.date()
+                    first = max(left, start) if start else left
+                    last = min(right, end) if end else right
+                    if first <= last:
+                        context_day = min(last, max(first, interval.allocation_day))
+                        bucket = daily.setdefault(context_day, [Fraction(), set(), set(), set(), False, set(), []])
+                        bucket[1].add(interval.remark)
+                        bucket[3].update(interval.start.evidence_ids + interval.end.evidence_ids)
+                        bucket[5].update((*interval.empty_days, right))
+                        bucket[6].append(interval)
             # Include actual first readings even at zero usage; a used printer's
             # opening meter is a baseline, never a new usage charge.
             for day in details:
@@ -386,6 +399,11 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         sample_count=r.count, first_success=r.first_at, last_success=r.last_at,
         incomplete=bool(r.issues or r.account_window), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
         account_window=r.account_window,
+        gap_intervals=tuple(
+            (gap.start.at.isoformat(), gap.end.at.isoformat(), float(gap.amount), r.serial)
+            for gap in r.gaps
+        ),
+        allocated_gap_usage=sum(float(gap.amount) for gap in r.gaps if gap.allocation_day == r.day),
         device_identity=f'serial:{r.serial}', device_name_snapshot=r.metadata['printer_name'],
         device_serial_snapshot=r.serial,
     ) for r in rows if not any((r.slot, d) in archived for d in r.covered_days)

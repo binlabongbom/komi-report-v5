@@ -118,6 +118,8 @@ export type HistoryItem = {
   provisional_cost_available: boolean;
 };
 
+export type UserGap = readonly [start: string, end: string, pages: number, serial: string];
+
 export type UserItem = {
   device_slot: number;
   device_identity: string;
@@ -129,7 +131,8 @@ export type UserItem = {
   report_user_key?: string;
   report_device_identity?: string;
   usage: number;
-  latest_total: number;
+  latest_total: number | null;
+  gap_intervals?: UserGap[];
   needs_review: boolean;
   warnings: string[];
 };

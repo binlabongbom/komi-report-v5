@@ -111,11 +111,13 @@ class SubjectDailyRecord:
     device_name_snapshot: str = ""
     device_serial_snapshot: str = ""
     account_window: AccountWindow | None = None
+    gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
+    allocated_gap_usage: float = 0.0
 
 
 # Report aggregation only needs immutable attribute access. Keep its temporary
 # daily rows compact without changing the public dataclass used by collectors.
-_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None,))
+_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0))
 
 
 @dataclass(frozen=True)
@@ -142,12 +144,14 @@ class SubjectPeriodUsage:
     account_windows: tuple[AccountWindow, ...] = ()
     # ยอดในตารางผู้ใช้เมื่อหลักฐานไม่ครบ ไม่ใช้แทน period_usage สำหรับการจัดสรร
     observed_usage: float | None = None
+    gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
+    allocated_gap_usage: float = 0.0
 
     @property
     def needs_review(self) -> bool:
         from services.shared_report_history import SHARED_REMARK
 
-        return bool(self.account_windows or self.reset_count or self.missing_baseline_days or any(
+        return bool(self.gap_intervals or self.account_windows or self.reset_count or self.missing_baseline_days or any(
             note != SHARED_REMARK and not note.startswith(
                 ('ฉบับแก้ไขจากหลักฐาน Web', 'ยอดสะสมช่วงขาดการอ่าน:')) for note in self.warnings))
 
@@ -876,7 +880,9 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
                 "latest_date": record.record_date,
                 "observed_days": [],
             }
-        if "observed_days" in bucket:
+        if "observed_days" in bucket and (
+            record.sample_count > 0 or not getattr(record, "gap_intervals", ())
+        ):
             bucket["observed_days"].append(record.record_date.isoformat())
         window = getattr(record, "account_window", None)
         if window is not None:
@@ -895,6 +901,11 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
             else:
                 amount = 0.0
             usage[record.subject_name] = usage.get(record.subject_name, 0.0) + amount
+        gaps = getattr(record, "gap_intervals", ())
+        if gaps:
+            bucket.setdefault("gap_intervals", set()).update(gaps)
+            bucket["allocated_gap_usage"] = bucket.get("allocated_gap_usage", 0.0) + min(
+                record.delta_total, record.allocated_gap_usage)
         bucket["period_usage"] += record.delta_total
         bucket["reset_count"] += record.reset_count
         bucket["missing_baseline_days"] += int(record.missing_baseline)
@@ -936,6 +947,8 @@ def subject_period_results(buckets):
             warnings=tuple(sorted(bucket["warnings"])),
             account_windows=tuple(bucket.get("account_windows", ())),
             observed_usage=bucket.get("observed_usage"),
+            gap_intervals=tuple(sorted(bucket.get("gap_intervals", ()))),
+            allocated_gap_usage=bucket.get("allocated_gap_usage", 0.0),
             observed_days=(tuple(date.fromisoformat(day) for day in sorted(set(bucket["observed_days"])))
                            if "observed_days" in bucket else None),
             device_identity=device_identity,

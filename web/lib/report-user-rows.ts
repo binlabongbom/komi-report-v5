@@ -1,12 +1,13 @@
-import type { UserItem } from "../app/dashboard-types";
+import type { UserGap, UserItem } from "../app/dashboard-types";
 
 export type UserRow = {
   key: string;
   name: string;
   type: string;
   usage: number;
-  latest: number;
+  latest: number | null;
   review: boolean;
+  gaps: Map<string, UserGap>;
   printers: Map<string, number>;
 };
 
@@ -26,13 +27,19 @@ export function buildUserRows(users: readonly UserItem[]): UserRow[] {
       name: item.subject_name.trim() || item.subject_id,
       type: item.subject_type,
       usage: 0,
-      latest: 0,
+      latest: null,
       review: false,
+      gaps: new Map<string, UserGap>(),
       printers: new Map<string, number>(),
     };
     row.usage += item.usage;
-    row.latest = Math.max(row.latest, item.latest_total);
-    row.review ||= item.needs_review;
+    if (item.latest_total != null) row.latest = Math.max(row.latest ?? 0, item.latest_total);
+    for (const gap of item.gap_intervals ?? []) {
+      // Include the account identity: two separate accounts on one printer
+      // may show the same interval and quantity without being a duplicate.
+      row.gaps.set(JSON.stringify([identity, item.subject_type, item.subject_id, ...gap]), gap);
+    }
+    row.review ||= item.needs_review || row.gaps.size > 0;
     row.printers.set(identity, (row.printers.get(identity) ?? 0) + item.usage);
     rows.set(key, row);
   }

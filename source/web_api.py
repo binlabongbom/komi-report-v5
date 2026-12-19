@@ -422,9 +422,10 @@ class UserOut(ApiModel):
     report_user_key: str = ""
     report_device_identity: str = ""
     usage: float
-    latest_total: float
+    latest_total: float | None
     needs_review: bool
     warnings: list[str]
+    gap_intervals: list[tuple[str, str, float, str]] = Field(default_factory=list)
 
 
 class UserReportResponse(ApiModel):
@@ -1226,6 +1227,7 @@ def report_users(
                     "report_user_key": names.group_key(item),
                     "report_device_identity": names.key(item)[1],
                     "usage": report_usage(item),
+                    "gap_intervals": list(getattr(item, "gap_intervals", ())),
                     "latest_total": item.latest_total,
                     "needs_review": item.needs_review,
                     "warnings": list(item.warnings),

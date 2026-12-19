@@ -126,7 +126,8 @@ class AccountWindow:
 def report_usage(record):
     """ยอดแสดงผลเท่านั้น คงยอดจัดสรรและหลักฐานเรียกเก็บเดิมไว้"""
     observed = getattr(record, "observed_usage", None)
-    return float(record.period_usage) if observed is None else observed
+    usage = float(record.period_usage) if observed is None else observed
+    return max(0.0, usage - getattr(record, "allocated_gap_usage", 0.0))
 
 
 def account_day_names(proof, zone):

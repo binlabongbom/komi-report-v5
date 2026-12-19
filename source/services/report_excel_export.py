@@ -392,6 +392,26 @@ def _write_report_workbook(target, report):
 
     workbook = Workbook()
     workbook.remove(workbook.active)
+    gaps = sorted({
+        (subject.device_slot + 1, subject.subject_type, subject.subject_id,
+         subject.subject_name, start, end, amount, serial)
+        for subject in report.subjects if 'users' in sections
+        for start, end, amount, serial in getattr(subject, "gap_intervals", ())
+    })
+    if gaps:
+        sheet = workbook.create_sheet(_export_text("ยอดช่วงขาดการอ่าน", "Reading gaps"))
+        _note_row(sheet, 1, ["Slot", "Serial", _export_text("ประเภท", "Type"),
+            _export_text("รหัส", "ID"), _export_text("ชื่อ", "Name"),
+            _export_text("อ่านก่อนขาดช่วง", "Last read before gap"),
+            _export_text("กลับมาอ่าน", "First read after gap"),
+            _export_text("หน้าที่ยังระบุวันไม่ได้", "Pages without a confirmed day")])
+        for row, (slot, kind, sid, name, start, end, amount, serial) in enumerate(gaps, 2):
+            _checkpoint()
+            _note_row(sheet, row, [slot, serial, kind, sid, name, format_report_timestamp(start),
+                                   format_report_timestamp(end), amount])
+        sheet.freeze_panes = "A2"
+        for column in "BCDEFGH":
+            sheet.column_dimensions[column].width = 27
     detail_notes = [record for record in report.raw_counter_records if record.remarks]
     if detail_notes:
         notes = workbook.create_sheet(_export_text('หมายเหตุรายละเอียด', 'Counter notes'))
@@ -969,9 +989,10 @@ def _write_user_sheet(
     _header_cell(worksheet.cell(3, column + 1, _export_text("สถานะ", "Status")), NAVY)
     _header_cell(worksheet.cell(4, column + 1, _export_text("ผลตรวจ", "Review result")), NAVY)
 
+    from services.report_models import is_unread_gap_counter
     raw_groups: defaultdict[tuple[str, str, tuple[int, str]], list[RawCounterDailyRecord]] = defaultdict(list)
     for record in raw_records:
-        if not record.is_subject:
+        if not record.is_subject or is_unread_gap_counter(record):
             continue
         _slot, identity, _kind, _subject_id = names.key(record)
         raw_groups[
@@ -993,9 +1014,9 @@ def _write_user_sheet(
     }
     for row_index, (group_key, group) in enumerate(ordered_groups, start=first_user):
         subject_records = tuple(group["records"])
+        from services.roaming_report import report_usage, window_label
         windows = tuple(w for record in subject_records for w in getattr(record, "account_windows", ()))
         if windows:
-            from services.roaming_report import report_usage, window_label
             # แถวที่รอตรวจผูกกับบัญชีบนเครื่องเดียว ยอดนี้ใช้แสดงผลโดยไม่จัดสรรราคา
             interval = sum(report_usage(record) for record in subject_records) or window_label(
                 windows, english=_export_language.get() == "en")
@@ -1004,7 +1025,8 @@ def _write_user_sheet(
         for record in subject_records:
             slot, identity, kind, subject_id = names.key(record)
             subject_keys_by_device[(slot, identity)].add((kind, subject_id))
-            subject_usage[(slot, identity, kind, subject_id)] += record.period_usage
+            subject_usage[(slot, identity, kind, subject_id)] += max(
+                0.0, record.period_usage - getattr(record, "allocated_gap_usage", 0.0))
         ids = group["ids"]
         row: list[object] = [group["name"], subject_records[0].subject_type, *ids]
         row.extend([None] * (id_columns - len(ids)))
@@ -1076,7 +1098,7 @@ def _write_user_sheet(
             )
         row.extend(
             (
-                interval if windows else sum(record.period_usage for record in subject_records),
+                interval if windows else sum(report_usage(record) for record in subject_records),
                 _export_text("ตรวจสอบ", "Review") if needs_review else _export_text("พร้อมใช้", "Ready"),
             )
         )

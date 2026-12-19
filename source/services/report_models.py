@@ -134,6 +134,14 @@ def _record_identity(record) -> str:
     return identity or f"slot:{int(getattr(record, 'device_slot', 0))}"
 
 
+def is_unread_gap_counter(record) -> bool:
+    """Keep allocation-only subject raw rows available for evidence, not category totals."""
+    return bool(
+        getattr(record, "is_subject", False) and not getattr(record, "sample_count", 0)
+        and any(note.startswith("ยอดสะสมช่วงขาดการอ่าน:") for note in getattr(record, "remarks", ()))
+    )
+
+
 def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancelled=None, name_index=None):
     from services.report_user_costs import device_daily_evidence, subject_costs, subject_total_cost
     # Net/gross preparation may share this request's complete selected name
@@ -192,6 +200,10 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         identity = source_key[1]
         row["by_slot"][slot].setdefault("_unread_sources", set()).add(source_key)
         row["source_accounts"].add((slot, identity, str(item.subject_type), str(item.subject_id)))
+        gaps = getattr(item, "gap_intervals", ())
+        if gaps:
+            row.setdefault("gap_intervals", set()).update(gaps)
+            row["by_slot"][slot].setdefault("gap_intervals", set()).update(gaps)
         windows = getattr(item, "account_windows", ())
         if windows:
             # ยอดที่ยืนยันได้เฉพาะช่วงไม่ใช่ยอดรวมสำหรับกราฟ การคิดราคา หรือรายงานทั้งวัน
@@ -219,7 +231,7 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         cooperate(cancelled, index)
         subject_type = str(getattr(item, "subject_type", "") or "")
         subject_id = str(getattr(item, "subject_id", "") or "")
-        if not subject_type or not subject_id:
+        if not subject_type or not subject_id or is_unread_gap_counter(item):
             continue
         slot, identity, _, _ = names.key(item)
         raw_groups[(subject_type, subject_id, slot, identity)].append(item)

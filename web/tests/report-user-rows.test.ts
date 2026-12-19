@@ -68,3 +68,19 @@ test("empty payload and unnamed older record render without an invented name", (
   const [row] = buildUserRows([item({ subject_name: " ", report_user_key: undefined })]);
   assert.equal(row.name, "123");
 });
+
+
+test("gap references deduplicate without inflating observed usage or inventing a reading", () => {
+  const gap = ["2027-01-29T22:00:00+07:00", "2027-02-01T08:00:00+07:00", 101, "A"] as const;
+  const [row] = buildUserRows([
+    item({ usage: 0, latest_total: null, gap_intervals: [gap] }),
+    item({ usage: 10, latest_total: 2711, gap_intervals: [gap] }),
+  ]);
+  assert.equal(row.usage, 10);
+  assert.equal(row.latest, 2711);
+  assert.equal(row.review, true);
+  assert.deepEqual([...row.gaps.values()], [gap]);
+  const [unread] = buildUserRows([item({ usage: 0, latest_total: null, gap_intervals: [gap] })]);
+  assert.equal(unread.latest, null);
+  assert.equal(unread.usage, 0);
+});
