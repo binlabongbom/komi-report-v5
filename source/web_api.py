@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from config import PACKAGE_VERSION
-from database import get_cfg, init_db
+from database import get_cfg, get_db_path, init_db, report_read_database
 from observability import configure_logging
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfigRepository
@@ -1183,52 +1183,55 @@ def report_users(
             "snapshot_token": token,
             **_page(payload, limit=limit, offset=offset),
         }
-    reports = _report_service()
-    if period_start is not None and period_end is not None:
-        selected = (period_start, period_end)
-    else:
-        records = reports.subjects()
-        available = sorted(
-            {(record.period_start, record.period_end) for record in records},
-            reverse=True,
-        )
-        if period_start is not None:
-            selected = next(
-                (period for period in available if period[0] == period_start),
-                None,
-            )
+    # All rows, source checks and names for this response use one read-only
+    # snapshot. Reuse expensive projections only within this request.
+    with report_read_database(get_db_path()):
+        reports = _report_service()
+        if period_start is not None and period_end is not None:
+            selected = (period_start, period_end)
         else:
-            selected = available[0] if available else None
-    items = (
-        reports.subjects(period_start=selected[0], period_end=selected[1])
-        if selected
-        else ()
-    )
-    # Resolve the full selection once, before any page is sliced. Subsequent
-    # pages reuse this payload so their names and grouping keys cannot drift.
-    counters = load_user_counter_history(
-        sorted({int(item.device_slot) for item in items}),
-        period_start=selected[0], period_end=selected[1], incremental=True,
-    ) if items else ()
-    names = build_subject_name_index(items, counters)
-    payload = [
-            {
-                "device_slot": item.device_slot,
-                "device_identity": item.device_identity,
-                "device_name_snapshot": item.device_name_snapshot,
-                "device_serial_snapshot": item.device_serial_snapshot,
-                "subject_type": item.subject_type,
-                "subject_id": item.subject_id,
-                "subject_name": names.name(item),
-                "report_user_key": names.group_key(item),
-                "report_device_identity": names.key(item)[1],
-                "usage": report_usage(item),
-                "latest_total": item.latest_total,
-                "needs_review": item.needs_review,
-                "warnings": list(item.warnings),
-            }
-            for item in items
-        ]
+            records = reports.subjects()
+            available = sorted(
+                {(record.period_start, record.period_end) for record in records},
+                reverse=True,
+            )
+            if period_start is not None:
+                selected = next(
+                    (period for period in available if period[0] == period_start),
+                    None,
+                )
+            else:
+                selected = available[0] if available else None
+        items = (
+            reports.subjects(period_start=selected[0], period_end=selected[1])
+            if selected
+            else ()
+        )
+        # Resolve the full selection once, before any page is sliced. Subsequent
+        # pages reuse this payload so their names and grouping keys cannot drift.
+        counters = load_user_counter_history(
+            sorted({int(item.device_slot) for item in items}),
+            period_start=selected[0], period_end=selected[1], incremental=True,
+        ) if items else ()
+        names = build_subject_name_index(items, counters)
+        payload = [
+                {
+                    "device_slot": item.device_slot,
+                    "device_identity": item.device_identity,
+                    "device_name_snapshot": item.device_name_snapshot,
+                    "device_serial_snapshot": item.device_serial_snapshot,
+                    "subject_type": item.subject_type,
+                    "subject_id": item.subject_id,
+                    "subject_name": names.name(item),
+                    "report_user_key": names.group_key(item),
+                    "report_device_identity": names.key(item)[1],
+                    "usage": report_usage(item),
+                    "latest_total": item.latest_total,
+                    "needs_review": item.needs_review,
+                    "warnings": list(item.warnings),
+                }
+                for item in items
+            ]
     token, selected, payload = _user_page_snapshot(None, selected, payload)
     return {
         "period_start": selected[0].isoformat() if selected else None,
