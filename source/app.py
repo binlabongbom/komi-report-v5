@@ -454,8 +454,7 @@ class MainWindow(QMainWindow):
         # chance to present the workspace, preserving data and UI semantics.
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
-        self._refresh_timer.setInterval(150)
-        self._refresh_timer.timeout.connect(self._refresh_all)
+        self._refresh_timer.timeout.connect(self._refresh_invalidated_pages)
         self._startup_refresh_pending = True
         self.polling = BackgroundPollingCoordinator(parent=self)
         self.web_service = web_service_manager()
@@ -463,7 +462,7 @@ class MainWindow(QMainWindow):
         self.polling.activity_changed.connect(self._refresh_sidebar_role)
         self.polling.peer_network_runtime.changed.connect(self._refresh_sidebar_role)
         self.polling.peer_history.changed.connect(self._refresh_sidebar_role)
-        self.polling.reading_saved.connect(lambda _slot: self._schedule_refresh_all())
+        # งานที่บันทึกสำเร็จส่ง device_updated ก่อนแล้ว ไม่ต้องโหลดรายงานซ้ำ
         self.polling.reading_saved.connect(self.registration.meter_observed)
         self.polling.shared_settings_applied.connect(self._refresh_all)
         self.polling.shared_settings_applied.connect(self.registration.configuration_changed)
@@ -979,6 +978,9 @@ class MainWindow(QMainWindow):
             if failed:
                 text += tr(' · ต้องตรวจสอบ: ', ' · Needs review: ') + ', '.join(failed)
         else:
+            # งานอาจจบเร็วกว่า Qt ส่ง device_updated มาถึงหน้าต่าง
+            if complete and not self._refresh_timer.isActive():
+                self._schedule_refresh_all()
             text = tr('Web รอบใหม่ยืนยันแล้ว {count}/{total} เครื่อง', 'New Web reads confirmed: {count}/{total} printers').format(count=complete, total=len(slots))
             if failed:
                 text += tr(' · ต้องตรวจสอบ: ', ' · Needs review: ') + ', '.join(failed)
@@ -1430,10 +1432,14 @@ class MainWindow(QMainWindow):
             self._refresh_visible_page()
 
     def _schedule_refresh_all(self) -> None:
-        """Debounce bursts of polling signals before querying and redrawing."""
+        """ทิ้งข้อมูลเก่าทันที รวมเฉพาะงานวาดหน้าจอที่เกิดติดกัน"""
         if self._quitting:
             return
-        self._refresh_timer.start()
+        self._invalidate_pages()
+        immediate = (getattr(self, "_manual_read_feedback", None) is not None
+                     or self.stack.currentIndex() == self._reports_index)
+        if immediate or not self._refresh_timer.isActive():
+            self._refresh_timer.start(0 if immediate else 150)
 
     def _refresh_visible_page(self) -> None:
         """Refresh a stale page only when it is actually visible."""
@@ -1465,6 +1471,10 @@ class MainWindow(QMainWindow):
     def _refresh_all(self):
         if self._quitting:
             return
+        MainWindow._invalidate_pages(self)
+        MainWindow._refresh_invalidated_pages(self)
+
+    def _invalidate_pages(self):
         # Hidden reports are expensive to rebuild and do not need immediate
         # painting. Mark data-driven pages stale, then update only the page the
         # user can currently see. Navigation refreshes the others on demand.
@@ -1472,6 +1482,10 @@ class MainWindow(QMainWindow):
         invalidate = getattr(getattr(self, "pg_history", None), "invalidate_data", None)
         if callable(invalidate):
             invalidate()
+
+    def _refresh_invalidated_pages(self):
+        if self._quitting:
+            return
         self._refresh_visible_page()
         MainWindow._refresh_sidebar_role(self)
         if self._background_started:
