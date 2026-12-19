@@ -3,6 +3,7 @@ from datetime import UTC, datetime, time, timedelta
 from threading import Event
 import time as clock_time
 
+import pytest
 from PyQt6.QtWidgets import QApplication
 
 from services.background_polling import BackgroundPollingCoordinator
@@ -149,8 +150,9 @@ def test_manual_only_first_read_does_not_move_the_next_scheduled_baseline():
     assert machine.scheduled_web_due(state, now + timedelta(minutes=1))
 
 
-def test_read_crossing_midnight_uses_real_web_day_and_keeps_schedule_anchor(monkeypatch):
-    actual = datetime(2026, 9, 19, 0, 1, tzinfo=UTC)
+@pytest.mark.parametrize("microsecond", [0, 123456])
+def test_read_crossing_midnight_uses_real_web_day_and_keeps_schedule_anchor(monkeypatch, microsecond):
+    actual = datetime(2026, 9, 19, 0, 1, microsecond=microsecond, tzinfo=UTC)
     class Reader(FakeReader):
         def read(self, host):
             return replace(super().read(host), collected_at=actual.isoformat())
@@ -162,7 +164,8 @@ def test_read_crossing_midnight_uses_real_web_day_and_keeps_schedule_anchor(monk
         assert worker._poll_device(device, force_web=False)
         assert worker.states[0].last_web_at == actual
         assert worker.states[0].last_scheduled_web_at == now[0]
-        assert worker.cache.load(0, actual.date())["last_success"] == actual.isoformat(timespec="seconds")
+        # แคชเก็บเวลาด้วยความละเอียดถึงไมโครวินาที แม้งานจะจบตรงวินาทีพอดี
+        assert worker.cache.load(0, actual.date())["last_success"] == actual.isoformat(timespec="microseconds")
         assert not (worker.cache.load(0, now[0].date()) or {}).get("sample_count")
         assert worker.observations.page()["events"][0]["payload"]["observed_at"] == actual.isoformat()
     finally:
