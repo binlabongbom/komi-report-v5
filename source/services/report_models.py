@@ -148,7 +148,8 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         subject_name = names.name(item)
         slot = int(item.device_slot)
         key = names.group_key(item)
-        subject_group_keys[names.key(item)] = key
+        source_key = names.key(item)
+        subject_group_keys[source_key] = key
         row = grouped.setdefault(
             key,
             {
@@ -188,7 +189,8 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
                 "quantity_verified": True,
             },
         )
-        identity = names.key(item)[1]
+        identity = source_key[1]
+        row["by_slot"][slot].setdefault("_unread_sources", set()).add(source_key)
         row["source_accounts"].add((slot, identity, str(item.subject_type), str(item.subject_id)))
         windows = getattr(item, "account_windows", ())
         if windows:
@@ -229,6 +231,7 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
             continue
         breakdown = breakdown_from_raw_records(raw_records)
         slot_row = row["by_slot"][slot]
+        slot_row["_unread_sources"].discard((slot, identity, subject_type, subject_id))
         amount = (subject_total_cost(breakdown, subject_costs(raw_records, (slot, identity), evidence))
                   if category_costs and (breakdown.print_total or breakdown.copy_total) else None)
         if breakdown.print_total + breakdown.copy_total == 0 and slot_row['total'] == 0:
@@ -237,7 +240,10 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
         slot_row['_cost_missing'] = (slot_row.get('_cost_missing', False) or amount is None
             or any(getattr(record, 'needs_review', False) for record in raw_records))
         slot_row['cost'] += amount or 0.0
-        slot_row.setdefault("available_fields", set()).update(breakdown.available_fields)
+        if "available_fields" in slot_row:
+            slot_row["available_fields"].intersection_update(breakdown.available_fields)
+        else:
+            slot_row["available_fields"] = set(breakdown.available_fields)
         for field in (
             "print_a3_color",
             "print_a3_bw",
@@ -252,34 +258,36 @@ def build_user_rows(subjects, raw_counter_records, *, category_costs=(), cancell
             "scan",
         ):
             slot_row[field] += float(getattr(breakdown, field))
-        slot_row["print_available"] = (
-            slot_row["print_available"] or breakdown.print_available
-        )
-        slot_row["copy_available"] = (
-            slot_row["copy_available"] or breakdown.copy_available
-        )
-        slot_row["scan_available"] = (
-            slot_row["scan_available"] or breakdown.scan_available
-        )
+        for operation in ("print", "copy", "scan"):
+            flag = operation + "_available"
+            previous = slot_row.setdefault("_operation_evidence", {})
+            previous[flag] = previous.get(flag, True) and getattr(breakdown, flag)
         row["print"] += breakdown.print_total
         row["copy"] += breakdown.copy_total
-        row["print_available"] = row["print_available"] or breakdown.print_available
-        row["copy_available"] = row["copy_available"] or breakdown.copy_available
         if breakdown.print_available or breakdown.copy_available:
             row["printers"][identity] = max(
                 row["printers"].get(identity, 0.0),
                 breakdown.print_total + breakdown.copy_total,
             )
     for row in grouped.values():
-        for slot_row in row['by_slot'].values():
+        slots = row['by_slot'].values()
+        for slot_row in slots:
+            unread = slot_row.pop("_unread_sources", ())
+            if unread:
+                slot_row["available_fields"] = set()
+            operation_evidence = slot_row.pop("_operation_evidence", {})
+            for flag, known in operation_evidence.items():
+                slot_row[flag] = known and not unread
             classified = sum(slot_row[f'{op}_{paper}_{color}'] for op in ('print', 'copy')
                              for paper in ('a3', 'a4') for color in ('color', 'bw'))
             complete = abs(classified - slot_row['total']) < 0.001
             seen = slot_row.pop('_cost_seen', False)
             missing = slot_row.pop('_cost_missing', True)
-            slot_row['cost_available'] = (seen and not missing and complete and not row['review']
+            slot_row['cost_available'] = (seen and not missing and not unread and complete and not row['review']
                 and not slot_row['print_other'] and not slot_row['copy_other'])
             slot_row['cost'] = round(slot_row['cost'], 2)
+        for flag in ("print_available", "copy_available"):
+            row[flag] = bool(slots) and all(slot_row.get(flag, False) for slot_row in slots)
     return freeze(sorted(grouped.values(), key=lambda item: item["usage"], reverse=True))
 
 

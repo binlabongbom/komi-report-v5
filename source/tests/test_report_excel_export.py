@@ -518,3 +518,32 @@ def test_excel_cell_writer_preserves_program_authored_formula():
 
     assert cell.value == "=SUM(1,2)"
     assert cell.data_type == "f"
+
+
+def test_user_excel_keeps_missing_size_blank_across_two_days(tmp_path):
+    from excel_export_fixture import report_for
+
+    d1, d2 = date(2026, 7, 1), date(2026, 7, 2)
+    report = report_for(users=1, days=2, printers=1)
+    raw = tuple(
+        replace(_raw(day, slot=0, field=f"counter.user.print.{field}", label=field,
+                     delta=delta, subject=True, serial="SYNTH-0"), subject_id="0")
+        for day, field, delta in (
+            (d1, "full_color", 3),
+            (d1, "bw", 0), (d1, "bw_large", 0),
+            (d2, "full_color", 2), (d2, "full_color_large", 1),
+            (d2, "bw", 0), (d2, "bw_large", 0),
+        )
+    )
+    payload = replace(report, raw_counter_records=raw, category_costs=(),
+                      subjects=(replace(report.subjects[0], period_usage=5),))
+    book = load_workbook(export_cloud_reports_xlsx(tmp_path / "incomplete-paper.xlsx", payload), data_only=True)
+    try:
+        sheet = book["มุมมองผู้ใช้"]
+        assert sheet["D5"].value is None  # A4 color
+        assert sheet["H5"].value is None  # A3 color
+        assert sheet["F5"].value == 0    # explicit A4 B&W zero
+        assert sheet["AA5"].value == 5   # account's independent measured total
+        assert sheet["AB5"].value is None  # no computed charge
+    finally:
+        book.close()

@@ -8,8 +8,9 @@ callers must display an unavailable state instead of guessing.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from services.usage import default_usage_groups
@@ -155,13 +156,23 @@ def _subject_groups(counters: dict[str, float], kind: str) -> dict[str, float | 
 
 @lru_cache(maxsize=4096)
 def _subject_breakdown(kind: str, items: tuple[tuple[str, float], ...]) -> OperationBreakdown:
-    return _from_groups(_subject_groups(dict(items), kind))
+    values = dict(items)
+    breakdown = _from_groups(_subject_groups(values, kind))
+    validity = {}
+    for operation in ("print", "copy"):
+        explicit_total = values.get(f"counter.{kind}.{operation}.total")
+        if explicit_total is not None and abs(getattr(breakdown, f"{operation}_total") - explicit_total) > 0.001:
+            # Keep supported size cells, but never label their partial sum as
+            # the operation's total when the printer reports a different total.
+            validity[f"{operation}_available"] = False
+    return replace(breakdown, **validity) if validity else breakdown
 
 
 def breakdown_from_raw_records(records: Iterable[object]) -> OperationBreakdown:
     """Build a breakdown from exact daily rows without changing Raw history."""
 
     counters: dict[str, float] = {}
+    daily_counters = defaultdict(dict)
     scopes = set()
     for record in records:
         key = str(getattr(record, "canonical_field", "") or "").strip()
@@ -173,9 +184,11 @@ def breakdown_from_raw_records(records: Iterable[object]) -> OperationBreakdown:
                     str(getattr(record, "subject_id", "") or ""),
                     getattr(record, "device_slot", None),
                     str(getattr(record, "device_serial_snapshot", "") or "")))
-        counters[key] = counters.get(key, 0.0) + max(
-            0.0, float(getattr(record, "delta_value", 0.0) or 0.0)
-        )
+        delta = max(0.0, float(getattr(record, "delta_value", 0.0) or 0.0))
+        counters[key] = counters.get(key, 0.0) + delta
+        if getattr(record, "subject_type", ""):
+            daily = daily_counters[getattr(record, "record_date", None)]
+            daily[key] = daily.get(key, 0.0) + delta
     subjects = {scope for scope in scopes if scope[0]}
     if subjects:
         # A device total and its users describe overlapping pages. Callers
@@ -188,7 +201,23 @@ def breakdown_from_raw_records(records: Iterable[object]) -> OperationBreakdown:
             foreign = tuple("counter." + other + "." for other in {"user", "account", "track"} - {kind})
             if any(key.startswith(foreign) for key in counters):
                 return OperationBreakdown()
-            return _subject_breakdown(kind, tuple(counters.items()))
+            days = tuple(_subject_breakdown(kind, tuple(day.items())) for day in daily_counters.values())
+            if len(days) == 1:
+                return days[0]
+            # Validate each dated total/size pair first. A missing size or a
+            # conflicting alias on one day cannot be resolved by another day.
+            fields = frozenset.intersection(*(day.available_fields for day in days))
+            def complete_operation(operation: str) -> bool:
+                prefix = operation + "_"
+                observed = {field for day in days for field in day.available_fields if field.startswith(prefix)}
+                return observed <= fields and all(getattr(day, operation + "_available") for day in days)
+            return OperationBreakdown(
+                **{field: sum(getattr(day, field) for day in days) for field in fields},
+                available_fields=fields,
+                print_available=complete_operation("print"),
+                copy_available=complete_operation("copy"),
+                scan_available="scan" in fields,
+            )
     return breakdown_from_counters(counters)
 
 

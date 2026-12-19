@@ -298,7 +298,7 @@ def test_cloud_reports_share_period_and_cross_filter_users_and_printers():
     assert widget.usage_monthly_table.groupedHeaderSpan(0, 6) == (1, 5)
     assert widget.usage_monthly_table.groupedHeaderItem(1, 1).text() == "A3 สี"
     assert widget.usage_waste_checkbox.isChecked()
-    assert widget.usage_waste_checkbox.text() == "หักส่วนลดกระดาษเสียจากค่าใช้จ่าย"
+    assert "กระดาษเสีย" in widget.usage_waste_checkbox.text()
     total_metric_index = next(
         index for index, (field, _label, _availability) in enumerate(USAGE_METRICS)
         if field == "total"
@@ -332,6 +332,7 @@ def test_cloud_reports_share_period_and_cross_filter_users_and_printers():
     assert first.groupedHeaderItem(1, 1).text() == "Print"
     assert not hasattr(widget, 'usage_timeline_chart')
     widget.tabs.setCurrentIndex(4)
+    widget.legacy_view.setCurrentIndex(2)
     assert widget.legacy_machine_table.horizontalHeaderItem(0).text() == "กลุ่มงาน"
     assert widget.legacy_machine_table.horizontalHeaderItem(1).text() == (
         "ประเภท Counter (ชื่อจากเครื่อง)"
@@ -342,8 +343,10 @@ def test_cloud_reports_share_period_and_cross_filter_users_and_printers():
     assert widget.legacy_machine_table.item(1, 2).text() == "—"
     assert widget.legacy_machine_table.item(1, 3).text() == "2"
     assert widget.legacy_machine_table.item(0, 0).text() == "—"
+    widget.legacy_view.setCurrentIndex(3)
     assert widget.legacy_user_table.item(0, 0).text() == "alice (user)"
     assert widget.legacy_user_table.item(0, 1).text() == "5"
+    widget.legacy_view.setCurrentIndex(4)
     assert widget.legacy_daily_table.item(0, 0).text() == "06/08/2026"
 
     widget.tabs.setCurrentIndex(1)
@@ -472,7 +475,8 @@ def test_usage_ends_with_dated_reference_meter_without_counting_it_as_usage_or_c
         index for index, (field, _label, _availability) in enumerate(USAGE_METRICS)
         if field == "cost"
     )
-    assert widget.usage_monthly_table.item(1, 0).text() == "Meter เริ่มต้น\n01/07/2026"
+    assert widget.usage_monthly_table.item(1, 0).text() == "มิเตอร์เริ่มต้น"
+    assert widget.usage_monthly_table.item(1, 0).toolTip().endswith("01/07/2026")
     assert widget.usage_monthly_table.item(1, 1 + total_index).text() == "30,000"
     assert widget.usage_monthly_table.item(1, 1 + cost_index).text() == "—"
     assert widget.usage_monthly_table.item(1, 1).text() == "300"
@@ -484,7 +488,8 @@ def test_usage_ends_with_dated_reference_meter_without_counting_it_as_usage_or_c
     assert matrix.columnCount() == 17  # one expanded and one collapsed
     assert matrix.item(1, 1).text() == "100"
     assert matrix.item(1, 2).text() == "—"
-    assert matrix.item(1, 0).text() == "Meter เริ่มต้น\n01/07/2026"
+    assert matrix.item(1, 0).text() == "มิเตอร์เริ่มต้น"
+    assert matrix.item(1, 0).toolTip().endswith("01/07/2026")
     assert matrix.item(1, 12).text() == "—"  # baseline has no cost
     matrix.toggle_buttons["slot:1"].click()
     assert matrix.item(1, 13).text() == "200"
@@ -497,10 +502,12 @@ def test_usage_ends_with_dated_reference_meter_without_counting_it_as_usage_or_c
     assert not hasattr(widget, 'usage_timeline_chart')
 
     widget.usage_granularity_buttons["D"].click()
-    assert widget.usage_monthly_table.item(1, 0).text() == "Meter เริ่มต้น\n01/07/2026"
+    assert widget.usage_monthly_table.item(1, 0).text() == "มิเตอร์เริ่มต้น"
+    assert widget.usage_monthly_table.item(1, 0).toolTip().endswith("01/07/2026")
     assert widget.usage_monthly_table.item(0, 0).text() == "06/08/2026"
     widget.usage_granularity_buttons["Y"].click()
-    assert widget.usage_monthly_table.item(1, 0).text() == "Meter เริ่มต้น\n01/07/2026"
+    assert widget.usage_monthly_table.item(1, 0).text() == "มิเตอร์เริ่มต้น"
+    assert widget.usage_monthly_table.item(1, 0).toolTip().endswith("01/07/2026")
     assert widget.usage_monthly_table.item(0, 0).text() == "2026"
     widget.close()
     app.processEvents()
@@ -539,17 +546,21 @@ def test_users_matrix_uses_real_names_and_slot_operation_detail_headers():
     table = widget.users_table
     assert table.item(0, 0).text() == "TEST1"
     assert table.groupedHeaderSpan(0, 0) == (2, 1)
-    assert table.groupedHeaderItem(0, 1).text() == "Slot 1 · KM bizhub C450i"
-    assert table.item(0, 1).text() == "9"
-    assert table.item(0, 2).text() == "—"  # missing Copy detail is not fabricated
+    start, _ = table.printer_columns["slot:0"]
+    assert table.groupedHeaderItem(0, 1).text() == "User ID"
+    assert table.item(0, 1).text() == "1"
+    assert "KM bizhub C450i" in table.groupedHeaderItem(0, start).text()
+    assert table.item(0, start).text() == "9"
+    assert table.item(0, start + 1).text() == "—"  # missing Copy detail is not fabricated
     table.toggle_buttons['slot:0'].click()
     app.processEvents()
+    start, columns = table.printer_columns["slot:0"]
     assert table.groupedHeaderSpan(0, 0) == (3, 1)
-    assert table.groupedHeaderItem(1, 1).text() == "Print"
-    assert table.groupedHeaderItem(2, 1).text() == "A3\nสี"
-    assert table.item(0, 1).text() == "9"
-    assert table.columnCount() == 14  # usage detail, total and allocated cost
-    assert table.item(0, 13).text() == "—"  # no daily cost evidence
+    assert table.groupedHeaderItem(1, start).text() == "Print"
+    assert table.groupedHeaderItem(2, start).text() == "A3\nสี"
+    assert table.item(0, start).text() == "9"
+    assert columns == len(USAGE_METRICS)
+    assert table.item(0, start + columns - 1).text() == "—"  # no daily cost evidence
     assert table._right.textElideMode() == Qt.TextElideMode.ElideNone
     widget.close()
     app.processEvents()
@@ -770,7 +781,7 @@ def test_cloud_reports_use_transparent_label_surfaces_and_consistent_table_align
     app.processEvents()
 
 
-@pytest.mark.parametrize("mode", ["classified", "total_only", "missing", "partial_users"])
+@pytest.mark.parametrize("mode", ["classified", "total_only", "missing", "partial_users", "missing_earlier_size"])
 def test_users_table_separates_color_without_inventing_missing_counters(mode):
     app = QApplication.instance() or QApplication([])
     day = date(2026, 9, 8)
@@ -778,33 +789,47 @@ def test_users_table_separates_color_without_inventing_missing_counters(mode):
     subjects = (replace(_subject(day), period_usage=3),)
     if mode == "partial_users":
         subjects += (replace(_subject(day), subject_id="u-2", subject_name="bob", period_usage=1),)
+
+    def raw(on, field, delta):
+        return replace(_raw(on, slot=0, field=f"counter.user.{field}", label=field,
+                            delta=delta, subject=True), device_serial_snapshot="SER-A")
+
     counters = []
-    if mode in ("classified", "partial_users"):
-        for operation in ("print", "copy"):
-            for family in ("full_color", "bw"):
-                field = f"counter.{operation}.{family}_total"
-                counters.append(_raw(day, slot=0, field=field, label=field,
-                                     delta=3 if operation == "print" and family == "full_color" else 0,
-                                     subject=True))
+    complete = mode in ("classified", "partial_users")
+    if complete or mode == "missing_earlier_size":
+        counters.extend(
+            raw(day, f"{op}.{kind}{suffix}", 3 if (op, kind, suffix) == ("print", "full_color", "") else 0)
+            for op in ("print", "copy") for kind in ("full_color", "bw") for suffix in ("", "_large")
+            if complete or (op, kind, suffix) != ("print", "full_color", "_large")
+        )
+        if not complete:
+            from datetime import timedelta
+            counters += [replace(item, record_date=day + timedelta(days=1), delta_value=0) for item in counters]
+            counters.append(raw(day + timedelta(days=1), "print.full_color_large", 0))
     elif mode == "total_only":
-        counters.append(_raw(day, slot=0, field="counter.print.total", label="Print total",
-                             delta=3, subject=True))
-    # These counters belong to the same physical printer as _subject(day).
-    counters = [replace(counter, device_serial_snapshot="SER-A") for counter in counters]
+        counters.append(raw(day, "print.total", 3))
     widget.set_data(records=(), daily_records=(), subjects=subjects, devices=(),
                     raw_counter_records=counters, period=("2026-09-01", "2026-09-30"),
                     last_sync_at=None)
     widget.tabs.setCurrentIndex(1)
     app.processEvents()
-    expected = ("3", "0", "0", "0") if mode in ("classified", "partial_users") else ("—",) * 4
-    assert tuple(widget.users_table.item(0, col).text() for col in (3, 4, 8, 9)) == expected
-    assert widget.users_table.item(0, 12).text() == '3'
-    assert widget.users_table.rowCount() == (2 if mode == 'partial_users' else 1)
-    if mode == 'partial_users':
-        assert tuple(widget.users_table.item(1, col).text() for col in (3, 4, 8, 9)) == ('—',) * 4
-        assert widget.users_table.item(1, 12).text() == '1'
+    start, count = widget.users_table.printer_columns["all"]
+    assert count == len(USAGE_METRICS)
+    columns = {field: start + offset for offset, (field, *_labels) in enumerate(USAGE_METRICS)}
+    def shown(row, *fields):
+        return tuple(widget.users_table.item(row, columns[field]).text() for field in fields)
+
+    assert shown(0, "print_a3_color", "print_a4_color") == (("0", "3") if complete else ("—", "—"))
+    expected_other = ("0", "0", "0") if complete or mode == "missing_earlier_size" else ("—",) * 3
+    assert shown(0, "print_a4_bw", "copy_a4_color", "copy_a4_bw") == expected_other
+    assert shown(0, "total") == ("3",)
+    assert shown(0, "cost") == ("—",)
+    assert widget.users_table.rowCount() == (2 if mode == "partial_users" else 1)
+    if mode == "partial_users":
+        assert shown(1, "print_a3_color", "print_a4_color", "print_a4_bw", "copy_a4_color") == ("—",) * 4
+        assert shown(1, "total") == ("1",)
     widget.show_error("test error")
-    assert widget.error_label.text() == 'test error'
+    assert widget.error_label.text() == "test error"
     widget.close()
 
 

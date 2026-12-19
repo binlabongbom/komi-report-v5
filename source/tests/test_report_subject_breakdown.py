@@ -56,6 +56,12 @@ def test_verified_zero_remains_distinct_from_missing_paper_evidence():
     assert "print_a4_bw" in result.available_fields
     assert "print_other" not in result.available_fields
 
+    nonzero = tuple(row for row in subject_rows()
+                    if row.canonical_field != "counter.user.print.full_color_large")
+    partial = breakdown_from_raw_records(nonzero)
+    assert partial.print_a4_bw == 45  # confirmed B&W cell remains useful
+    assert not partial.print_available  # B&W alone is not the printer's Print total
+
 
 def test_alias_totals_are_deduplicated_and_conflicting_aliases_stay_unknown():
     rows = subject_rows()
@@ -127,3 +133,49 @@ def test_shared_provenance_does_not_hide_real_subject_warnings(change):
                       warnings=(SHARED_REMARK,))
     assert not subject.needs_review
     assert replace(subject, **change).needs_review
+
+
+@pytest.mark.parametrize("kind", ["user", "account", "track"])
+def test_later_paper_evidence_does_not_fill_an_earlier_days_missing_size(kind):
+    first_day = subject_rows(kind)
+    later_day = tuple(replace(row, record_date=row.record_date + timedelta(days=1)) for row in first_day)
+    size_key = f"counter.{kind}.print.full_color_large"
+    incomplete = tuple(row for row in first_day if row.canonical_field != size_key)
+
+    result = breakdown_from_raw_records((*incomplete, *later_day))
+    assert "print_a3_color" not in result.available_fields
+    assert "print_a4_color" not in result.available_fields
+    assert not result.print_available  # the displayed Print subtotal would otherwise be partial
+    assert result.print_a4_bw == 90
+    assert result.copy_total == 60 and result.scan == 14
+
+    complete = breakdown_from_raw_records((*first_day, *later_day))
+    assert (complete.print_a3_color, complete.print_a4_color) == (40, 160)
+    assert complete.print_total == 300 and complete.print_available
+
+
+def test_conflicting_aliases_on_separate_days_cannot_cancel_out():
+    d1 = subject_rows()
+    d2 = tuple(replace(row, record_date=row.record_date + timedelta(days=1)) for row in d1)
+    f1 = next(row for row in d1 if row.canonical_field == "counter.user.print.full_color")
+    f2 = next(row for row in d2 if row.canonical_field == f1.canonical_field)
+    alias_rows = (
+        replace(f1, canonical_field=f1.canonical_field + "_total", delta_value=f1.delta_value + 10),
+        replace(f2, canonical_field=f2.canonical_field + "_total", delta_value=f2.delta_value - 10),
+    )
+    result = breakdown_from_raw_records((*d1, *d2, *alias_rows))
+    assert not {"print_a3_color", "print_a4_color"} & result.available_fields
+    assert result.print_a4_bw == 90
+
+
+def test_same_display_name_does_not_supply_missing_details_for_another_account():
+    day = date(2026, 9, 25)
+    first = replace(_subject(day, slot=2, identity="serial:SYNTH-3", name="Printer", usage=180),
+                    subject_id="7", subject_name="Example")
+    second = replace(first, subject_id="8", period_usage=1)
+    model, = build_user_rows((first, second), subject_rows())
+    slot = model["by_slot"][2]
+    assert slot["total"] == model["usage"] == 181
+    assert not slot["available_fields"]
+    assert not slot["print_available"]
+    assert not slot["cost_available"]

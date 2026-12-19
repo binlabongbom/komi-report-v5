@@ -38,8 +38,10 @@ def test_builds_only_overview_then_each_requested_tab_once(staged):
         assert staged.ensure_tab(index) is wrappers[index]
         assert staged.tabs.currentIndex() == before
     assert len(staged.tab_scrolls) == 5
-    assert staged.legacy_history_page is not None
     assert staged.legacy_raw_page is not None
+    assert staged.legacy_pages.count() == 5
+    assert staged.legacy_pages.widget(0) is staged.legacy_latest
+    assert staged.legacy_pages.widget(1) is staged.legacy_evidence
     assert staged.built_tabs == set(range(5))
 
 

@@ -1051,9 +1051,9 @@ def _write_user_sheet(
                     total_amounts.append(_subject_total_cost(breakdown, amounts))
                 elif complete and subject_raw:
                     total_amounts.append(0.0)  # Verified zero, not absent evidence.
-            for field, _label, _category_field, operation in OPERATION_FIELDS:
-                available = any(getattr(breakdown, f"{operation}_available")
-                                for breakdown, _amounts in details)
+            for field, _label, _category_field, _operation in OPERATION_FIELDS:
+                available = bool(details) and all(field in breakdown.available_fields
+                                                  for breakdown, _amounts in details)
                 row.extend(
                     (
                         sum(getattr(breakdown, field) for breakdown, _amounts in details)
@@ -1065,11 +1065,11 @@ def _write_user_sheet(
             row.extend(
                 (
                     sum(breakdown.scan for breakdown, _amounts in details)
-                    if any(breakdown.scan_available for breakdown, _amounts in details) else None,
+                    if details and all(breakdown.scan_available for breakdown, _amounts in details) else None,
                     sum(breakdown.print_total for breakdown, _amounts in details)
-                    if any(breakdown.print_available for breakdown, _amounts in details) else None,
+                    if details and all(breakdown.print_available for breakdown, _amounts in details) else None,
                     sum(breakdown.copy_total for breakdown, _amounts in details)
-                    if any(breakdown.copy_available for breakdown, _amounts in details) else None,
+                    if details and all(breakdown.copy_available for breakdown, _amounts in details) else None,
                     usage,
                     _sum_known_amounts(total_amounts),
                 )
