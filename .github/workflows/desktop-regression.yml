@@ -7,6 +7,10 @@ name: Desktop regression
     branches: [main]
   workflow_dispatch:
     inputs:
+      qa_stage_only:
+        description: Compile a disposable V5.3 QA payload on hosted Windows, no upload
+        type: boolean
+        default: false
       build_installer:
         description: Validate V5.3 for private signing after tests pass (no upload)
         type: boolean
@@ -29,6 +33,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  qa-compile:
+    if: github.event_name == 'workflow_dispatch' && inputs.qa_stage_only && !inputs.build_installer && github.ref == 'refs/heads/codex/komi-v537-private-qa'
+    uses: ./.github/workflows/windows-installer-candidate.yml
+    with:
+      stage_only: true
   installer-candidate:
     if: github.event_name == 'workflow_dispatch' && inputs.build_installer
     needs: [windows-desktop, web-validation, release-validation]
@@ -36,6 +45,7 @@ jobs:
     with:
       edition: ${{ inputs.installer_edition }}
   windows-desktop:
+    if: github.event_name != 'workflow_dispatch' || !inputs.qa_stage_only || inputs.build_installer
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -102,6 +112,7 @@ jobs:
             desktop-ci/batch-*.log
 
   web-validation:
+    if: github.event_name != 'workflow_dispatch' || !inputs.qa_stage_only || inputs.build_installer
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -157,6 +168,7 @@ jobs:
           path: web-ci/
 
   release-validation:
+    if: github.event_name != 'workflow_dispatch' || !inputs.qa_stage_only || inputs.build_installer
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:

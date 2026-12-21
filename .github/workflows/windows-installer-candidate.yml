@@ -3,6 +3,9 @@ name: Windows V5.3 candidate preflight (no signing or upload)
 "on":
   workflow_call:
     inputs:
+      stage_only:
+        type: boolean
+        default: false
       edition:
         type: string
         default: normal
@@ -36,6 +39,7 @@ jobs:
           python source/tools/version_gate.py
           if ($LASTEXITCODE -ne 0) { throw 'Source version gate failed' }
       - name: Prepare isolated Inno Setup compiler
+        if: inputs.stage_only == false
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.0.2-x64.exe'
           $root = Join-Path $env:RUNNER_TEMP 'komi-inno'
@@ -64,3 +68,30 @@ jobs:
           python -B -m pytest -p no:cacheprovider -q tests/test_private_channel.py tests/test_update_schedule.py tests/test_two_account_weekend.py tests/test_qa_recovery.py tests/test_fix6_peer_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'QA checks failed' }
           Write-Output 'Preflight only. No installer built. Sign locally in an approved Windows environment.'
+      - uses: actions/setup-node@v7.1.0
+        if: inputs.stage_only
+        with:
+          node-version-file: .node-version
+      - name: Verify locked Web build and compile isolated desktop payload
+        if: inputs.stage_only
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $node = (Get-Command node.exe).Source
+          $pin = (Get-Content web/package.json -Raw | ConvertFrom-Json).packageManager
+          if ($pin -notmatch '^npm@[0-9]+[.][0-9]+[.][0-9]+$') { throw 'Invalid npm pin' }
+          npm.cmd install -g $pin --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0 -or "npm@$(npm.cmd -v)" -ne $pin) { throw 'Wrong npm' }
+          if ((& $node -v) -ne ('v' + (Get-Content .node-version -Raw).Trim())) { throw 'Wrong Node' }
+          npm.cmd --prefix web ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Web dependencies failed' }
+          foreach ($script in @('test:security','test:numeric','test:report-users','lint','build')) {
+            npm.cmd --prefix web run $script
+            if ($LASTEXITCODE -ne 0) { throw "Web check failed $script" }
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'komi-qa-freeze'
+          $out = Join-Path $env:RUNNER_TEMP 'komi-qa-receipt'
+          & ./packaging/windows/Build-V53.ps1 -HostedQaStage -Python (Get-Command python.exe).Source -WebRoot (Resolve-Path web).Path -NodeExe $node -BuildRoot $root -Output $out
+          if ($LASTEXITCODE -ne 0) { throw 'Freeze failed' }
+          $record = Get-Content -Raw (Join-Path $out 'stage.json') | ConvertFrom-Json
+          if ($record.phase -ne 'unsigned-payload-only' -or $record.source_commit -ne $env:GITHUB_SHA -or $record.production_go -ne $false -or $record.release_decision -ne 'HOLD') { throw 'Bad receipt' }
+          Write-Output "Compiled $($record.version) $($record.source_commit) SHA256 $($record.app_sha256) HOLD. No binary uploaded."

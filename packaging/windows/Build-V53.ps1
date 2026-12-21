@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$NodeExe,
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$Output,
+    [switch]$HostedQaStage,
     [string]$PrinterCertificates,
     [string]$IssuerPublicKeys = $env:KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_FILE,
     [string]$Compiler = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
@@ -14,11 +15,25 @@ $source = (Resolve-Path "$PSScriptRoot\..\..\source").Path
 if ($LASTEXITCODE -ne 0) { throw 'Windows runtime dependency verification failed' }
 $version = & $Python -I -c "import sys; sys.path.insert(0,sys.argv[1]); from komi_version import require_current_release; print(require_current_release())" $source
 if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the release version' }
-$cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
-    $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and
-    $_.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -eq '0CED52361EDC4289243A3A466C28557E3A531BD92A9D85E5BB1339604D4443B6'
-} | Select-Object -First 1
-if (-not $cert) { throw 'Missing KOMI V5.3 signing key' }
+if ($HostedQaStage) {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -ne 'binlabongbom/komi-report-v5' -or
+        $env:GITHUB_REF -ne 'refs/heads/codex/komi-v537-private-qa' -or
+        $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $IssuerPublicKeys -or $PrinterCertificates) {
+        throw 'Only the hosted QA checkout can stage a disposable online payload'
+    }
+    foreach ($dir in @($BuildRoot,$Output)) {
+        if (-not ([IO.Path]::GetFullPath($dir)).StartsWith(($env:RUNNER_TEMP + '\'), [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $dir)) {
+            throw 'Fresh runner temp directories required'
+        }
+    }
+} else {
+    $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
+        $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and
+        $_.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -eq '0CED52361EDC4289243A3A466C28557E3A531BD92A9D85E5BB1339604D4443B6'
+    } | Select-Object -First 1
+    if (-not $cert) { throw 'Missing KOMI V5.3 signing key' }
+}
 if (-not (Test-Path -LiteralPath "$WebRoot\.next\standalone\.next\BUILD_ID")) { throw 'Missing Web build' }
 New-Item -ItemType Directory -Force -Path $BuildRoot,$Output | Out-Null
 $issuer = Join-Path $BuildRoot 'issuer'
@@ -63,6 +78,22 @@ if ($IssuerPublicKeys) {
     }
 } elseif (Test-Path -LiteralPath $packagedKeys) {
     throw 'Unexpected verification bundle in online-only package'
+}
+if ($HostedQaStage) {
+    # No Setup is produced before the program has been signed.
+    $app = Join-Path $BuildRoot 'dist\KOMI Report V5.3\KOMI Report V5.3.exe'
+    if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Missing frozen application' }
+    $receipt = [ordered]@{
+        version = $version
+        source_commit = $env:GITHUB_SHA
+        app_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash
+        issuer_digest = $issuerDigest
+        phase = 'unsigned-payload-only'
+        production_go = $false
+        release_decision = 'HOLD'
+    }
+    $receipt | ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath (Join-Path $Output 'stage.json')
+    return
 }
 function Set-KomiSignature([string]$File) {
     $signed = Set-AuthenticodeSignature -LiteralPath $File -Certificate $cert -HashAlgorithm SHA256
