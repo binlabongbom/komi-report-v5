@@ -1,4 +1,4 @@
-"""Fail-closed version alignment gate for current V5.2 build metadata."""
+"""Separate the current Windows build from historical V5.2 packaging."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from komi_version import APP_VERSION, require_v5_2  # noqa: E402
+from komi_version import APP_VERSION, require_current_release  # noqa: E402
 from services.v5_2_contract_metadata import CONTRACT_SHA256  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +24,9 @@ def _embedded_v5_2_versions(text: str) -> set[str]:
 
 
 def assert_v5_2_version_alignment() -> None:
-    expected = require_v5_2(APP_VERSION)
+    if not re.fullmatch(r"5\.2\.(0|[1-9][0-9]{0,3})", APP_VERSION):
+        raise RuntimeError("Legacy V5.2 packaging cannot target V5.3. Use the signed V53 builder.")
+    expected = APP_VERSION
     project = tomllib.loads((SOURCE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     web_package = json.loads((PROJECT_ROOT / "web" / "package.json").read_text(encoding="utf-8"))
     web_lock = json.loads((PROJECT_ROOT / "web" / "package-lock.json").read_text(encoding="utf-8"))
@@ -153,6 +155,38 @@ def assert_v5_2_version_alignment() -> None:
         raise RuntimeError("V5.2 version metadata mismatch: " + ", ".join(mismatches))
 
 
+def assert_current_version_alignment(root: Path = PROJECT_ROOT) -> None:
+    version = require_current_release()
+    source = root / "source"
+    web = root / "web"
+    windows = root / "packaging" / "windows"
+    package = json.loads((web / "package.json").read_bytes())
+    lock = json.loads((web / "package-lock.json").read_bytes())
+    metadata = tomllib.loads((source / "pyproject.toml").read_text("utf-8"))
+    packages = tomllib.loads((source / "uv.lock").read_text("utf-8"))["package"]
+    config = (source / "config.py").read_text("utf-8")
+    build = (windows / "Build-V53.ps1").read_text("utf-8")
+    setup = (windows / "KOMI_Report_V53.iss").read_text("utf-8")
+    contract = (root / "docs/V5_2_HOST_API_IMPLEMENTATION_REQUEST.md").read_bytes()
+    checks = {
+        "project": metadata["project"]["version"] == version,
+        "uv lock": [p["version"] for p in packages if p["name"] == "komi-report-v5"] == [version],
+        "web": version == package["version"] == lock["version"] == lock["packages"][""]["version"],
+        "node": package["engines"]["node"].startswith(">=" + (root / ".node-version").read_text().strip() + " "),
+        "config": all(re.search(rf"^{name}\s*=\s*APP_VERSION\s*$", config, re.M) for name in ("APP_VER", "PACKAGE_VERSION")),
+        "V53": all(s in build for s in ("require_current_release()", "KOMI_Report_V53.iss",
+                     "verify_runtime.py", "stage_issuer.py", "Set-AuthenticodeSignature", "SignData(")),
+        "installer": all(s in setup for s in ('#define Product "KOMI Report V5.3"',
+                      'PrivilegesRequired=lowest', 'VersionInfoProductVersion={#Version}.{#VersionRevision}',
+                      'OutputBaseFilename=KOMI_Report_V{#StringChange(Version, ".", "_")}_Windows_x64_Unified_Installer')),
+        "policy": not re.search(r"(?i)-executionpolicy\s+|set-executionpolicy", build + setup),
+        "shared contract": hashlib.sha256(contract.replace(b"\r\n", b"\n")).hexdigest() == CONTRACT_SHA256,
+    }
+    failures = [name for name, ok in checks.items() if not ok]
+    if failures:
+        raise RuntimeError("V5.3 build metadata mismatch: " + ", ".join(failures))
+
+
 if __name__ == "__main__":
-    assert_v5_2_version_alignment()
+    assert_current_version_alignment()
     print(f"KOMI Report version gate PASS: {APP_VERSION}")

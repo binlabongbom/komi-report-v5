@@ -59,56 +59,10 @@ architecture scan also excludes virtualenv dependencies identified by
 
 ## Windows installer from a Cloud-authored change
 
-The existing `desktop-regression.yml` runs tests on GitHub-hosted
-`windows-latest`, but produces no installer. Legacy `native-windows-x64.yml`
-uses `[self-hosted, Windows, X64]` and hard-coded 5.2.6 artifact metadata.
-Do not dispatch it as the generic current installer pipeline. Other historical
-workflows can publish releases, push branches, sign or install software.
-
-`windows-installer-candidate.yml` is a manual, artifact-only replacement path:
-
-1. Commit and push the reviewed task branch only when authorized.
-2. With authorization for the stated build scope, dispatch the existing
-   `desktop-regression.yml` workflow on that branch with `build_installer=true`
-   and `installer_edition=normal` (Online) or `offline`.
-3. The Windows regression job must pass before its optional reusable candidate
-   job runs. Ordinary PR/push runs and default manual runs only execute tests.
-4. It uses GitHub-hosted Windows x64, the repository's locked Python packages,
-   pinned Node/npm through the existing builder, and Inno Setup 7.0.2.
-5. Download the Actions artifact and match `WINDOWS_MANIFEST.json` source SHA
-   and checksums to the reviewed commit. Retention is 14 days.
-
-The candidate workflow uses `contents: read` and the automatically provided
-GitHub Actions token. It references no custom repository secret. The optional
-builder variable `KOMI_OFFLINE_LICENSE_PUBLIC_KEYS_BUILD_FILE` points to public
-verification keys; this workflow does not set it or create keys. Package
-downloads and Actions artifact storage require network access and available
-GitHub Actions capacity.
-
-The builder runs with `--virtualized`, keeps `release_decision=HOLD` and
-`production_go=false`, and does not sign, install the generated app, create
-credentials, publish a release, deploy or contact customer printers. Hosted
-runner results cannot claim native physical-device UAT. A completed artifact
-build is still required to validate this newly added workflow; local YAML
-validation alone is insufficient. Dispatch through the existing workflow name
-allows the branch version to call its local candidate workflow without merging
-main first. The workflow accepts inputs from the selected branch version.
-Example after the branch has been authorized, committed and pushed:
-
-```bash
-gh workflow run desktop-regression.yml --repo binlabongbom/komi-report-v5 \
-  --ref codex/cloud-development-readiness-20261028 \
-  -f build_installer=true -f installer_edition=normal
-```
-
-Inspect the returned run's head SHA before accepting evidence. If GitHub rejects
-the branch workflow or inputs, stop and report that error; do not merge main or
-alter repository permissions to bypass it.
-
-Customer distribution remains a separate approval with signing, clean-machine
-install/upgrade/restore and applicable sanitized staging evidence. No billing
-backlog data from Windows is needed for this infrastructure work or authorized
-for transfer by these instructions.
+In this test branch, the optional Windows candidate job only validates source
+identity and tests. It has read-only repository permissions and produces no
+installer or release. The V5.2 RC workflow cannot package V5.3. Follow the
+[private QA procedure](V537_PRIVATE_QA.md) for the signed Unified Installer.
 
 ## Preview
 

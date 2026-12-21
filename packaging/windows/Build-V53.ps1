@@ -66,7 +66,7 @@ if ($IssuerPublicKeys) {
 }
 function Set-KomiSignature([string]$File) {
     $signed = Set-AuthenticodeSignature -LiteralPath $File -Certificate $cert -HashAlgorithm SHA256
-    if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Signing failed for $File" }
+    if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint -or $signed.Status -notin @('Valid','NotTrusted')) { throw "Signing failed for $File" }
 }
 Set-KomiSignature "$BuildRoot\dist\KOMI Report V5.3\KOMI Report V5.3.exe"
 & $Compiler "/DVersion=$version" "/DBuildRoot=$BuildRoot" "/DWebRoot=$WebRoot" "/DNodeExe=$NodeExe" "/DOutput=$Output" "$PSScriptRoot\KOMI_Report_V53.iss"

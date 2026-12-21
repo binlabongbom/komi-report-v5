@@ -349,7 +349,7 @@ def test_release_safety_gate_proves_forbidden_file_and_secret_failures(tmp_path)
     assert [item.category for item in secret_error.value.findings] == ["github-token"]
 
 
-def test_release_versions_are_aligned_to_5_2_5():
+def test_release_versions_are_aligned_to_current_release():
     expected = APP_VERSION
     config_text = (PROJECT_ROOT / "source" / "config.py").read_text(encoding="utf-8")
     spec_text = (PROJECT_ROOT / "source" / "app.spec").read_text(encoding="utf-8")

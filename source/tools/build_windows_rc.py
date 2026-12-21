@@ -64,10 +64,10 @@ VERSION_TAG = VERSION.replace(".", "_")
 INSTALLER_NAME = f"KOMI_Report_V{VERSION_TAG}_Windows_x64_RC.exe"
 CUSTOMER_INSTALLER_NAME = f"KOMI_Report_V{VERSION_TAG}_Windows_x64_Online_Installer.exe"
 INNO_SCRIPT = PROJECT_ROOT / "packaging" / "windows" / "KOMI_Report_V5.iss"
-NODE_VERSION = "24.22.2"
-# Published in the official Node.js v24.22.2 SHASUMS256.txt.
-NODE_ARCHIVE_SHA256 = "ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2"
-NPM_VERSION = "12.2.2"
+NODE_VERSION = "24.24.0"
+# Published in the official Node.js v24.24.0 SHASUMS256.txt.
+NODE_ARCHIVE_SHA256 = "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+NPM_VERSION = "12.2.3"
 NODE_ARCHIVE = f"node-v{NODE_VERSION}-win-x64.zip"
 NODE_DIST_ROOT = f"https://nodejs.org/dist/v{NODE_VERSION}"
 NODE_ARCHIVE_URL = f"{NODE_DIST_ROOT}/{NODE_ARCHIVE}"
@@ -554,6 +554,8 @@ def compile_installer(
 ) -> Path:
     if edition not in {"normal", "offline"}:
         raise ReleaseContractError("Invalid installer edition")
+    if VERSION.startswith("5.3."):
+        raise ReleaseContractError("V5.3 requires the signed Unified Installer. Use tools.private_windows_build.")
     installer_name = CUSTOMER_INSTALLER_NAME if customer_release else INSTALLER_NAME
     if edition == "offline":
         installer_name = (
@@ -654,6 +656,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if VERSION.startswith("5.3."):
+        raise ReleaseContractError("V5.3 requires the signed Unified Installer. Use tools.private_windows_build.")
     machine = platform.machine()
     if args.allow_arm64_vm_preflight:
         if sys.platform != "win32" or machine.casefold() not in {"arm64", "aarch64"} or not args.virtualized:

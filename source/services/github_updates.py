@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
@@ -103,7 +103,10 @@ def latest_installer(releases, current=APP_VERSION):
             newest, release = candidate, entry
     if release is None:
         return None
-    version = release["tag_name"][1:]
+    return _installer_metadata(release, release["tag_name"][1:])
+
+
+def _installer_metadata(release, version):
     name = _filename({"version": version})
     items = release.get("assets")
     if not isinstance(items, list):
@@ -196,15 +199,23 @@ def _installer_file(installer, path, cancelled):
         yield
 
 
-def check(database, *, automatic, cancelled=lambda: False):
+def check(database, *, automatic, cancelled=lambda: False, auto_install=None, preflight=None, private_seed=False):
     try:
         _require_active(cancelled)
-        installer = latest_installer(_releases())
+        if private_seed:
+            from services import qa_channel
+            installer = qa_channel.approved(_releases())
+        else:
+            installer = latest_installer(_releases())
         _require_active(cancelled)
         if installer is None:
             return CheckResult("current")
+        if private_seed and not automatic:
+            return CheckResult("available", installer.version)
+        if private_seed and (auto_install is None or preflight is None):
+            raise UpdateBlocked("native_apply_unavailable")
         manager = UpdateManager(Path(database), None)
-        with manager.transaction_lock():
+        with manager.transaction_lock(), ExitStack() as cleanup:
             if manager.ready.exists():
                 raise UpdateBlocked("pending_transaction")
             folder = plain_path(manager.root / "github" / installer.version)
@@ -216,8 +227,15 @@ def check(database, *, automatic, cancelled=lambda: False):
             path = plain_path(folder / installer.name)
             with _installer_file(installer, path, cancelled):
                 _require_active(cancelled)
-                _windows_signature(path, github_version=installer.version, release_signature=installer.signature)
+                signer = _windows_signature(path, github_version=installer.version, release_signature=installer.signature)
+                if private_seed and (signer != qa_channel.PUBLISHER or _windows_signature(path) != signer):
+                    raise UpdateBlocked("untrusted_publisher")
                 _require_active(cancelled)
+                if automatic and preflight is not None:
+                    release = preflight(installer)
+                    if release is not None:
+                        cleanup.callback(release)
+                    _require_active(cancelled)
                 try:
                     backup_database(manager.database, plain_path(folder / "backups" / uuid4().hex / "database.sqlite3"))
                 except (OSError, ValueError, sqlite3.Error) as error:
@@ -229,8 +247,12 @@ def check(database, *, automatic, cancelled=lambda: False):
                     _write_json(marker, {"version": installer.version, "sha256": installer.digest})
                 try:
                     _require_active(cancelled)
+                    if automatic and auto_install is not None:
+                        auto_install(path, installer, system_folder)
+                        cleanup.pop_all()  # Keep peer admission until process exit.
+                        return CheckResult("installing", installer.version)
                     os.startfile(str(path), "open", cwd=str(system_folder))
-                except (OSError, UpdateBlocked) as error:
+                except Exception as error:
                     if not opened_before:
                         marker.unlink(missing_ok=True)
                     if isinstance(error, UpdateBlocked):

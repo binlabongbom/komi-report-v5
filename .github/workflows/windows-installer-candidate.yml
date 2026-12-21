@@ -1,4 +1,4 @@
-name: Windows installer candidate (artifact only)
+name: Windows V5.3 candidate preflight (no signing or upload)
 
 "on":
   workflow_call:
@@ -6,14 +6,6 @@ name: Windows installer candidate (artifact only)
       edition:
         type: string
         default: normal
-  workflow_dispatch:
-    inputs:
-      edition:
-        description: Candidate edition
-        type: choice
-        options: [normal, offline]
-        default: normal
-
 permissions:
   contents: read
 
@@ -28,10 +20,12 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       NEXT_TELEMETRY_DISABLED: '1'
       KOMI_DISCOVERY_DISABLED: '1'
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v7.0.0
         with:
           python-version-file: .python-version
@@ -56,50 +50,17 @@ jobs:
           $iscc = Get-ChildItem $root -Filter ISCC.exe -Recurse | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw 'Compiler missing' }
           "KOMI_CANDIDATE_ISCC=$iscc" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Build unsigned HOLD candidate from selected workflow ref
+      - name: Check candidate identity before separate private signing
         env:
           CANDIDATE_EDITION: ${{ inputs.edition }}
+        working-directory: source
         run: |
-          $env:PYTHONPATH = Join-Path $env:GITHUB_WORKSPACE 'source'
-          $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
-          python -m tools.build_windows_rc --customer-release --virtualized --edition $env:CANDIDATE_EDITION --iscc $env:KOMI_CANDIDATE_ISCC --output $out
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed' }
-          $manifest = Get-Content (Join-Path $out 'WINDOWS_MANIFEST.json') -Raw | ConvertFrom-Json
+          if ($env:CANDIDATE_EDITION -ne 'normal') { throw 'Expected unified V5.3 profile' }
+          $meta = python -B -m tools.private_windows_build
+          if ($LASTEXITCODE -ne 0) { throw 'Private preflight failed' }
+          $manifest = $meta | ConvertFrom-Json
           if ($manifest.source_commit -ne $env:GITHUB_SHA) { throw 'Source identity mismatch' }
           if ($manifest.production_go -ne $false -or $manifest.release_decision -ne 'HOLD') { throw 'Candidate must remain HOLD' }
-      - name: Verify installer hash and bundled runtimes without installing the app
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP 'komi-candidate'
-          $manifest = Get-Content (Join-Path $out 'WINDOWS_MANIFEST.json') -Raw | ConvertFrom-Json
-          $installer = Join-Path $out $manifest.artifact
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
-          if ($hash -ne $manifest.artifact_sha256) { throw 'Installer hash mismatch' }
-          $expectedLine = "$hash  $($manifest.artifact)"
-          if ((Get-Content (Join-Path $out 'CHECKSUMS.sha256') -Raw).Trim() -ne $expectedLine) { throw 'Checksum sidecar mismatch' }
-          $payload = Join-Path $out "payload/KOMI Report V$($manifest.version)"
-          $python = Join-Path $payload 'runtime/python.exe'
-          $runtimeVersion = (& $python -c "import sys,cryptography,PyQt6.QtCore,PyQt6.QtWidgets,pydantic_core; print('.'.join(map(str,sys.version_info[:3])))").Trim()
-          if ($LASTEXITCODE -ne 0 -or $runtimeVersion -ne (Get-Content .python-version -Raw).Trim()) { throw 'Bundled Python smoke failed' }
-          $nodeVersion = (& (Join-Path $payload 'node-runtime/node.exe') --version).Trim()
-          if ($LASTEXITCODE -ne 0 -or $nodeVersion -ne ('v' + (Get-Content .node-version -Raw).Trim())) { throw 'Bundled Node smoke failed' }
-          [ordered]@{
-            source_commit = $env:GITHUB_SHA
-            installer = $manifest.artifact
-            installer_sha256 = $hash
-            installer_bytes = (Get-Item $installer).Length
-            python = $runtimeVersion
-            node = $nodeVersion
-            authenticode = [string](Get-AuthenticodeSignature -FilePath $installer).Status
-            installed_application = $false
-            production_go = $false
-          } | ConvertTo-Json | Set-Content (Join-Path $out 'BUILD_SMOKE.json') -Encoding utf8
-      - uses: actions/upload-artifact@v7.0.1
-        with:
-          name: windows-candidate-${{ inputs.edition }}-${{ github.sha }}
-          retention-days: 14
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            ${{ runner.temp }}/komi-candidate/*.exe
-            ${{ runner.temp }}/komi-candidate/*.json
-            ${{ runner.temp }}/komi-candidate/*.sha256
+          python -B -m pytest -p no:cacheprovider -q tests/test_private_channel.py tests/test_update_schedule.py tests/test_two_account_weekend.py tests/test_qa_recovery.py tests/test_fix6_peer_qa.py
+          if ($LASTEXITCODE -ne 0) { throw 'QA checks failed' }
+          Write-Output 'Preflight only. No installer built. Sign locally in an approved Windows environment.'

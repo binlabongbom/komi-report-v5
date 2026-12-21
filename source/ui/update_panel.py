@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
+from time import monotonic
 
-from PyQt6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -20,6 +25,7 @@ from database import get_db_path
 from i18n import tr
 from services import github_updates, update_service
 from services.build_edition import is_offline_edition
+from services.rolling_update import Schedule, need
 from services.update_service import UpdateBlocked, UpdateManager, configured_policy
 from widgets import btn
 
@@ -29,6 +35,9 @@ log = logging.getLogger(__name__)
 def failure_message(code):
     """Operator actions only; no retry, acceptance or apply policy is changed."""
     github_errors = {
+        'qa_evidence_mismatch': ('รุ่นทดสอบนี้ยังไม่มีการอนุมัติที่ตรงกับเครื่อง', 'No matching QA approval for this device.'),
+        'waiting_for_reader': ('รอเครื่องอื่นอ่านมิเตอร์และยืนยันความพร้อมก่อนติดตั้ง', 'Waiting for a verified reader on another computer.'),
+        'update_not_idle': ('รอให้บันทึกงานและพักการใช้งานก่อนติดตั้ง', 'Waiting for saved work and an idle application.'),
         'github_unavailable': ('ติดต่อ GitHub ไม่สำเร็จ ลองตรวจอีกครั้งเมื่อเชื่อมต่อได้', 'Could not reach GitHub. Check again when connected.'),
         'github_access_limited': ('GitHub จำกัดการเข้าถึงชั่วคราว ลองตรวจภายหลัง', 'GitHub limited this request. Try again later.'),
         'github_installer_missing': ('พบรุ่นใหม่ แต่ผู้เผยแพร่ยังไม่ได้แนบตัวติดตั้ง Windows x64', 'A new release is published without its Windows x64 installer.'),
@@ -99,6 +108,8 @@ class _Work(QRunnable):
 
 
 class ReleaseChecks(QObject):
+    preference_changed = pyqtSignal(bool)
+    install_requested = pyqtSignal(object)
     started = pyqtSignal()
     completed = pyqtSignal(str, bool)
 
@@ -112,8 +123,100 @@ class ReleaseChecks(QObject):
         self.github_result = None
         self.last_result = None
         self.cancel_github = Event()
+        self.schedule = Schedule()
+        self._automatic = False
+        self._installing = False
+        self.install_requested.connect(self._launch, Qt.ConnectionType.QueuedConnection)
+        self.settings = QSettings(str(Path(self.database_path()).with_suffix(".updates.ini")), QSettings.Format.IniFormat)
+        self.enabled = self.settings.value("automatic", True, type=bool)
         if parent is not None:
             parent.destroyed.connect(self.cancel_github.set)
+
+    def set_enabled(self, value):
+        self.enabled = bool(value)
+        if not self.enabled and self._automatic and not self._installing:
+            self.cancel_github.set()
+        self.settings.setValue("automatic", self.enabled)
+        self.settings.sync()
+        if self.settings.status() != QSettings.Status.NoError:
+            self.enabled = False
+            log.error("Automatic update preference could not be saved")
+        self.preference_changed.emit(self.enabled)
+
+    def _preflight(self,installer):
+        window=self.parent()
+        if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
+            raise UpdateBlocked("update_not_idle")
+        if not self._idle_at_check:
+            raise UpdateBlocked("update_not_idle")
+        polling=window.polling
+        node=polling.peer_network
+        def idle():
+            return (not self.cancel_github.is_set() and not polling.active_slots()
+                    and not polling.is_paused and not polling.peer_history.busy and polling.peer_network is node)
+        need(node and idle())
+        slots=tuple(d.slot for d in polling.repository.list(enabled_only=True))
+        need(slots)
+        try:
+            if any(node.election.owner(node.current_scope(slot))==node.member_id for slot in slots):
+                node.maintenance.handoff(slots,installer.version,idle)
+                raise UpdateBlocked("waiting_for_reader")
+            node.maintenance.begin(slots)
+            self._reservation = (node, slots)
+            return node.maintenance.abort
+        except Exception as exc:
+            raise UpdateBlocked("waiting_for_reader") from exc
+
+    def _install(self, path, installer, folder):
+        window = self.parent()
+        if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
+            raise UpdateBlocked("update_not_idle")
+        polling = window.polling
+        node = polling.peer_network
+        need(node and not polling.active_slots() and not polling.peer_history.busy)
+        slots = tuple(d.slot for d in polling.repository.list(enabled_only=True))
+        need(self._reservation == (node, slots))
+        node.maintenance.revalidate(slots)
+        request = dict(path=path, node=node, folder=folder, slots=slots, done=Event(), lock=Lock(),
+                       deadline=monotonic()+8, launched=False, expired=False)
+        try:
+            self.install_requested.emit(request)
+            request["done"].wait(9)
+            with request["lock"]:
+                request["expired"] = True
+                if not request["launched"]:
+                    raise UpdateBlocked("update_not_idle")
+        finally:
+            if not request["launched"]:
+                node.maintenance.abort()
+
+    def _launch(self, request):
+        with request["lock"]:
+            try:
+                if (request["expired"] or monotonic()>=request["deadline"] or not self.enabled or
+                    self.cancel_github.is_set() or self._installing or not self.online()):
+                    return
+                window = self.parent()
+                polling = window.polling
+                node = request["node"]
+                admission = node.maintenance.admission
+                if not admission or not node.maintenance.departing or node.maintenance.clock() - admission[3] >= 60:
+                    return
+                if (window._quitting or window.isVisible() or window._settings_page_with_draft() is not None
+                    or QApplication.activeModalWidget() or polling.peer_network is not node or polling.is_paused
+                    or polling.active_slots() or polling.peer_history.busy or not window._registration_usage_eligibility()[0]
+                    or request["slots"] != tuple(d.slot for d in polling.repository.list(enabled_only=True))):
+                    return
+                for slot in request["slots"]:
+                    if (node.current_scope(slot) != admission[2][slot] or node.election.owner(admission[2][slot]) != admission[0] or node.election.partial(slot)):
+                        return
+                subprocess.Popen([str(request["path"]), "/VERYSILENT", "/NORESTART", "/NOCLOSEAPPLICATIONS",
+                                  "/KOMI_ROLLING=1"], cwd=str(request["folder"]), close_fds=True)
+                request["launched"] = self._installing = True
+            except Exception:
+                log.warning("Rolling installation deferred")
+            finally:
+                request["done"].set()
 
     def uses_github(self):
         # A build with a pinned local policy must never fall back on a policy error.
@@ -141,14 +244,25 @@ class ReleaseChecks(QObject):
         return self.availability() == "ready"
 
     def submit(self, *, withdraw=False, automatic=False):
-        if self.work is not None:
+        if self.work is not None or self._installing or (automatic and not self.enabled):
             return
+        self._automatic = automatic
         policy = self.load_policy()
         if not withdraw and self.uses_github() and self.online():
             database = Path(self.database_path())
             self.cancel_github.clear()
+            if automatic and hasattr(self.parent(), "polling"):
+                window = self.parent()
+                self._idle_at_check = (not window.isVisible() and not window._quitting
+                                       and window._settings_page_with_draft() is None
+                                       and not QApplication.activeModalWidget())
+            options = {"auto_install": self._install, "preflight": self._preflight} if automatic and hasattr(self.parent(), "polling") else {}
+            if getattr(sys, "frozen", False):
+                # This private branch never consumes stable releases. Manual
+                # checks on the seed use the same rolling safety gates.
+                options.update(private_seed=True)
             self.work = _Work(lambda: github_updates.check(
-                database, automatic=automatic, cancelled=self.cancel_github.is_set))
+                database, automatic=automatic, cancelled=self.cancel_github.is_set, **options))
         elif policy is None or (not withdraw and not self.online()):
             self._finished("policy_unavailable", False)
             return
@@ -161,12 +275,20 @@ class ReleaseChecks(QObject):
 
     def _finished(self, value, ok):
         self.work = None
+        if self._automatic:
+            self.schedule.finish(None if ok else value)
+        self._automatic = False
         self.github_result = value if isinstance(value, github_updates.CheckResult) else None
         if self.github_result is not None:
             value = self.github_result.version
         self.last_result = (value, ok)
         self.available_version = value if ok else ""
         self.completed.emit(value, ok)
+        if self._installing:
+            window = self.parent()
+            window._quitting = True
+            window.close()
+            QApplication.instance().quit()
 
 
 def start_automatic_checks(window):
@@ -175,8 +297,16 @@ def start_automatic_checks(window):
             or getattr(window, "_approved_release_timer", None) is not None):
         return
     timer = QTimer(checks)
-    timer.setInterval(6 * 60 * 60 * 1000)
-    timer.timeout.connect(lambda: checks.submit(automatic=True))
+    timer.setSingleShot(True)
+    timer.setTimerType(Qt.TimerType.PreciseTimer)
+    def tick():
+        if not checks.enabled or checks._installing or not checks.online():
+            return
+        if checks.schedule.start() and checks.work is None:
+            checks.submit(automatic=True)
+        if checks.enabled and not checks._installing:
+            timer.start(checks.schedule.delay())
+    timer.timeout.connect(tick)
     window._approved_release_timer = timer
     resume_pending = False
 
@@ -184,24 +314,28 @@ def start_automatic_checks(window):
         nonlocal resume_pending
         # Registration may finish after the first paint. Only check once
         # when it becomes available, not on every registration heartbeat.
-        if not checks.online():
+        if not checks.enabled or not checks.online():
             resume_pending = False
-            checks.cancel_github.set()
+            if not checks._installing and (not checks.online() or checks._automatic):
+                checks.cancel_github.set()
             timer.stop()
         elif not timer.isActive():
-            timer.start()
+            timer.start(checks.schedule.delay())
             # A cancelled download may still be unwinding when the user goes online.
             resume_pending = checks.work is not None and checks.cancel_github.is_set()
             if not resume_pending:
-                checks.submit(automatic=True)
+                tick()
 
     def resume_after_cancel(*_):
         nonlocal resume_pending
+        if timer.isActive():
+            timer.start(checks.schedule.delay())
         if resume_pending:
             resume_pending = False
             if timer.isActive() and checks.online():
                 checks.submit(automatic=True)
 
+    checks.preference_changed.connect(sync_timer)
     checks.completed.connect(resume_after_cancel)
     if hasattr(checks.registration, "status_changed"):
         checks.registration.status_changed.connect(sync_timer)
@@ -287,6 +421,13 @@ class UpdatePanel(QWidget):
         self.version.setStyleSheet(ADVANCED_STATUS)
         layout.addWidget(self.version)
         self.checks = checks if checks is not None else ReleaseChecks(self, registration=registration)
+        self.automatic = QCheckBox()
+        self.automatic.setObjectName("automatic_updates")
+        self.automatic.setProperty("i18n_data", True)
+        self.automatic.setChecked(self.checks.enabled)
+        self.automatic.clicked.connect(self.checks.set_enabled)
+        self.checks.preference_changed.connect(self.automatic.setChecked)
+        layout.addWidget(self.automatic)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -366,6 +507,8 @@ class UpdatePanel(QWidget):
             text = tr(*copy[state])
         elif ok and result is not None:
             github_copy = {
+                'available': ('พบรุ่น {version} ในช่องทดสอบ ยังไม่ได้ติดตั้ง', 'Test release {version} is available. No installation started.'),
+                'installing': ('กำลังติดตั้งรุ่น {version}', 'Installing {version}'),
                 'current': ('ยังไม่มีรุ่น 5.3 ที่ใหม่กว่าบน GitHub', 'No newer 5.3 release is available on GitHub.'),
                 'opened': ('สำรองข้อมูลแล้วและเปิดตัวติดตั้ง {version} แล้ว บันทึกงานและเลือกออกจากโปรแกรมที่ไอคอนข้างนาฬิกาก่อนติดตั้ง',
                            'Database backed up. Setup for {version} has opened. Save your work and choose Exit from the tray icon before installing.'),
@@ -385,6 +528,7 @@ class UpdatePanel(QWidget):
     def _apply_i18n_visibility(self, _language):
         from komi_version import APP_VERSION
         self.version.setText(tr('รุ่นที่ใช้อยู่', 'Current version') + '    ' + APP_VERSION)
+        self.automatic.setText(tr('อัปเดตอัตโนมัติ', 'Automatic updates'))
         self.title.setText(tr('อัปเดตโปรแกรม', 'Application updates'))
         self.note.setText(tr('ตรวจชุดไฟล์จากโฟลเดอร์ในเครื่องเท่านั้น · ไม่ดาวน์โหลดหรือติดตั้งรุ่นให้โดยอัตโนมัติ',
             'Checks use a local folder only. This panel does not automatically download or install a release.'))
@@ -394,7 +538,10 @@ class UpdatePanel(QWidget):
         self.cancel.setVisible(not github or self._presentation[0] in ('working', 'stopping'))
         if github:
             self.cancel.setText(tr('ยกเลิก', 'Cancel'))
-            self.note.setText(tr('ตรวจ GitHub เมื่อเปิดโปรแกรมและทุก 6 ชั่วโมง เมื่อพบรุ่นใหม่จะตรวจไฟล์ สำรองฐานข้อมูล และเปิดตัวติดตั้ง Windows',
-                                 'Checks GitHub at startup and every 6 hours. A new release is verified and the database backed up before Windows Setup opens.'))
-            self.check.setText(tr('ตรวจ GitHub และเปิดตัวติดตั้งถ้ามีรุ่นใหม่', 'Check GitHub and open Setup if available'))
+            self.note.setText(tr('เมื่อเปิดสวิตช์ ระบบตรวจทุก 5 นาที ติดตั้งเมื่อย่อไปถาดระบบและมีเครื่องอื่นอ่านแทนแล้ว',
+                                 'When enabled, checks every 5 minutes. Installation waits for the app to be in the tray and another verified reader.'))
+            if getattr(sys, "frozen", False):
+                self.check.setText(tr('ตรวจรุ่นทดสอบบน GitHub', 'Check test releases on GitHub'))
+            else:
+                self.check.setText(tr('ตรวจ GitHub และเปิดตัวติดตั้งถ้ามีรุ่นใหม่', 'Check GitHub and open Setup if available'))
         self._render_status()

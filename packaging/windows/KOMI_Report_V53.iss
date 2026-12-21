@@ -67,6 +67,8 @@ Name: "{autodesktop}\KOMI Report Web"; Filename: "{app}\{#Executable}"; Paramete
 [Run]
 Filename: "{app}\{#Executable}"; Description: "{cm:LaunchProgram,{#Product}}"; Flags: nowait postinstall skipifsilent; Check: not IsTestInstall
 
+Filename: "{app}\{#Executable}"; Parameters: "--background"; Flags: nowait skipifnotsilent; Check: RollingUpdate
+
 [Code]
 function IsTestInstall: Boolean;
 begin
@@ -86,6 +88,12 @@ const
 var
   PendingApp, SelectedId: String;
   Migrating, Staged: Boolean;
+
+function RollingUpdate: Boolean;
+begin
+  Result := WizardSilent and (not IsTestInstall) and
+            (ExpandConstant('{param:KOMI_ROLLING|0}') = '1');
+end;
 
 function IsLegacyTest: Boolean;
 begin
@@ -308,7 +316,7 @@ begin
   Result := True;
   if IsTestInstall then Exit;
   ExtractTemporaryFile('prepare_legacy52.ps1');
-  Args := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+  Args := '-NoProfile -NonInteractive -File "' +
           ExpandConstant('{tmp}\prepare_legacy52.ps1') + '" -InstallDir "' + Root + '"';
   Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
                  Args, Root, SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
@@ -467,6 +475,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, Saved, LegacyVersion: String;
+  WaitStep: Integer;
 begin
   Root := ExpandConstant('{app}');
   Saved := Root + '\' + PendingName;
@@ -476,6 +485,13 @@ begin
   Result := 'Choose a local application folder without symbolic links or junctions.';
   if not (SafeLayout(Root) and SafeLayout(Saved)) then Exit;
   Result := 'Save your work and choose Exit on the KOMI Report V5.3 tray icon, then retry Setup.';
+  if RollingUpdate then begin
+    if Migrating or not FileExists(Root + '\' + ExeName) then Exit;
+    for WaitStep := 1 to 120 do begin
+      if not BusyFile(Root + '\' + ExeName) then Break;
+      Sleep(500);
+    end;
+  end;
   if BusyFile(Root + '\' + ExeName) then Exit;
   Result := 'Could not restore the previous program. Close KOMI Report and retry Setup.';
   if DirExists(Saved) then begin

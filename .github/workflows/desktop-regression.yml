@@ -8,13 +8,13 @@ name: Desktop regression
   workflow_dispatch:
     inputs:
       build_installer:
-        description: Build an unsigned HOLD installer artifact after tests pass
+        description: Validate V5.3 for private signing after tests pass (no upload)
         type: boolean
         default: false
       installer_edition:
         description: Candidate edition (used only when build_installer is true)
         type: choice
-        options: [normal, offline]
+        options: [normal]
         default: normal
       diagnostic_files:
         description: Optional space-separated test filenames; incompatible with installer builds

@@ -41,6 +41,8 @@ class PeerNetworkNode:
         self.member_id = access.member_id
         self.on_wake = on_wake
         self.on_data = on_data
+        from services.rolling_update import Maintenance
+        self.maintenance = Maintenance(self)
         self._wake_ids = set()
         self._stopped = Event()
         self._server = self._thread = None
@@ -72,7 +74,8 @@ class PeerNetworkNode:
         return allowed
 
     def _ready(self, slot):
-        return not self._stopped.is_set() and self.ready(slot) is True
+        return (not self._stopped.is_set() and not self.maintenance.departing
+                and self.maintenance.clock() >= self.maintenance.yield_until and self.ready(slot) is True)
 
     def authorize_reader(self, member, slot):
         if self._stopped.is_set():
@@ -93,6 +96,10 @@ class PeerNetworkNode:
     def dispatch(self, member, operation, data):
         if not self.authorize_session(member):
             raise PermissionError('Peer session is not authorized')
+        if operation == 'peer.update_ready':
+            return self.maintenance.ready_to_take_over(member, data)
+        if operation == 'peer.update_guard':
+            return self.maintenance.promise(member, data)
         if operation in {'peer.contacts', 'peer.origins'}:
             if set(data) != {'after', 'limit'}:
                 raise ValueError('Invalid contact request')

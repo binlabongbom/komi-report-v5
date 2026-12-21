@@ -22,8 +22,8 @@ def test_runtime_pins_match_windows_builders_and_web_metadata():
     package = json.loads((ROOT / "web/package.json").read_text())
     lock = json.loads((ROOT / "web/package-lock.json").read_text())
     assert python_version == portable.PYTHON_VERSION == "3.14.10"
-    assert node_version == windows.NODE_VERSION == "24.22.2"
-    assert windows.NPM_VERSION == "12.2.2"
+    assert node_version == windows.NODE_VERSION == "24.24.0"
+    assert windows.NPM_VERSION == "12.2.3"
     assert package["packageManager"] == f"npm@{windows.NPM_VERSION}"
     assert (
         package["engines"]
@@ -39,7 +39,7 @@ def test_ca_security_tools_remain_locked_with_hashes():
     lock = tomllib.loads((ROOT / "source/uv.lock").read_text())
     packages = {item["name"]: item for item in lock["package"]}
     exported = (ROOT / "source/requirements-dev.lock.txt").read_text()
-    for name, version in [("certifi", "2026.10.19"), ("pip", "26.2.2"), ("uv", "0.13.6")]:
+    for name, version in [("certifi", "2026.11.20"), ("pip", "26.3.1"), ("uv", "0.13.15")]:
         assert packages[name]["version"] == version
         assert f"{name}=={version} \\\n    --hash=sha256:" in exported
         assert all(wheel["hash"].startswith("sha256:") for wheel in packages[name]["wheels"])
