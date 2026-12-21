@@ -1,91 +1,78 @@
-# V5.3 private Windows rehearsal
+# Reusable per-user GitHub update channel
 
-**HOLD**. This checkout contains code for a 5.3.7 seed. No public release,
-automatic deployment or signing authority is supplied by this branch.
-The 5.3.6-fix6 stable picker skips prereleases. Its GitHub
-handoff opens Setup interactively. It cannot opt in to this test remotely.
-The separate local-policy UpdateManager still needs its own reviewed policy
-digest and an offline maintenance adapter to apply a prepared release.
+HOLD. These QA source refs do not publish anything. Never ship the earlier
+bf66e60 installer as a rolling upgrade. It predates signed channel support.
+Build the new seed and every successor from the rolling updater source.
 
-## Build and admission
+## First installation
 
-1. Run `python -B -m tools.private_windows_build` under source in a clean
-   checkout. It checks the exact ancestry and unchanged reading-gap files.
-   The legacy V5.2 RC tools reject this version.
-2. Build the higher test candidate first in a separate reviewed commit
-   (for example 5.3.8, with all version metadata and version tests aligned).
-   Use the authorized Windows x64 build account with its original signer,
-   pinned Python and Web dependencies and approved PowerShell policy. Run
-   `python -B -m tools.private_windows_build --output C:\QA\fresh-candidate`.
-   The directory must be new and outside the checkout. The command runs
-   the existing Build-V53.ps1 normally. It checks the signed package, detached
-   RSA signature, product version and pinned signer. Retain the manifest,
-   program digest and release signature. Stop on any trust or policy error.
-3. Review the candidate manifest. Add opt_in true and a hosts object containing
-   exactly two entries keyed by strings 103 and 105. Values are the distinct
-   lower-case SHA-256 hex digests of UTF-8 casefold(hostname + "|" + MachineGuid)
-   computed privately on those machines. Keep this file off GitHub.
-   Pin its exact SHA-256 in services/qa_channel.py in a reviewed 5.3.7 seed
-   commit. The default empty pin fails closed. Sign the seed separately.
-   Keep the candidate free of machine identities. The old tools.qa_prerelease
-   command is only a fix6-to-5.3.7 download verifier.
-4. Retain the prior installer and separate SQLite backups checked with
-   quick_check. For a sequential lab run, create two reviewed records with
-   integer lab_target 103 and 105 respectively. Pin their exact digests in
-   that order as one tuple in the same seed. Each record only authorizes its
-   own target. Bootstrap separately. Deliver qa-approval.json beside the seed
-   on the first machine only. Release the second record only after verifying
-   the first installed version, process hash and restart. Do not change Windows trust, enrollment, licenses or the stable feed.
-5. Only after review of distribution permissions and payload, test with an
-   isolated approved GitHub prerelease. Its exact tag must be
-   v5.3.8-qa.cbc0b67 for the example above. Target the full commit SHA.
-   Require a single matching asset with the GitHub digest and the detached
-   signature line in the body. A prerelease in a public repository is still
-   public. Do not upload this private build to a public repository.
-   The existing GitHub client does not authenticate to a private repository.
+Use the approved Windows builder and its existing signer. Keep the private
+key there. Customer machines require no CLI, interpreter, GitHub account,
+token, Tailscale, or separate updater service. Build the standalone web
+payload and bundled runtime using the normal Build-V53 process. Use the
+online package with no company printer trust or private configuration.
+Check public redistribution of issuer material and certificate identity.
 
-## Checks and limits
+Inno uses PrivilegesRequired=lowest, HKCU and LocalAppData Programs. Install
+as the signed-in standard user. An existing all-users install is rejected
+and requires managed migration. IT must verify the publisher fingerprint
+out of band and ensure Authenticode Valid for both EXEs using its approved
+public certificate trust procedure. A pinned but NotTrusted file is blocked.
+Do not distribute a PFX, change policy, or dismiss security warnings.
 
-The desktop instance guard, update transaction lock and opened marker guard
-against duplication. Scheduled checks start enabled, use five minutes and
-back off to one hour. With the switch enabled, a manual check advances the same
-verified transaction. With the switch off it only reports availability. Disabling
-cancels pending automatic work. Let a launched installer finish.
+In Settings, choose Enroll update channel. For this rehearsal only, issue
+a profile for each approved device code with the offline builder tool
+packaging/windows/Sign-UpdateMetadata.ps1 using -MachineDigest, -Channel qa,
+-Group pilot and -OutputFile pointing to a new private JSON file. Import it
+once in Settings. Keep enrollment private. It binds the device, publisher,
+channel, rollout group and approved GitHub origin. The file persists across
+upgrades. It contains no future version or installer hash. No changes to
+application registration or licensing are required.
 
-A pinned lab_target permits an idle single-machine install independently of
-reader roles. Active work, dialogs, unsaved settings or an active foreground
-window still defer launch. A missing approval or target mismatch fails closed.
-The hosted QA stage compiles in runner temp and prints the payload digest.
-It has no signing identity and does not upload or install the binary.
+## Publication contract
 
-The ordinary rolling path requires an idle tray app and exactly two authenticated reader
-participants on each monitored slot. Handoff supports one slot. Without a
-recent verified observation from the upgraded peer, preserve the incumbent.
-The new reader must commit a different observation after transfer before
-the old reader can install. A standby that never gets its own direct reading
-can remain waiting. Never count a cached display or a joined read as proof.
-An existing group with extra reader participants also remains waiting.
+Build from a clean, reviewed commit with the pinned dependencies.
+Preserve WINDOWS_MANIFEST.json, build/dist and staging including the
+detached signature. On the approved builder use the same tool with
+-Channel qa -Group pilot -BuildFolder, -ReviewedCommit (full SHA) and a new
+-OutputFile. This step signs one metadata packet for the entire cohort.
+It checks Authenticode, publisher, product, version, both hashes and the
+detached installer signature. It does not publish, download or install.
 
-Verify both app hashes and versions after launch. Compare serial, observation
-IDs, timestamp, AT1 and AT2 against the Thai workbook and report after each
-transition. Keep the last reader running during recovery. If Setup fails,
-retain the opened marker, preserve current database files and inspect Setup
-logs. Review any newer meter rows before restoring a verified prior database
-offline. A launch marker is not proof of install success. Automatic database
-rollback after a Windows failure has not been verified.
+Review the actual package including bundled files for secrets, configuration,
+device data, logs, databases, private keys and printer trust. A prerelease is
+publicly downloadable. Opt-in limits automatic selection, not public access.
+Only after this review, stage a draft GitHub prerelease in the project repo.
+Use tag v5.3.8-qa.pilot for the first candidate, target_commitish the full
+reviewed commit, body exactly the generated JSON, and exactly one installer
+asset. Verify the SHA256, byte count, target and flags before making it a
+prerelease. Never mark latest, merge main or publish a stable release here.
+No enrollment files or build directory belong on GitHub.
 
-Run from source with the project's locked dev environment and a disposable
-profile using `python -B -m pytest -q tests/test_private_channel.py
-tests/test_update_schedule.py tests/test_two_account_weekend.py
-tests/test_github_updates.py tests/test_report_reading_gaps.py`.
-TLS peers and SQLite are local. GitHub release bytes, printer, roles during
-restart and process launch are fixtures. Windows locking tests need Windows.
+The client reads GitHub Releases directly. It ignores drafts, other cohorts
+and non-prereleases. It verifies the signed payload bytes before reading
+the manifest, then compares the version, URL, digest, size, source commit,
+publisher and policy to the selected release. It accepts a seven-day
+publication window. Refresh expired metadata for the same reviewed bytes
+on the builder when needed. Keep the local high-water record and launch
+markers intact. Replay protection assumes an accurate clock and intact local
+state. Preserve the transaction folder and backups across recovery.
 
-## Maintenance validation
+## Acceptance gates
 
-Keep both the Windows trust check and the exact certificate pin. Require
-a direct device observation from the current peer process. Hold the reader
-reservation through backup and check the same slot, peer and boot again
-before launch. Reject a change of membership, a partial election, an expired
-reservation or an unsupported maintenance operation. The mixed peer tests
-require a checkout with full history. No release is produced by these tests.
+Run from the installed shortcut in a clean, standard Windows account with
+UAC and Defender intact. Test a proxy, offline recovery, clock skew, bad
+metadata and a damaged asset. Check that disabling updates survives restart.
+With updates enabled, allow five minutes or use Check now, then leave the
+app idle. No reader election is required. Active writes, unsaved settings
+and modal UI defer installation. Check process identity, absence of elevation,
+backup integrity, Setup exit, restart, installed version, app hash, settings
+and preserved database history. Repeat for .9 without replacing enrollment.
+Verify recovery separately using a disposable copy and retained signed Setup.
+A launch marker is not proof of installation or rollback. Do not restore
+over newer observations. No automatic database rollback is claimed.
+
+The Linux fixtures exercise signed metadata, GitHub response selection,
+SQLite backup, replay rejection, download integrity, cancellation and timer
+behavior. They cannot certify Windows trust, file locks, public asset safety,
+silent installation, post-launch readback or live GitHub delivery.

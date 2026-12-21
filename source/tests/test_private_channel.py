@@ -255,22 +255,15 @@ def test_weekend_rolling_rehearsal(friday, network, tmp_path, monkeypatch):  # n
             book.close()
 
 
-def test_private_seed_real_check_entry(tmp_path, monkeypatch):
+def test_enrolled_real_check_entry(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
-    from services import qa_channel as channel
+    from services import signed_channel as channel
 
-    row, record = sample(103)
-    record.update(hosts={"103": "1" * 64, "105": "2" * 64})
-    raw = json.dumps(record).encode()
-    monkeypatch.setattr(channel, "APPROVAL_SHA256", hashlib.sha256(raw).hexdigest())
-    for machine in ("1" * 64, "2" * 64):
-        assert channel.select([row], raw, machine=machine, current="5.3.6").url.endswith(f"{TAG}/{NAME}")
-    for doc, host, current in [(raw + b" ", "1" * 64, "5.3.6"), (raw, "3" * 64, "5.3.6"), (raw, "1" * 64, VERSION)]:
-        with pytest.raises(updates.UpdateBlocked):
-            channel.select([row], doc, machine=host, current=current)
-    monkeypatch.setattr(channel, "approved", lambda rows: channel.select(rows, raw, machine="1" * 64, current="5.3.6"))
-    monkeypatch.setattr(gh, "_releases", lambda: [row])
+    item = channel.EnrolledInstaller("5.3.9", NAME, len(DATA), hashlib.sha256(DATA).hexdigest(),
+                                    "abcd"*128, "first", "https://fixture.example.org/test", 4102444800)
+    monkeypatch.setattr(channel, "approved", lambda: item)
+    monkeypatch.setattr(gh, "_releases", lambda: pytest.fail("stable fallback"))
     events = []
 
     @contextmanager
@@ -291,13 +284,13 @@ def test_private_seed_real_check_entry(tmp_path, monkeypatch):
     def blocked(item):
         raise updates.UpdateBlocked("waiting_for_reader")
 
-    assert gh.check(db, automatic=False, private_seed=True).status == "available"
+    assert gh.check(db, automatic=False, enrolled=True).status == "available"
     assert not events
     with pytest.raises(updates.UpdateBlocked, match="waiting_for_reader"):
-        gh.check(db, automatic=True, private_seed=True, preflight=blocked, auto_install=install)
+        gh.check(db, automatic=True, enrolled=True, preflight=blocked, auto_install=install)
     assert events == ["download"]
     options = dict(
-        automatic=True, private_seed=True, preflight=lambda item: events.append("ready"), auto_install=install
+        automatic=True, enrolled=True, preflight=lambda item: events.append("ready"), auto_install=install
     )
     with monkeypatch.context() as changed:
         changed.setattr(gh, "_windows_signature", lambda *args, **kw: SIGNER if kw else "untrusted")
@@ -372,34 +365,22 @@ def test_authenticated_idle_transfer_only_after_peer_evidence(friday, network): 
     a.maintenance.abort()
 
 
-@pytest.mark.parametrize("vmid", [103, 105])
-def test_single_target_fast_check_has_no_reader_dependency(vmid, monkeypatch, tmp_path):
+@pytest.mark.parametrize("group", ["first", "second"])
+def test_enrolled_fast_check(group, monkeypatch, tmp_path):
     import sys
     from unittest.mock import Mock
 
     from PyQt6.QtTest import QSignalSpy
     from PyQt6.QtWidgets import QWidget
 
-    from services import qa_channel as channel
+    from services import signed_channel as channel
     from ui.update_panel import ReleaseChecks
 
-    row, record = sample(vmid)
-    hosts = {"103": "1" * 64, "105": "2" * 64}
-    record.update(hosts=hosts, lab_target=vmid)
-    raw = json.dumps(record).encode()
-    monkeypatch.setattr(channel, "APPROVAL_SHA256", hashlib.sha256(raw).hexdigest())
-    pins = tuple(hashlib.sha256(json.dumps(dict(record, lab_target=v)).encode()).hexdigest() for v in (103, 105))
-    monkeypatch.setattr(channel, "APPROVAL_SHA256", pins[::-1])
-    with pytest.raises(updates.UpdateBlocked):
-        channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
-    monkeypatch.setattr(channel, "APPROVAL_SHA256", pins)
-    item = channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
-    assert item.lab_vmid == vmid
-    with pytest.raises(updates.UpdateBlocked):
-        channel.select([row], raw, machine=hosts[str(208 - vmid)], current="5.3.6")
+    item = channel.EnrolledInstaller("5.3.9", NAME, len(DATA), hashlib.sha256(DATA).hexdigest(),
+                                    "abcd"*128, group, "https://fixture.example.org/test", 4102444800)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     w = QWidget()
-    w.polling = Mock(peer_network=None, is_paused=False)
+    w.polling = Mock(peer_network=Mock() if group=="first" else None, is_paused=False)
     w.polling.active_slots.return_value = ()
     w.polling.peer_history.busy = False
     w.polling.repository.list.return_value = []
@@ -410,8 +391,8 @@ def test_single_target_fast_check_has_no_reader_dependency(vmid, monkeypatch, tm
     monkeypatch.setattr(checks, "uses_github", lambda: True)
     calls = []
 
-    def check(db, *, automatic, private_seed, cancelled, **options):
-        assert private_seed and not cancelled()
+    def check(db, *, automatic, enrolled, cancelled, **options):
+        assert enrolled and not cancelled()
         calls.append(automatic)
         if automatic:
             options["preflight"](item)
@@ -421,7 +402,7 @@ def test_single_target_fast_check_has_no_reader_dependency(vmid, monkeypatch, tm
     results = QSignalSpy(checks.completed)
     checks.submit()
     assert results.wait(5000) and results[-1][1]
-    assert checks._lab_candidate is item
+    assert checks._checked_candidate is item
     checks.set_enabled(False)
     checks.submit()
     assert results.wait(5000) and results[-1][1]

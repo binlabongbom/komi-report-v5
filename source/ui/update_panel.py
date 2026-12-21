@@ -13,6 +13,8 @@ from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QFileDialog,
+    QMessageBox,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -23,9 +25,9 @@ from PyQt6.QtWidgets import (
 
 from database import get_db_path
 from i18n import tr
-from services import github_updates, qa_channel, update_service
+from services import github_updates, signed_channel, update_service
 from services.build_edition import is_offline_edition
-from services.rolling_update import Schedule, need
+from services.rolling_update import Schedule
 from services.update_service import UpdateBlocked, UpdateManager, configured_policy
 from widgets import btn
 
@@ -35,13 +37,13 @@ log = logging.getLogger(__name__)
 def failure_message(code):
     """Operator actions only; no retry, acceptance or apply policy is changed."""
     github_errors = {
-        'qa_evidence_mismatch': ('รุ่นทดสอบนี้ยังไม่มีการอนุมัติที่ตรงกับเครื่อง', 'No matching QA approval for this device.'),
-        'waiting_for_reader': ('รอเครื่องอื่นอ่านมิเตอร์และยืนยันความพร้อมก่อนติดตั้ง', 'Waiting for a verified reader on another computer.'),
+        'channel_evidence_mismatch': ('ข้อมูลช่องอัปเดตหรือลายเซ็นไม่ถูกต้อง', 'Channel metadata or signature verification failed.'),
+        'channel_state_unavailable': ('ตรวจโปรไฟล์ช่องอัปเดตและสิทธิ์เข้าถึงไฟล์', 'Check update enrollment and file access.'),
         'update_not_idle': ('รอให้บันทึกงานและพักการใช้งานก่อนติดตั้ง', 'Waiting for saved work and an idle application.'),
-        'github_unavailable': ('ติดต่อ GitHub ไม่สำเร็จ ลองตรวจอีกครั้งเมื่อเชื่อมต่อได้', 'Could not reach GitHub. Check again when connected.'),
+        'github_unavailable': ('ติดต่อช่องอัปเดตไม่สำเร็จ ลองตรวจอีกครั้งเมื่อเชื่อมต่อได้', 'Could not reach the update channel. Check again when connected.'),
         'github_access_limited': ('GitHub จำกัดการเข้าถึงชั่วคราว ลองตรวจภายหลัง', 'GitHub limited this request. Try again later.'),
         'github_installer_missing': ('พบรุ่นใหม่ แต่ผู้เผยแพร่ยังไม่ได้แนบตัวติดตั้ง Windows x64', 'A new release is published without its Windows x64 installer.'),
-        'github_invalid_release': ('ข้อมูลรุ่นหรือข้อมูลตรวจสอบไฟล์บน GitHub ไม่ครบ', 'GitHub release or file verification metadata is invalid.'),
+        'github_invalid_release': ('ข้อมูลรุ่นหรือข้อมูลตรวจสอบไฟล์ในช่องอัปเดต ไม่ครบ', 'GitHub release or file verification metadata is invalid.'),
         'github_untrusted_redirect': ('ที่อยู่ดาวน์โหลดอยู่นอกแหล่งเผยแพร่ GitHub ของโปรแกรม', 'The download address is outside the GitHub release channel.'),
         'artifact_digest_mismatch': ('ไฟล์ที่ดาวน์โหลดไม่ตรงกับ SHA-256 ของรุ่น จึงหยุดก่อนเปิดตัวติดตั้ง', 'The downloaded file did not match the release SHA-256. Setup was stopped.'),
         'untrusted_publisher': ('ตรวจสอบลายเซ็น ผู้เผยแพร่ หรือรุ่นของตัวติดตั้งไม่ผ่าน', 'Installer signature, publisher or version verification failed.'),
@@ -143,69 +145,35 @@ class ReleaseChecks(QObject):
             log.error("Automatic update preference could not be saved")
         self.preference_changed.emit(self.enabled)
 
-    @staticmethod
-    def _single_lab_target(installer):
-        return (isinstance(installer, qa_channel.PrivateInstaller)
-                and installer.lab_vmid in (103, 105) and qa_channel.APPROVAL_SHA256 is not None)
-
     def _preflight(self,installer):
         window=self.parent()
         if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
             raise UpdateBlocked("update_not_idle")
-        lab = self._single_lab_target(installer)
-        if not self._idle_at_check and not lab:
+        if not self._idle_at_check:
             raise UpdateBlocked("update_not_idle")
         polling=window.polling
-        node=polling.peer_network
-        def idle():
-            return (not self.cancel_github.is_set() and not polling.active_slots()
-                    and not polling.is_paused and not polling.peer_history.busy and polling.peer_network is node)
-        if lab:
-            if not idle():
-                raise UpdateBlocked("update_not_idle")
-            self._lab_candidate = installer
-            return None
-        need(node and idle())
-        slots=tuple(d.slot for d in polling.repository.list(enabled_only=True))
-        need(slots)
-        try:
-            if any(node.election.owner(node.current_scope(slot))==node.member_id for slot in slots):
-                node.maintenance.handoff(slots,installer.version,idle)
-                raise UpdateBlocked("waiting_for_reader")
-            node.maintenance.begin(slots)
-            self._reservation = (node, slots)
-            return node.maintenance.abort
-        except Exception as exc:
-            raise UpdateBlocked("waiting_for_reader") from exc
+        if (self.cancel_github.is_set() or polling.active_slots() or polling.is_paused
+                or polling.peer_history.busy):
+            raise UpdateBlocked("update_not_idle")
+        self._checked_candidate = installer
 
     def _install(self, path, installer, folder):
         window = self.parent()
         if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
             raise UpdateBlocked("update_not_idle")
         polling = window.polling
-        node = polling.peer_network
-        lab = self._single_lab_target(installer)
         if polling.active_slots() or polling.peer_history.busy or polling.is_paused:
             raise UpdateBlocked("update_not_idle")
-        slots = tuple(d.slot for d in polling.repository.list(enabled_only=True))
-        if lab:
-            if self._lab_candidate is not installer:
-                raise UpdateBlocked("qa_evidence_mismatch")
-        else:
-            need(node and self._reservation == (node, slots))
-            node.maintenance.revalidate(slots)
-        request = dict(lab=lab, path=path, node=node, folder=folder, slots=slots, done=Event(), lock=Lock(),
+        if self._checked_candidate is not installer:
+            raise UpdateBlocked("channel_evidence_mismatch")
+        request = dict(path=path, folder=folder, done=Event(), lock=Lock(),
                        deadline=monotonic()+8, launched=False, expired=False)
-        try:
-            self.install_requested.emit(request)
-            request["done"].wait(9)
-            with request["lock"]:
-                request["expired"] = True
-                if not request["launched"]:
-                    raise UpdateBlocked("update_not_idle")
-        finally:
-            if not lab and not request["launched"]:
-                node.maintenance.abort()
+        self.install_requested.emit(request)
+        request["done"].wait(9)
+        with request["lock"]:
+            request["expired"] = True
+            if not request["launched"]:
+                raise UpdateBlocked("update_not_idle")
 
     def _launch(self, request):
         with request["lock"]:
@@ -215,20 +183,10 @@ class ReleaseChecks(QObject):
                     return
                 window = self.parent()
                 polling = window.polling
-                node = request["node"]
-                lab = request["lab"]
-                if not lab:
-                    admission = node.maintenance.admission
-                    if not admission or not node.maintenance.departing or node.maintenance.clock() - admission[3] >= 60:
-                        return
-                if (window._quitting or (window.isVisible() and (not lab or window.isActiveWindow())) or window._settings_page_with_draft() is not None
-                    or QApplication.activeModalWidget() or polling.peer_network is not node or polling.is_paused
-                    or polling.active_slots() or polling.peer_history.busy or not window._registration_usage_eligibility()[0]
-                    or request["slots"] != tuple(d.slot for d in polling.repository.list(enabled_only=True))):
+                if (window._quitting or window.isActiveWindow() or window._settings_page_with_draft() is not None
+                    or QApplication.activeModalWidget() or polling.is_paused or polling.active_slots()
+                    or polling.peer_history.busy or not window._registration_usage_eligibility()[0]):
                     return
-                for slot in (() if lab else request["slots"]):
-                    if (node.current_scope(slot) != admission[2][slot] or node.election.owner(admission[2][slot]) != admission[0] or node.election.partial(slot)):
-                        return
                 subprocess.Popen([str(request["path"]), "/VERYSILENT", "/NORESTART", "/NOCLOSEAPPLICATIONS",
                                   "/KOMI_ROLLING=1"], cwd=str(request["folder"]), close_fds=True)
                 request["launched"] = self._installing = True
@@ -275,14 +233,14 @@ class ReleaseChecks(QObject):
             self.cancel_github.clear()
             if automatic and hasattr(self.parent(), "polling"):
                 window = self.parent()
-                self._idle_at_check = (not window.isVisible() and not window._quitting
+                self._idle_at_check = (not window.isActiveWindow() and not window._quitting
                                        and window._settings_page_with_draft() is None
                                        and not QApplication.activeModalWidget())
             options = {"auto_install": self._install, "preflight": self._preflight} if automatic and hasattr(self.parent(), "polling") else {}
             if getattr(sys, "frozen", False):
-                # This private branch never consumes stable releases. Manual
-                # checks on the seed use the same rolling safety gates.
-                options.update(private_seed=True)
+                # The installed app requires its signed channel profile. Manual
+                # checks use the same rolling safety gates.
+                options.update(enrolled=True)
             self.work = _Work(lambda: github_updates.check(
                 database, automatic=automatic, cancelled=self.cancel_github.is_set, **options))
         elif policy is None or (not withdraw and not self.online()):
@@ -450,6 +408,10 @@ class UpdatePanel(QWidget):
         self.automatic.clicked.connect(self.checks.set_enabled)
         self.checks.preference_changed.connect(self.automatic.setChecked)
         layout.addWidget(self.automatic)
+        if sys.platform == "win32" and getattr(sys, "frozen", False) and self.checks.uses_github():
+            enroll = btn(tr("ลงทะเบียนช่องอัปเดต", "Enroll update channel"), "outline")
+            enroll.clicked.connect(self._enroll_channel)
+            layout.addWidget(enroll)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -475,6 +437,32 @@ class UpdatePanel(QWidget):
         self._presentation = ('unconfigured', '', False)
         self.refresh_availability()
         self._apply_i18n_visibility(None)
+
+    def _enroll_channel(self):
+        if self.checks.work is not None or self.checks._installing:
+            return
+        title = tr("ช่องอัปเดต", "Update channel")
+        try:
+            if signed_channel.profile_path().exists():
+                QMessageBox.information(self, title, tr("มีโปรไฟล์อยู่แล้ว", "A profile already exists."))
+                return
+            code = signed_channel.machine_digest()
+            box = QMessageBox(self)
+            box.setWindowTitle(title)
+            box.setText(tr("รหัสเครื่องสำหรับขอโปรไฟล์จากผู้ดูแล", "Device code for your administrator") + "\n" + code)
+            box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            box.setStandardButtons(QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Cancel)
+            if box.exec() != QMessageBox.StandardButton.Open:
+                return
+            name, _ = QFileDialog.getOpenFileName(self, title, "", "JSON (*.json)")
+            if not name:
+                return
+            with Path(name).open("rb") as stream:
+                raw = stream.read(signed_channel.LIMIT + 1)
+            profile = signed_channel.checked(signed_channel.onboard, raw)
+            QMessageBox.information(self, title, tr("ลงทะเบียนแล้ว", "Enrolled") + " " + profile["channel"])
+        except Exception:
+            QMessageBox.warning(self, title, tr("ตรวจสอบหรือบันทึกโปรไฟล์ไม่ได้", "Unable to verify or save this profile."))
 
     def refresh_availability(self, *_):
         state = self.checks.availability()
@@ -524,17 +512,17 @@ class UpdatePanel(QWidget):
         }
         result = self.checks.github_result
         if state == 'ready' and self.checks.uses_github():
-            text = tr('พร้อมตรวจรุ่นบน GitHub', 'Ready to check GitHub Releases')
+            text = tr('พร้อมตรวจรุ่นในช่องอัปเดต', 'Ready to check GitHub Releases')
         elif state != 'result':
             text = tr(*copy[state])
         elif ok and result is not None:
             github_copy = {
-                'available': ('พบรุ่น {version} ในช่องทดสอบ ยังไม่ได้ติดตั้ง', 'Test release {version} is available. No installation started.'),
+                'available': ('พบรุ่น {version} ในช่องที่กำหนด ยังไม่ได้ติดตั้ง', 'Release {version} is available. No installation started.'),
                 'installing': ('กำลังติดตั้งรุ่น {version}', 'Installing {version}'),
-                'current': ('ยังไม่มีรุ่น 5.3 ที่ใหม่กว่าบน GitHub', 'No newer 5.3 release is available on GitHub.'),
+                'current': ('ยังไม่มีรุ่น 5.3 ที่ใหม่กว่าในช่องอัปเดตบน GitHub', 'No newer 5.3 release is available in this GitHub channel.'),
                 'opened': ('สำรองข้อมูลแล้วและเปิดตัวติดตั้ง {version} แล้ว บันทึกงานและเลือกออกจากโปรแกรมที่ไอคอนข้างนาฬิกาก่อนติดตั้ง',
                            'Database backed up. Setup for {version} has opened. Save your work and choose Exit from the tray icon before installing.'),
-                'already_opened': ('เคยเปิดตัวติดตั้ง {version} แล้ว กดตรวจอีกครั้งเพื่อเปิดใหม่', 'Setup for {version} was opened previously. Check again to reopen it.'),
+                'already_opened': ('เคยเปิดตัวติดตั้ง {version} แล้ว โปรดตรวจผลการติดตั้ง', 'Setup for {version} was opened previously. Verify the installation result.'),
             }
             text = tr(*github_copy[result.status]).format(version=result.version)
         elif ok and value:
@@ -563,7 +551,7 @@ class UpdatePanel(QWidget):
             self.note.setText(tr('เมื่อเปิดสวิตช์ ระบบตรวจทุก 5 นาที และรอให้แอปว่างก่อนติดตั้ง',
                                  'When enabled, checks every 5 minutes and waits for the app to be idle.'))
             if getattr(sys, "frozen", False):
-                self.check.setText(tr('ตรวจรุ่นทดสอบบน GitHub', 'Check test releases on GitHub'))
+                self.check.setText(tr('ตรวจอัปเดตทันที', 'Check for updates now'))
             else:
-                self.check.setText(tr('ตรวจ GitHub และเปิดตัวติดตั้งถ้ามีรุ่นใหม่', 'Check GitHub and open Setup if available'))
+                self.check.setText(tr('ตรวจอัปเดต และเปิดตัวติดตั้งถ้ามีรุ่นใหม่', 'Check for updates and open Setup if available'))
         self._render_status()

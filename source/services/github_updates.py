@@ -43,6 +43,9 @@ class Installer:
     digest: str
     signature: str = ""
 
+    def open_asset(self):
+        return _open(self.url)
+
     @property
     def url(self):
         return f"https://github.com/{REPO}/releases/download/v{self.version}/{self.name}"
@@ -135,7 +138,7 @@ def _download(installer, path, cancelled):
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False) as output:
         temporary = Path(output.name)
     try:
-        with _open(installer.url) as response, temporary.open("wb") as output:
+        with installer.open_asset() as response, temporary.open("wb") as output:
             remaining = installer.size
             digest = hashlib.sha256()
             while remaining:
@@ -199,23 +202,32 @@ def _installer_file(installer, path, cancelled):
         yield
 
 
-def check(database, *, automatic, cancelled=lambda: False, auto_install=None, preflight=None, private_seed=False):
+def check(database, *, automatic, cancelled=lambda: False, auto_install=None, preflight=None, enrolled=False):
     try:
         _require_active(cancelled)
-        if private_seed:
-            from services import qa_channel
-            installer = qa_channel.approved(_releases())
+        if enrolled:
+            from services import signed_channel
+            installer = signed_channel.checked(signed_channel.approved)
+            if installer is None:
+                return CheckResult("current")
+            guard = UpdateManager(Path(database), None)
+            with guard.transaction_lock():
+                signed_channel.checked(signed_channel.remember, guard.root, installer)
+            if installer.version == APP_VERSION:
+                return CheckResult("current")
         else:
             installer = latest_installer(_releases())
         _require_active(cancelled)
         if installer is None:
             return CheckResult("current")
-        if private_seed and not automatic:
+        if enrolled and not automatic:
             return CheckResult("available", installer.version)
-        if private_seed and (auto_install is None or preflight is None):
+        if enrolled and (auto_install is None or preflight is None):
             raise UpdateBlocked("native_apply_unavailable")
         manager = UpdateManager(Path(database), None)
         with manager.transaction_lock(), ExitStack() as cleanup:
+            if enrolled:
+                signed_channel.checked(signed_channel.remember, manager.root, installer)
             if manager.ready.exists():
                 raise UpdateBlocked("pending_transaction")
             folder = plain_path(manager.root / "github" / installer.version)
@@ -228,7 +240,7 @@ def check(database, *, automatic, cancelled=lambda: False, auto_install=None, pr
             with _installer_file(installer, path, cancelled):
                 _require_active(cancelled)
                 signer = _windows_signature(path, github_version=installer.version, release_signature=installer.signature)
-                if private_seed and (signer != qa_channel.PUBLISHER or _windows_signature(path) != signer):
+                if enrolled and (signer != signed_channel.PUBLISHER or _windows_signature(path) != signer):
                     raise UpdateBlocked("untrusted_publisher")
                 _require_active(cancelled)
                 if automatic and preflight is not None:
@@ -248,6 +260,8 @@ def check(database, *, automatic, cancelled=lambda: False, auto_install=None, pr
                 try:
                     _require_active(cancelled)
                     if automatic and auto_install is not None:
+                        if enrolled:
+                            signed_channel.require(signed_channel.time.time() < installer.expires)
                         auto_install(path, installer, system_folder)
                         cleanup.pop_all()  # Keep peer admission until process exit.
                         return CheckResult("installing", installer.version)
