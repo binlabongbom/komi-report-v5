@@ -117,7 +117,7 @@ def test_local_signed_fixture_rejects_bad_approval_and_unsigned_executable(tmp_p
 
 def test_private_build_retains_version_and_contract_checks():
     assert_current_version_alignment()
-    assert VERSION == "5.3.7"
+    assert VERSION == "5.3.8"
     assert updates.TRUSTED_POLICY_SHA256 is None
 
 
@@ -265,11 +265,11 @@ def test_private_seed_real_check_entry(tmp_path, monkeypatch):
     raw = json.dumps(record).encode()
     monkeypatch.setattr(channel, "APPROVAL_SHA256", hashlib.sha256(raw).hexdigest())
     for machine in ("1" * 64, "2" * 64):
-        assert channel.select([row], raw, machine=machine, current="5.3.6").url.endswith(f"{TAG}/{NAME}")
-    for doc, host, current in [(raw + b" ", "1" * 64, "5.3.6"), (raw, "3" * 64, "5.3.6"), (raw, "1" * 64, VERSION)]:
+        assert channel.select([row], raw, machine=machine, current="5.3.7").url.endswith(f"{TAG}/{NAME}")
+    for doc, host, current in [(raw + b" ", "1" * 64, "5.3.7"), (raw, "3" * 64, "5.3.7"), (raw, "1" * 64, VERSION)]:
         with pytest.raises(updates.UpdateBlocked):
             channel.select([row], doc, machine=host, current=current)
-    monkeypatch.setattr(channel, "approved", lambda rows: channel.select(rows, raw, machine="1" * 64, current="5.3.6"))
+    monkeypatch.setattr(channel, "approved", lambda rows: channel.select(rows, raw, machine="1" * 64, current="5.3.7"))
     monkeypatch.setattr(gh, "_releases", lambda: [row])
     events = []
 
@@ -325,7 +325,7 @@ def test_authenticated_idle_transfer_only_after_peer_evidence(friday, network): 
     for node in nodes.values():
         node.maintenance.started_at = friday
         node.maintenance.wall = lambda: friday
-    a.maintenance.version = "5.3.6"
+    a.maintenance.version = "5.3.7"
     ready.remove("A")
     assert b.shared_reads.scheduled_owner(0)
     b.shared_reads.collect(
@@ -391,12 +391,12 @@ def test_single_target_fast_check_has_no_reader_dependency(vmid, monkeypatch, tm
     pins = tuple(hashlib.sha256(json.dumps(dict(record, lab_target=v)).encode()).hexdigest() for v in (103, 105))
     monkeypatch.setattr(channel, "APPROVAL_SHA256", pins[::-1])
     with pytest.raises(updates.UpdateBlocked):
-        channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
+        channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.7")
     monkeypatch.setattr(channel, "APPROVAL_SHA256", pins)
-    item = channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
+    item = channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.7")
     assert item.lab_vmid == vmid
     with pytest.raises(updates.UpdateBlocked):
-        channel.select([row], raw, machine=hosts[str(208 - vmid)], current="5.3.6")
+        channel.select([row], raw, machine=hosts[str(208 - vmid)], current="5.3.7")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     w = QWidget()
     w.polling = Mock(peer_network=None, is_paused=False)
