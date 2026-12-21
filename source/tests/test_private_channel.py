@@ -117,7 +117,7 @@ def test_local_signed_fixture_rejects_bad_approval_and_unsigned_executable(tmp_p
 
 def test_private_build_retains_version_and_contract_checks():
     assert_current_version_alignment()
-    assert VERSION == "5.3.7"
+    assert VERSION == "5.3.8"
     assert updates.TRUSTED_POLICY_SHA256 is None
 
 
@@ -318,7 +318,7 @@ def test_authenticated_idle_transfer_only_after_peer_evidence(friday, network): 
     for node in nodes.values():
         node.maintenance.started_at = friday
         node.maintenance.wall = lambda: friday
-    a.maintenance.version = "5.3.6"
+    a.maintenance.version = "5.3.7"
     ready.remove("A")
     assert b.shared_reads.scheduled_owner(0)
     b.shared_reads.collect(
