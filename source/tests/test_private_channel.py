@@ -370,3 +370,60 @@ def test_authenticated_idle_transfer_only_after_peer_evidence(friday, network): 
     a.maintenance.begin([0])
     assert a.maintenance.departing
     a.maintenance.abort()
+
+
+@pytest.mark.parametrize("vmid", [103, 105])
+def test_single_target_fast_check_has_no_reader_dependency(vmid, monkeypatch, tmp_path):
+    import sys
+    from unittest.mock import Mock
+
+    from PyQt6.QtTest import QSignalSpy
+    from PyQt6.QtWidgets import QWidget
+
+    from services import qa_channel as channel
+    from ui.update_panel import ReleaseChecks
+
+    row, record = sample(vmid)
+    hosts = {"103": "1" * 64, "105": "2" * 64}
+    record.update(hosts=hosts, lab_target=vmid)
+    raw = json.dumps(record).encode()
+    monkeypatch.setattr(channel, "APPROVAL_SHA256", hashlib.sha256(raw).hexdigest())
+    pins = tuple(hashlib.sha256(json.dumps(dict(record, lab_target=v)).encode()).hexdigest() for v in (103, 105))
+    monkeypatch.setattr(channel, "APPROVAL_SHA256", pins[::-1])
+    with pytest.raises(updates.UpdateBlocked):
+        channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
+    monkeypatch.setattr(channel, "APPROVAL_SHA256", pins)
+    item = channel.select([row], raw, machine=hosts[str(vmid)], current="5.3.6")
+    assert item.lab_vmid == vmid
+    with pytest.raises(updates.UpdateBlocked):
+        channel.select([row], raw, machine=hosts[str(208 - vmid)], current="5.3.6")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    w = QWidget()
+    w.polling = Mock(peer_network=None, is_paused=False)
+    w.polling.active_slots.return_value = ()
+    w.polling.peer_history.busy = False
+    w.polling.repository.list.return_value = []
+    w._quitting = False
+    w._settings_page_with_draft = lambda: None
+    w._registration_usage_eligibility = lambda: (True, "")
+    checks = ReleaseChecks(w, load_policy=lambda: None, database_path=lambda: tmp_path / "qa.db")
+    monkeypatch.setattr(checks, "uses_github", lambda: True)
+    calls = []
+
+    def check(db, *, automatic, private_seed, cancelled, **options):
+        assert private_seed and not cancelled()
+        calls.append(automatic)
+        if automatic:
+            options["preflight"](item)
+        return gh.CheckResult("available", item.version)
+
+    monkeypatch.setattr(gh, "check", check)
+    results = QSignalSpy(checks.completed)
+    checks.submit()
+    assert results.wait(5000) and results[-1][1]
+    assert checks._lab_candidate is item
+    checks.set_enabled(False)
+    checks.submit()
+    assert results.wait(5000) and results[-1][1]
+    assert calls == [True, False]
+    w.close()

@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from database import get_db_path
 from i18n import tr
-from services import github_updates, update_service
+from services import github_updates, qa_channel, update_service
 from services.build_edition import is_offline_edition
 from services.rolling_update import Schedule, need
 from services.update_service import UpdateBlocked, UpdateManager, configured_policy
@@ -143,17 +143,28 @@ class ReleaseChecks(QObject):
             log.error("Automatic update preference could not be saved")
         self.preference_changed.emit(self.enabled)
 
+    @staticmethod
+    def _single_lab_target(installer):
+        return (isinstance(installer, qa_channel.PrivateInstaller)
+                and installer.lab_vmid in (103, 105) and qa_channel.APPROVAL_SHA256 is not None)
+
     def _preflight(self,installer):
         window=self.parent()
         if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
             raise UpdateBlocked("update_not_idle")
-        if not self._idle_at_check:
+        lab = self._single_lab_target(installer)
+        if not self._idle_at_check and not lab:
             raise UpdateBlocked("update_not_idle")
         polling=window.polling
         node=polling.peer_network
         def idle():
             return (not self.cancel_github.is_set() and not polling.active_slots()
                     and not polling.is_paused and not polling.peer_history.busy and polling.peer_network is node)
+        if lab:
+            if not idle():
+                raise UpdateBlocked("update_not_idle")
+            self._lab_candidate = installer
+            return None
         need(node and idle())
         slots=tuple(d.slot for d in polling.repository.list(enabled_only=True))
         need(slots)
@@ -173,11 +184,17 @@ class ReleaseChecks(QObject):
             raise UpdateBlocked("update_not_idle")
         polling = window.polling
         node = polling.peer_network
-        need(node and not polling.active_slots() and not polling.peer_history.busy)
+        lab = self._single_lab_target(installer)
+        if polling.active_slots() or polling.peer_history.busy or polling.is_paused:
+            raise UpdateBlocked("update_not_idle")
         slots = tuple(d.slot for d in polling.repository.list(enabled_only=True))
-        need(self._reservation == (node, slots))
-        node.maintenance.revalidate(slots)
-        request = dict(path=path, node=node, folder=folder, slots=slots, done=Event(), lock=Lock(),
+        if lab:
+            if self._lab_candidate is not installer:
+                raise UpdateBlocked("qa_evidence_mismatch")
+        else:
+            need(node and self._reservation == (node, slots))
+            node.maintenance.revalidate(slots)
+        request = dict(lab=lab, path=path, node=node, folder=folder, slots=slots, done=Event(), lock=Lock(),
                        deadline=monotonic()+8, launched=False, expired=False)
         try:
             self.install_requested.emit(request)
@@ -187,7 +204,7 @@ class ReleaseChecks(QObject):
                 if not request["launched"]:
                     raise UpdateBlocked("update_not_idle")
         finally:
-            if not request["launched"]:
+            if not lab and not request["launched"]:
                 node.maintenance.abort()
 
     def _launch(self, request):
@@ -199,15 +216,17 @@ class ReleaseChecks(QObject):
                 window = self.parent()
                 polling = window.polling
                 node = request["node"]
-                admission = node.maintenance.admission
-                if not admission or not node.maintenance.departing or node.maintenance.clock() - admission[3] >= 60:
-                    return
-                if (window._quitting or window.isVisible() or window._settings_page_with_draft() is not None
+                lab = request["lab"]
+                if not lab:
+                    admission = node.maintenance.admission
+                    if not admission or not node.maintenance.departing or node.maintenance.clock() - admission[3] >= 60:
+                        return
+                if (window._quitting or (window.isVisible() and (not lab or window.isActiveWindow())) or window._settings_page_with_draft() is not None
                     or QApplication.activeModalWidget() or polling.peer_network is not node or polling.is_paused
                     or polling.active_slots() or polling.peer_history.busy or not window._registration_usage_eligibility()[0]
                     or request["slots"] != tuple(d.slot for d in polling.repository.list(enabled_only=True))):
                     return
-                for slot in request["slots"]:
+                for slot in (() if lab else request["slots"]):
                     if (node.current_scope(slot) != admission[2][slot] or node.election.owner(admission[2][slot]) != admission[0] or node.election.partial(slot)):
                         return
                 subprocess.Popen([str(request["path"]), "/VERYSILENT", "/NORESTART", "/NOCLOSEAPPLICATIONS",
@@ -250,6 +269,9 @@ class ReleaseChecks(QObject):
         policy = self.load_policy()
         if not withdraw and self.uses_github() and self.online():
             database = Path(self.database_path())
+            if getattr(sys, "frozen", False) and self.enabled and hasattr(self.parent(), "polling"):
+                # A manual check accelerates the same verified automatic transaction.
+                automatic = self._automatic = True
             self.cancel_github.clear()
             if automatic and hasattr(self.parent(), "polling"):
                 window = self.parent()
@@ -538,8 +560,8 @@ class UpdatePanel(QWidget):
         self.cancel.setVisible(not github or self._presentation[0] in ('working', 'stopping'))
         if github:
             self.cancel.setText(tr('ยกเลิก', 'Cancel'))
-            self.note.setText(tr('เมื่อเปิดสวิตช์ ระบบตรวจทุก 5 นาที ติดตั้งเมื่อย่อไปถาดระบบและมีเครื่องอื่นอ่านแทนแล้ว',
-                                 'When enabled, checks every 5 minutes. Installation waits for the app to be in the tray and another verified reader.'))
+            self.note.setText(tr('เมื่อเปิดสวิตช์ ระบบตรวจทุก 5 นาที และรอให้แอปว่างก่อนติดตั้ง',
+                                 'When enabled, checks every 5 minutes and waits for the app to be idle.'))
             if getattr(sys, "frozen", False):
                 self.check.setText(tr('ตรวจรุ่นทดสอบบน GitHub', 'Check test releases on GitHub'))
             else:

@@ -30,10 +30,12 @@ digest and an offline maintenance adapter to apply a prepared release.
    Keep the candidate free of machine identities. The old tools.qa_prerelease
    command is only a fix6-to-5.3.7 download verifier.
 4. Retain the prior installer and separate SQLite backups checked with
-   quick_check. Bootstrap the signed seed on the idle standby first and only
-   then on the other VM after proving an independent live read. Put the
-   reviewed qa-approval.json beside the seed executable on these two machines
-   only. Do not change Windows trust, enrollment, licenses or the stable feed.
+   quick_check. For a sequential lab run, create two reviewed records with
+   integer lab_target 103 and 105 respectively. Pin their exact digests in
+   that order as one tuple in the same seed. Each record only authorizes its
+   own target. Bootstrap separately. Deliver qa-approval.json beside the seed
+   on the first machine only. Release the second record only after verifying
+   the first installed version, process hash and restart. Do not change Windows trust, enrollment, licenses or the stable feed.
 5. Only after review of distribution permissions and payload, test with an
    isolated approved GitHub prerelease. Its exact tag must be
    v5.3.8-qa.cbc0b67 for the example above. Target the full commit SHA.
@@ -46,10 +48,17 @@ digest and an offline maintenance adapter to apply a prepared release.
 
 The desktop instance guard, update transaction lock and opened marker guard
 against duplication. Scheduled checks start enabled, use five minutes and
-back off to one hour. Manual QA checks only report availability. Disabling
+back off to one hour. With the switch enabled, a manual check advances the same
+verified transaction. With the switch off it only reports availability. Disabling
 cancels pending automatic work. Let a launched installer finish.
 
-Installation requires an idle tray app and exactly two authenticated reader
+A pinned lab_target permits an idle single-machine install independently of
+reader roles. Active work, dialogs, unsaved settings or an active foreground
+window still defer launch. A missing approval or target mismatch fails closed.
+The hosted QA stage compiles in runner temp and prints the payload digest.
+It has no signing identity and does not upload or install the binary.
+
+The ordinary rolling path requires an idle tray app and exactly two authenticated reader
 participants on each monitored slot. Handoff supports one slot. Without a
 recent verified observation from the upgraded peer, preserve the incumbent.
 The new reader must commit a different observation after transfer before

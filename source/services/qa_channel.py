@@ -25,17 +25,30 @@ def require(ok):
 
 @dataclass(frozen=True)
 class PrivateInstaller(gh.Installer):
+    lab_vmid: int | None = None
+
     @property
     def url(self):
         return f"https://github.com/{gh.REPO}/releases/download/v{self.version}-qa.{PATCH[:7]}/{self.name}"
 
 
 def select(rows, raw, *, machine, current=APP_VERSION):
-    require(hashlib.sha256(raw).hexdigest() == APPROVAL_SHA256)
+    pins = APPROVAL_SHA256 if isinstance(APPROVAL_SHA256, tuple) else (APPROVAL_SHA256,)
+    require(len(pins) in (1, 2) and len(set(pins)) == len(pins))
+    require(all(isinstance(pin, str) and re.fullmatch("[a-f0-9]{64}", pin) for pin in pins))
+    digest = hashlib.sha256(raw).hexdigest()
+    require(digest in pins)
     approval = json.loads(raw)
     hosts = approval["hosts"]
     require(set(hosts) == {"103", "105"} and len(set(hosts.values())) == 2)
     require(re.fullmatch("[0-9a-f]{64}", machine) and machine in hosts.values())
+    lab_vmid = None
+    if len(pins) == 2:
+        require(approval.get("lab_target") == (103, 105)[pins.index(digest)])
+    if "lab_target" in approval:
+        lab_vmid = approval["lab_target"]
+        require(type(lab_vmid) is int and lab_vmid in (103, 105))
+        require(hosts[str(lab_vmid)] == machine)
     require(approval["opt_in"] is True and approval["reading_patch"] == PATCH)
     require(
         approval["publisher"] == PUBLISHER
@@ -64,7 +77,7 @@ def select(rows, raw, *, machine, current=APP_VERSION):
         and item.size == approval["bytes"]
         and item.name == approval["artifact"]
     )
-    return PrivateInstaller(item.version, item.name, item.size, item.digest, item.signature)
+    return PrivateInstaller(item.version, item.name, item.size, item.digest, item.signature, lab_vmid)
 
 
 def approved(rows):
