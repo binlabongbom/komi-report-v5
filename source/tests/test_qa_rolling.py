@@ -120,7 +120,7 @@ def test_tamper_and_target(signed_lab):
 def test_signed_wrong_policy(signed_lab, change):
     raw, release, now = signed_lab
     with pytest.raises(q.UpdateBlocked):
-        q.select(release("5.3.8", **change), q.enrollment(raw, "1" * 64, now), now)
+        q.select(release("5.3.8", **change), q.enrollment(raw, "1" * 64, now), now, current="5.3.7")
 
 
 def test_sequential_checks_preserve_seed(signed_lab, tmp_path, monkeypatch):
