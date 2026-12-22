@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from services.web_recovery import WebRecovery
 
 
 @dataclass
@@ -14,6 +18,7 @@ class DevicePollState:
     offline: bool = False
     last_scheduled_web_at: datetime | None = None
     scheduled_clock_initialized: bool = False
+    web_recovery: WebRecovery | None = None
 
     def web_retry_due(self, now: datetime) -> bool:
         return self.next_web_retry_at is None or now >= self.next_web_retry_at

@@ -375,7 +375,8 @@ def test_scheduled_snmp_reservation_prevents_manual_overlap_without_forcing_quie
         database.set_db_path(original_path)
 
 
-def test_joined_manual_polling_worker_skips_both_snmp_and_web(tmp_path):
+@pytest.mark.parametrize("local_warning", [False, True])
+def test_joined_manual_polling_worker_skips_both_snmp_and_web(tmp_path, local_warning):
     from test_background_polling import FakeReader
 
     from services.background_polling import BackgroundPollingCoordinator
@@ -400,6 +401,12 @@ def test_joined_manual_polling_worker_skips_both_snmp_and_web(tmp_path):
     runtimes["C"].prepare = prepared
     try:
         database.set_db_path(stores["C"].path)
+        from services.support_diagnostics import Diagnostic
+        warning = ""
+        if local_warning:
+            warning = Diagnostic("auth_rejected").report(stage="WEB / Meter", at="2026-09-18T10:00:00+00:00")
+            DeviceConfigRepository().update_runtime(
+                0, status="checking", checked_at="2026-09-18T10:00:00+00:00", error=warning)
         worker = BackgroundPollingCoordinator(probe=NoPrinterAccess(), reader=NoPrinterAccess(),
             observations=stores["C"], shared_reads=runtimes["C"],
             clock=lambda: datetime(2026, 9, 18, 10, 10, tzinfo=UTC))
@@ -416,6 +423,8 @@ def test_joined_manual_polling_worker_skips_both_snmp_and_web(tmp_path):
             assert waiting.result(timeout=5)
         assert worker.states[0].last_web_at.isoformat() == result.reading.collected_at
         assert worker.states[0].last_scheduled_web_at is None
+        # แม้ผลกลุ่มใช้ทำรายงานได้ ก็ยังไม่ได้ทดสอบบัญชีของเครื่องผู้รับ
+        assert DeviceConfigRepository().get(0).last_error == warning
         assert len(stores["C"].page()["events"]) == 2
     finally:
         release.set()

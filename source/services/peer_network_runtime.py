@@ -230,7 +230,10 @@ class PeerNetworkRuntime(QObject):
         if (self.state == 'connected' and not self._stopped.is_set()
                 and polling.peer_network is node and not polling.is_paused
                 and not polling.active_slots() and not node.maintenance.departing):
-            polling.poll_now(slot)
+            log.info("Reader proof requested", extra={"event": "update_wait", "operation": "verification_poll"})
+            polling.poll_now(slot, for_update=True)
+        else:
+            log.info("Reader proof deferred", extra={"event": "update_wait", "operation": "verification_not_ready"})
 
     def _peer_reconnected(self, member):
         if self._stopped.is_set() or member not in self._sessions:

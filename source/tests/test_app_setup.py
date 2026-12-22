@@ -38,6 +38,7 @@ class _PollingGate:
         self.paused: list[str] = []
         self.resume_count = 0
         self.manual_polls: list[int | None] = []
+        self.automatic_polls: list[int | None] = []
         self.start_count = 0
 
     def pause(self, reason: str) -> None:
@@ -46,8 +47,11 @@ class _PollingGate:
     def resume(self) -> None:
         self.resume_count += 1
 
-    def poll_now(self, slot: int | None = None) -> None:
-        self.manual_polls.append(slot)
+    def poll_now(self, slot: int | None = None, *, automatic=False) -> None:
+        (self.automatic_polls if automatic else self.manual_polls).append(slot)
+
+    def collectable_devices(self):
+        return [SimpleNamespace(slot=1, serial="fixture", host="192.0.2.1", last_success_at=None)]
 
     def start(self) -> None:
         self.start_count += 1
@@ -266,7 +270,8 @@ def test_background_start_waits_for_fresh_host_status_before_polling():
 
     app.MainWindow.start_background_services(window)
 
-    assert events == ["registration.start", "registration.configuration_changed"]
+    # เริ่มตรวจสถานะเพียงครั้งเดียว การเปิดโปรแกรมไม่ได้เปลี่ยนการตั้งค่า
+    assert events == ["registration.start"]
     assert polling.start_count == 1
     assert polling.paused == ["status_check_pending"]
     assert polling.resume_count == 0
@@ -276,3 +281,9 @@ def test_background_start_waits_for_fresh_host_status_before_polling():
 
     assert polling.resume_count == 1
     assert window.pg_import.sync_button.enabled is True
+    window._startup_poll_pending = True
+    window._quitting = False
+    app.MainWindow._run_startup_poll(window)
+    app.MainWindow._run_startup_poll(window)
+    assert polling.automatic_polls == [None]
+    assert polling.manual_polls == []

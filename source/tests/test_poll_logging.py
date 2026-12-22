@@ -13,6 +13,7 @@ import database
 from observability import JsonLogFormatter
 from services.background_polling import BackgroundPollingCoordinator
 from services.polling import PollingStateMachine
+from services.runtime_snapshots import RuntimeSnapshotStore
 
 
 def poll_result(worker, caplog, *, manual=False):
@@ -37,6 +38,10 @@ def poll_result(worker, caplog, *, manual=False):
 
 
 def test_unchanged_meter_failure_and_manual_recovery_have_distinct_logs(monkeypatch, caplog):
+    # นาฬิกาจำลองอาจอยู่ก่อนรอบของเทสต์อื่นที่ใช้ช่องและเลขเครื่องเดียวกัน
+    # แยกข้อมูลใน RAM ตามฐานทดสอบ เพื่อให้ตัวตรวจข้อมูลเก่าทำงานตามปกติ
+    snapshots = RuntimeSnapshotStore()
+    monkeypatch.setattr("services.background_polling.runtime_snapshots", snapshots)
     worker, _, now = coordinator(monkeypatch)
     worker.machine = PollingStateMachine()
     try:
@@ -50,6 +55,7 @@ def test_unchanged_meter_failure_and_manual_recovery_have_distinct_logs(monkeypa
         now[0] += timedelta(seconds=15)
         assert poll_result(worker, caplog, manual=True) == "device_read"
         assert worker.reader.calls == 1
+        assert datetime.fromisoformat(snapshots.get(0).collected_at) == now[0]
         assert not worker.repository.get(0).last_error
         assert len(worker.observations.page()["events"]) == 1
     finally:

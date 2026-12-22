@@ -351,13 +351,17 @@ class DeviceConfigRepository:
         status: str,
         checked_at: str,
         success_at: str | None = None,
-        error: str = "",
+        error: str | None = "",
         total: int | None = None,
         model: str | None = None,
         serial: str | None = None,
     ) -> None:
-        assignments = ["connection_status=?", "last_checked_at=?", "last_error=?", "updated_at=?"]
-        values: list[object] = [status, checked_at, error, checked_at]
+        assignments = ["connection_status=?", "last_checked_at=?", "updated_at=?"]
+        values: list[object] = [status, checked_at, checked_at]
+        # None หมายถึงไม่มีผล Web ใหม่ เก็บค่าปัจจุบันในฐานโดยไม่เขียนสำเนาเก่าทับ
+        if error is not None:
+            assignments.append("last_error=?")
+            values.append(error)
         if success_at is not None:
             assignments.append("last_success_at=?")
             values.append(success_at)

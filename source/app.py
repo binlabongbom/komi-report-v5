@@ -1019,7 +1019,7 @@ class MainWindow(QMainWindow):
         try:
             # The coordinator submits work to its executor and skips slots
             # already being read by a manual or scheduled poll.
-            self.polling.poll_now()
+            self.polling.poll_now(automatic=True)
         except Exception:
             log.exception("startup_sync_request_failed")
 

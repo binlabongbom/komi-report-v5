@@ -1,4 +1,4 @@
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 
 from services.polling import PollingPolicy, ScheduleWindow
 from services.sync_schedule import (
@@ -33,7 +33,7 @@ def test_daily_timeline_explains_midnight_work_start_noon_and_work_end():
     assert rows[0].time_range == "00:00"
     assert "Daily Record" in rows[0].database
     assert any(row.time_range == "07:30–08:30" and row.mode == "Peak" for row in rows)
-    assert any("12:00" in row.time_range and row.mode == "Normal" for row in rows)
+    assert any(row.start_minute <= 720 < row.end_minute and row.mode == "Normal" for row in rows[1:])
     assert any(row.time_range == "16:30–17:30" and row.mode == "Peak" for row in rows)
     assert all("ทุก 5 นาที" in row.snmp for row in rows[1:])
 
@@ -56,10 +56,14 @@ def test_custom_schedule_builds_only_user_added_windows_and_round_trips():
     rows = build_daily_timeline(policy, snmp_minutes=5)
     stored = load_schedule_windows(dump_schedule_windows(windows))
 
-    assert schedule_mode_at(time(9, 30), policy) == "ช่วงเปิดงาน"
-    assert schedule_mode_at(time(12, 0), policy) == "Normal"
-    assert any(row.time_range == "09:00–10:00" and row.mode == "ช่วงเปิดงาน" for row in rows)
-    assert any(row.time_range == "16:00–16:30" and row.mode == "ช่วงปิดงาน" for row in rows)
+    # ปลายช่วงเป็นนาทีแรกของรอบถัดไป หน้าจอจึงแสดงนาทีสุดท้ายที่ยังอยู่ในรอบ
+    noon = datetime(2026, 1, 5, 12)
+    assert schedule_mode_at(noon.replace(hour=9, minute=30), policy) == "ช่วงเปิดงาน"
+    assert schedule_mode_at(noon, policy) == "Normal"
+    assert policy.snmp_interval_at(noon, timedelta(minutes=5)) is None
+    assert any(row.start_minute <= 720 < row.end_minute and row.snmp == "—" for row in rows[1:])
+    assert any(row.time_range == "09:00–09:59" and row.mode == "ช่วงเปิดงาน" for row in rows)
+    assert any(row.time_range == "16:00–16:29" and row.mode == "ช่วงปิดงาน" for row in rows)
     assert stored == windows
 
 

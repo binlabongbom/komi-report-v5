@@ -17,6 +17,7 @@ from komi_snmp_profiler.connectors import (
     WebConnectionUnsupportedError,
 )
 from komi_snmp_profiler.meter import MeterReader
+from komi_snmp_profiler.models import WebAuthState
 from services import collector_activation
 from services.activity_timeline import record_event
 from services.computer_names import local_computer_name
@@ -26,7 +27,7 @@ from services.live_meter_service import meter_reading_to_report
 from services.observation_time import compare_observation_time, observation_stamp
 from services.parser_mapping import apply_parser_mapping_overrides
 from services.pipeline_log import pipeline_log
-from services.polling import DevicePollState, PollingStateMachine
+from services.polling import DevicePollState, PollDecision, PollingStateMachine
 from services.raw_counter_history import RawCounterHistoryStore
 from services.reconciliation import reconcile_web_counters
 from services.runtime_snapshots import runtime_snapshots
@@ -34,6 +35,7 @@ from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import SubjectDailyCacheStore
 from services.sync_schedule import schedule_policy
 from services.web_observations import WebObservationStore
+from services.web_recovery import AUTH_HOLD, WebRecovery, WebRetryDeferred, fallback_rejection
 
 log = logging.getLogger(__name__)
 
@@ -358,12 +360,30 @@ class BackgroundPollingCoordinator(QObject):
             return not collector_activation.desktop_exclusive_requested
         return scope.active() and scope.matches(device) and scope.matches(current)
 
-    def poll_now(self, slot: int | None = None) -> None:
+    def poll_now(self, slot: int | None = None, *, automatic=False, for_update=False) -> None:
         if not collector_activation.desktop_collection_permitted() or self._stopped or self.is_paused:
             return
+        automatic = automatic or for_update
         for device in self.collectable_devices():
             if slot is None or device.slot == slot:
-                self._submit(device, force_web=True)
+                # การเปิดโปรแกรมและการขอหลักฐานอัปเดตไม่ใช่คำยืนยันให้ลองบัญชีซ้ำ
+                recovery = self._initial_state(device).web_recovery
+                if recovery and not automatic and not recovery.permits(
+                        self.clock(), manual=True, total=device.last_total, periodic=False):
+                    log.info("Manual Web read deferred", extra={"event": "poll_deferred",
+                                                              "operation": "auth_cooldown"})
+                    continue
+                if automatic and recovery and recovery.code in AUTH_HOLD:
+                    log.info("Automatic Web read deferred", extra={"event": "poll_deferred",
+                                                                 "operation": "web_auth_hold"})
+                force = not automatic or recovery is None
+                if for_update and recovery:
+                    state = self.states.get(device.slot)
+                    previous = state.web_recovery if state else None
+                    if previous and (previous.code, previous.after) == (recovery.code, recovery.after):
+                        recovery = previous
+                    force = recovery.verification_due(self.clock(), self.machine.policy)
+                self._submit(device, force_web=force)
 
     @staticmethod
     def _oid_key(slot: int) -> str:
@@ -586,7 +606,8 @@ class BackgroundPollingCoordinator(QObject):
                     report = diagnostic_report(error, stage='POLICY / Meter preparation',
                                                target=device.host, device=device.name)
                     self.repository.update_runtime(slot, status='checking',
-                        checked_at=self.clock().isoformat(timespec='seconds'), error=report)
+                        checked_at=self.clock().isoformat(timespec='seconds'),
+                        error=None if self._initial_state(device).web_recovery else report)
             except Exception:
                 log.exception('Could not record failed meter preparation: slot=%s', slot)
         with self._lock:
@@ -678,6 +699,7 @@ class BackgroundPollingCoordinator(QObject):
                 status="online",
                 checked_at=now.isoformat(timespec="seconds"),
                 total=probe.total,
+                error=None if state.web_recovery and (not probe.serial or probe.serial == device.serial) else "",
                 model=probe.model,
                 serial=probe.serial,
             )
@@ -790,10 +812,10 @@ class BackgroundPollingCoordinator(QObject):
 
         return decision, snmp_error, probe_result
 
-    @staticmethod
-    def _initial_state(device):
+    def _initial_state(self, device):
         # An SNMP total can have been stored before a failed or interrupted Web read.
         return DevicePollState(last_snmp_total=device.last_total,
+                               web_recovery=WebRecovery.restore(device, self.clock(), self.machine.policy.retry_interval),
                                pending_detail=bool(device.last_error) or not device.last_success_at)
 
     def _align_poll_scope(self, device, *, manual=True):
@@ -882,7 +904,6 @@ class BackgroundPollingCoordinator(QObject):
         probe_result = None
         preferred_oid = self._preferred_total_oid(device)
         if prepared is not None and not prepared.job["can_read"]:
-            from services.polling import PollDecision
             decision = PollDecision(True, "waiting", "รับผลจากงานอ่านที่เริ่มก่อน")
         else:
             decision, snmp_error, probe_result = self._snmp_round(device, state, now, preferred_oid)
@@ -899,12 +920,27 @@ class BackgroundPollingCoordinator(QObject):
         if (probe_result is None or collector_activation.desktop_scope is not None) and not self._desktop_scope_matches(device):
             return self._poll_result(device.slot, "poll_skipped_inactive")
 
-        calibration_needed = not preferred_oid and probe_result is not None and state.web_retry_due(now)
+        with self._lock:
+            user_requested = manual_round or device.slot in self._manual_requested
+        recovery = state.web_recovery
+        may_read = True
+        if recovery:
+            window = self.machine.policy.window_at(now)
+            elapsed = now - (recovery.after - self.machine.policy.retry_interval)
+            periodic = bool(window and window.periodic_web and elapsed >= window.web_interval
+                            and self.machine.scheduled_web_due(state, now))
+            may_read = recovery.permits(now, manual=user_requested, total=state.last_snmp_total,
+                                        periodic=periodic or bool(snmp_error))
+        if recovery and (prepared is None or prepared.job["can_read"]):
+            if not may_read:
+                decision = PollDecision(False, decision.status, "พักการอ่าน Web หลังเกิดข้อผิดพลาด")
+            elif recovery.retry and not user_requested and state.web_retry_due(now):
+                decision = PollDecision(True, decision.status, "ลองอ่าน Web อีกครั้งหลังเครือข่ายขัดข้อง")
+        calibration_needed = may_read and not preferred_oid and probe_result is not None and state.web_retry_due(now)
         scheduled_read = not manual_round and (decision.request_web or calibration_needed)
         if prepared is not None and not prepared.job["can_read"]:
             scheduled_read = scheduled_read and self.machine.scheduled_web_due(state, now)
-        with self._lock:
-            force_web = force_web or device.slot in self._manual_requested
+        force_web = user_requested and may_read
         if prepared is not None and prepared.job["can_read"] and not manual_round:
             prepared = self.shared_reads.finish_probe(prepared,
                 request_web=bool(force_web or decision.request_web or calibration_needed),
@@ -939,11 +975,11 @@ class BackgroundPollingCoordinator(QObject):
                     device.slot,
                     status=decision.status,
                     checked_at=now.isoformat(timespec="seconds"),
-                    error=snmp_error,
+                    error=None if recovery else snmp_error,
                 )
                 return False
             # แยกตัวนับคงเดิมออกจากรอบที่ยังรอ Web โดยไม่เทียบข้อความบนหน้าจอ
-            if not state.web_retry_due(now):
+            if not may_read or not state.web_retry_due(now):
                 return self._poll_result(device.slot, "poll_skipped_web_retry")
             if state.pending_detail:
                 return self._poll_result(device.slot, "poll_skipped_web_throttle")
@@ -954,6 +990,8 @@ class BackgroundPollingCoordinator(QObject):
             record_event("web_due", device, at=round_started_at)
         web_received = False
         saving_web = False
+        local_attempt = False
+        local_reading = None
         try:
             with self._lock:
                 self._web_attempted.add(device.slot)
@@ -976,11 +1014,19 @@ class BackgroundPollingCoordinator(QObject):
             read_epoch_id = (epoch["id"] if epoch and
                 epoch["document"]["baseline_event"]["payload"]["serial"] == observed_serial else None)
             def read_printer():
-                return self.reader.read(
+                nonlocal local_attempt, local_reading
+                # ระหว่างรอสมาชิกอาจเปลี่ยนสิทธิ์ให้เครื่องนี้เป็นคนอ่าน ตรวจซ้ำตรงจุดก่อนส่งคำขอ
+                if not may_read:
+                    raise WebRetryDeferred()
+                if self._stopped or self.is_paused or not self._desktop_scope_matches(device):
+                    raise WebRetryDeferred()
+                local_attempt = True
+                local_reading = self.reader.read(
                     device.host,
                     model=(probe_result.model if probe_result is not None else "") or device.model,
                     serial=(probe_result.serial if probe_result is not None else "") or "",
                 ) if isinstance(self.reader, MeterReader) else self.reader.read(device.host)
+                return local_reading
             shared_result = None
             if self.shared_reads is not None:
                 import uuid
@@ -1258,23 +1304,44 @@ class BackgroundPollingCoordinator(QObject):
             success_at = saved_success or observation_stamp(now)
             accepted_at = datetime.fromisoformat(success_at.replace('Z', '+00:00')).astimezone(now.tzinfo)
             self.machine.web_success(state, accepted_at, scheduled=scheduled_read, scheduled_at=round_started_at)
+            # ข้อมูลจากสมาชิกหรือการเล่นงานเดิมซ้ำใช้ทำรายงานได้ แต่ไม่ยืนยันสิทธิ์ Web ของคอมนี้
+            warning = None if recovery else ""
+            if (reading is local_reading and not stale_view and (shared_result is None or shared_result.local)):
+                if reading.auth_state == WebAuthState.PUBLIC_FALLBACK:
+                    rejection = fallback_rejection(reading.warnings)
+                    if rejection:
+                        warning = rejection.report(stage="WEB / Meter", target=device.host,
+                                                   device=device.name, at=now.isoformat())
+                        state.web_recovery = WebRecovery.failed(warning, now, self.machine.policy.retry_interval, state)
+                elif (reading.auth_state == WebAuthState.ADMIN or
+                      (reading.auth_state == WebAuthState.PUBLIC and recovery and recovery.code not in AUTH_HOLD)):
+                    warning = ""
             self.repository.update_runtime(
                 device.slot,
                 status="online",
                 checked_at=max(round_started_at, now).isoformat(timespec="seconds"),
                 success_at=success_at,
+                error=warning,
                 total=state.last_snmp_total,
             )
+            if warning == "":
+                state.web_recovery = None
             if shared_result is not None and not shared_result.local:
                 return self._poll_result(device.slot, "peer_read_received", saved=True)
             return True
+        except WebRetryDeferred:
+            return self._poll_result(device.slot, "poll_skipped_web_retry")
         except (WebConnectionSessionBusyError, WebConnectionUnsupportedError) as exc:
             if not self._desktop_scope_matches(device):
                 return False
             record_event("web_error", device, at=self.clock())
             from services.support_diagnostics import diagnostic_report
-            failure_report = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name)
+            now = self.clock()
+            failure_report = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name,
+                                               at=now.isoformat())
             state.next_web_retry_at = now + self.machine.policy.retry_interval
+            if local_attempt:
+                state.web_recovery = WebRecovery.failed(exc, now, self.machine.policy.retry_interval, state)
             status = "checking" if snmp_error else "online"
             action = (
                 "Web Connection session busy"
@@ -1297,7 +1364,7 @@ class BackgroundPollingCoordinator(QObject):
                 device.slot,
                 status=status,
                 checked_at=now.isoformat(timespec="seconds"),
-                error=failure_report,
+                error=None if recovery and state.web_recovery is recovery else failure_report,
             )
             return False
         except Exception as exc:
@@ -1305,9 +1372,13 @@ class BackgroundPollingCoordinator(QObject):
                 return False
             if saving_web or not web_received:
                 record_event("db_error" if saving_web else "web_error", device, at=self.clock())
+            now = self.clock()
             web_decision = self.machine.web_failure(state, now)
             from services.support_diagnostics import diagnostic_report
-            message = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name)
+            message = diagnostic_report(exc, stage='WEB / Meter', target=device.host, device=device.name,
+                                        at=now.isoformat())
+            if local_attempt and local_reading is None and not web_received and not saving_web:
+                state.web_recovery = WebRecovery.failed(exc, now, self.machine.policy.retry_interval, state)
             if snmp_error:
                 message += '\n\n' + snmp_error
             error_state = self.cache.record_error(device.slot, now.date(), message, at=now)
@@ -1327,6 +1398,6 @@ class BackgroundPollingCoordinator(QObject):
                 device.slot,
                 status=web_decision.status,
                 checked_at=now.isoformat(timespec="seconds"),
-                error=message,
+                error=None if recovery and state.web_recovery is recovery else message,
             )
             return False
