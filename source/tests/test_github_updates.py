@@ -23,13 +23,13 @@ def published(version, payload=b"test only"):
 
 
 def test_selects_highest_stable_compatible_release():
-    rows = [published("5.3.3"), published("5.3.12"), published("5.2.99"), published("5.4.1"),
-            dict(published("5.3.13"), draft=True), dict(published("5.3.14"), prerelease=True)]
-    assert gh.latest_installer(rows).version == "5.3.12"
-    assert gh.latest_installer(rows, "5.3.12") is None
+    rows = [published("5.3.3"), published("5.3.13"), published("5.2.99"), published("5.4.1"),
+            dict(published("5.3.14"), draft=True), dict(published("5.3.15"), prerelease=True)]
+    assert gh.latest_installer(rows).version == "5.3.13"
+    assert gh.latest_installer(rows, "5.3.13") is None
     with pytest.raises(UpdateBlocked, match="github_installer_missing"):
-        gh.latest_installer([*rows, dict(published("5.3.15"), assets=[])])
-    broken = published("5.3.15")
+        gh.latest_installer([*rows, dict(published("5.3.16"), assets=[])])
+    broken = published("5.3.16")
     broken["assets"][0]["digest"] = None
     with pytest.raises(UpdateBlocked, match="github_invalid_release"):
         gh.latest_installer([broken])
@@ -53,7 +53,7 @@ def test_all_pages_and_untrusted_redirect(monkeypatch):
 
 def test_release_signature_is_read_only_from_a_complete_release_line():
     signature = "abcd" * 128
-    entry = published("5.3.15")
+    entry = published("5.3.16")
     entry["body"] = f"Release notes\r\nKOMI-SHA256-RSA: {signature}\r\n"
     assert gh.latest_installer([entry]).signature == signature
     entry["body"] = f"KOMI-SHA256-RSA: {signature}x"
