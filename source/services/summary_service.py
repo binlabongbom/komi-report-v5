@@ -18,6 +18,7 @@ from services.device_config import DeviceConfigRepository
 from services.monthly_history import load_usage_history
 from services.reader_status import newest_time
 from services.report_scope import report_slots
+from services.report_snapshot import report_sync_times
 from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import load_subject_history
 from services.usage import _identity, _source_identity, current_device_identity, latest_counters, pinned_counter_keys
@@ -577,9 +578,8 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
     device_summaries = []
     db_path = get_db_path()
     cache_store = DailyCacheStore()
-    for device in configured_by_slot.values():
-        if not device.enabled:
-            continue
+    enabled = [device for device in configured_by_slot.values() if device.enabled]
+    for device, sync_at in zip(enabled, report_sync_times(enabled), strict=True):
         selected_readings = latest_counters(device.slot) if pinned else {}
         slot_records = records_by_slot.get(device.slot, [])
         confirmed_total = sum(record.total for record in slot_records)
@@ -626,7 +626,7 @@ def _build_v5_overview_summary(filter_key: str, *, now: datetime) -> dict:
                 "toner": {key: toner.get(key) for key in ("C", "Y", "M", "K")},
                 "status": _runtime_status(device, now=now, manual_read_at=manual_read_at),
                 "last_checked_at": newest_time((device.last_checked_at, manual_read_at)),
-                "last_success_at": newest_time((device.last_success_at, manual_web_at)),
+                "last_success_at": newest_time((sync_at, manual_web_at)),
                 "last_snmp_read_at": snmp_at,
                 "pinned_readings": {key: selected_readings.get(key) for key in pinned},
                 "snmp_total": snmp_total if type(snmp_total) is int and snmp_total >= 0 else None,

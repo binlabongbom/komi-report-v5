@@ -36,6 +36,7 @@ from services.peer_sync_authorization import (
 from services.polling import PollingPolicy
 from services.pricing import PricingRepository
 from services.report_scope import report_slots
+from services.report_snapshot import report_last_sync
 from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
@@ -1019,7 +1020,7 @@ def report_overview(
         entry["usage"] += report_usage(item)
         entry["needs_review"] = entry["needs_review"] or item.needs_review
 
-    last_sync = max((device.last_success_at for device in devices if device.last_success_at), default=None)
+    last_sync = report_last_sync(devices)
     identities_by_slot: dict[int, set[str]] = defaultdict(set)
     for item in selected_records:
         identities_by_slot[item.device_slot].add(item.device_identity)

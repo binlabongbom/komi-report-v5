@@ -67,10 +67,20 @@ class SnapshotDataCache:
 
 def report_last_sync(devices) -> str | None:
     """เวลาอ่าน Web ล่าสุดของชุดเครื่องในรายงาน รวมข้อมูลที่รับจากสมาชิก"""
+    return newest_time(report_sync_times(devices)) or None
+
+
+def report_sync_times(devices):
+    """เทียบเวลาอ่าน Web แยกตามช่องและเลขเครื่อง โดยอ่านประวัติกลุ่มครั้งเดียว"""
     devices = tuple(devices)
-    times = [getattr(device, "last_success_at", None) for device in devices]
-    times.extend(_shared_read_times(devices))
-    latest = newest_time(times)
+    shared = dict(_shared_read_times(devices))
+    for device in devices:
+        key = (getattr(device, "slot", None), getattr(device, "serial", None))
+        yield _display_sync_time(getattr(device, "last_success_at", None), shared.get(key))
+
+
+def _display_sync_time(local, shared):
+    latest = newest_time((local, shared))
     if not latest:
         return None
     # ตัวแสดงผลอ่านเวลาในข้อความโดยตรง จึงแปลง UTC เป็นเวลาของเครื่องก่อน
@@ -103,7 +113,7 @@ def _shared_read_times(devices):
                 FROM slot_meter_heads h WHERE h.device_slot=?
             """, (device.serial, device.slot)).fetchone()
             if row:
-                yield row[0]
+                yield (device.slot, device.serial), row[0]
 
 
 def load_report_snapshot(
