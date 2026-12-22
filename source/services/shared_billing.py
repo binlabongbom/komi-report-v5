@@ -40,6 +40,10 @@ def _verified_shared_deltas(rows, day):
 
 def capture_shared_meter_charge(conn, slot: int, day: date, state: dict) -> dict | None:
     rows = load_shared_counter_days(conn, [slot], start=day, end=day, kind="device")
+    return price_verified_day(conn, slot, day, state, rows)
+
+
+def price_verified_day(conn, slot, day, state, rows):
     deltas = _verified_shared_deltas(rows, day)
     if deltas is None or rows[0].serial != state.get("device_identity", {}).get("serial"):
         return None
@@ -146,8 +150,11 @@ class SharedBillingService:
             delta = {r.field: int(r.delta) for r in items if r.delta.denominator == 1}
             if not reconcile_web_counters(delta).billing_safe:
                 reasons.add('usage_totals_not_reconciled')
-            charge = (recorded_shared_meter_charge(cache.load(slot, day) or {}, items, day)
-                      if gap_rows is None else None)
+            state = (cache.load(slot, day) or {}) if gap_rows is None else {}
+            charge = recorded_shared_meter_charge(state, items, day)
+            if gap_rows is None and not reasons:
+                from services.group_meter_receipts import resolve
+                charge = resolve(conn, items, day, charge, state)
             price_row = conn.execute('SELECT 1 FROM price_history WHERE device_slot=? AND effective_date<=? LIMIT 1', (slot, day.isoformat())).fetchone()
             if charge is None and (not price_row or policy['pricing_mode'] == 'deferred'):
                 reasons.add('missing_price')

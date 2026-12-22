@@ -37,6 +37,12 @@ def _record_meter_charge(slot: int, day: date, state: dict) -> None:
         state["recorded_meter_charge"] = charge
 
 
+def _notify_group_charge(state):
+    if (state.get("recorded_meter_charge") or {}).get("shared_epoch"):
+        from services.peer_change_events import committed
+        committed(get_db_path())
+
+
 def _counter_reviews_before(slot: int, day: date, identity: dict) -> dict:
     """Carry unresolved reviews even when Web succeeds without an SNMP heartbeat."""
     with _open(commit=False) as conn:
@@ -475,6 +481,7 @@ class DailyCacheStore:
                 if "recorded_meter_charge" not in state:
                     _record_meter_charge(slot, day, state)
                 self._atomic_write(self.path(slot, day), state)
+                _notify_group_charge(state)
                 return state
 
         previous_source = state.get("source")
@@ -611,6 +618,7 @@ class DailyCacheStore:
         # Save the meter and its current cumulative charge in the same replace.
         _record_meter_charge(slot, day, state)
         self._atomic_write(self.path(slot, day), state)
+        _notify_group_charge(state)
         return state
 
     def record_heartbeat(

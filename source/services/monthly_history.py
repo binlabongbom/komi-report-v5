@@ -619,6 +619,7 @@ def load_usage_history(
     # collected locally. It remains explicitly provisional until accounting
     # reconciliation creates an original/reviewed ledger entry. A gap spanning
     # an existing closed day cannot add a second allocation on an empty day.
+    from services.group_meter_receipts import resolve
     from services.shared_billing import recorded_shared_meter_charge
     from services.shared_report_history import load_shared_counter_days
     from services.web_evidence_report import review_labels
@@ -640,7 +641,10 @@ def load_usage_history(
             continue  # An absolute opening meter is a reference, not a usage row.
         first = values[0]
         deltas = {r.field: float(r.delta) for r in values}
-        charge = recorded_shared_meter_charge(cache_store.load(slot, day) or {}, values, day)
+        state = cache_store.load(slot, day) or {}
+        charge = recorded_shared_meter_charge(state, values, day)
+        with _open(commit=False) as conn:
+            charge = resolve(conn, values, day, charge, state)
         if charge is not None:
             add_recorded(slot, day, deltas, (f"serial:{first.serial}", first.metadata["printer_name"], first.serial), charge)
             continue

@@ -11,6 +11,7 @@ import re
 from datetime import UTC, date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from services import group_meter_receipts as receipts
 from services.peer_settings_outbox import _now, _peer
 
 FORMAT = "komi.billing.web-allocation-transfer.v1"
@@ -35,6 +36,9 @@ def decision(preview, *, actor, reason):
 
 
 def validate_document(document):
+    if (isinstance(document, dict) and isinstance(document.get("payload"), dict)
+            and document["payload"].get("format") == receipts.FORMAT):
+        return receipts.validate(document)
     from services.report_detail_amendment import FORMAT as DETAIL_FORMAT
     from services.report_detail_amendment import validate as validate_detail
     if isinstance(document, dict) and isinstance(document.get('payload'), dict) and document['payload'].get('format') == DETAIL_FORMAT:
@@ -107,14 +111,19 @@ class PeerBillingAmendments:
         return conn.execute('SELECT 1 FROM billing_ledger WHERE id=? AND idempotency_key=?',
                             (result['id'], result['key'])).fetchone() is not None
 
+    def _present(self, conn, document, raw):
+        results = json.loads(raw)
+        if document["payload"]["format"] == receipts.FORMAT:
+            return receipts.valid_result(document, results)
+        return all(self._result_present(conn, r) for r in results)
+
     def contains(self, member, document):
         validate_document(document)
         self._allowed(member, document)
         with self.service._connection() as conn:
             saved = conn.execute('SELECT document_json,results_json FROM peer_billing_amendments WHERE amendment_id=?',
                                  (document['id'],)).fetchone()
-            present = bool(saved and saved[0] == _json(document) and all(self._result_present(conn, r)
-                for r in json.loads(saved[1])))
+            present = bool(saved and saved[0] == _json(document) and self._present(conn, document, saved[1]))
             self._allowed(member, document)
         return {'amendment_id': document['id'], 'present': present}
 
@@ -124,10 +133,11 @@ class PeerBillingAmendments:
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 64:
             raise ValueError('Invalid amendment receipt audit cursor')
         with self.service._connection() as conn:
-            rows = conn.execute('''SELECT a.sequence,a.document_json FROM peer_billing_amendments a
+            rows = conn.execute(receipts.OUTBOX + '''SELECT a.sequence,a.document_json FROM outgoing a
                 JOIN peer_billing_deliveries d ON d.amendment_id=a.amendment_id
-                WHERE d.member_id=? AND d.acknowledged_at IS NOT NULL AND a.sequence>?
-                ORDER BY a.sequence LIMIT ?''', (member, after, limit)).fetchall()
+                WHERE d.member_id=:member AND d.acknowledged_at IS NOT NULL AND a.sequence>:after
+                ORDER BY a.sequence LIMIT :limit''',
+                dict(receipt=receipts.FORMAT, member=member, after=after, limit=limit)).fetchall()
         for sequence, encoded in rows:
             document = json.loads(encoded)
             self._allowed(member, document)
@@ -149,12 +159,16 @@ class PeerBillingAmendments:
         validate_document(document)
         self._allowed(member, document)
         payload = document["payload"]
-        with self.service._connection(write=True) as conn:
+        with self.service._connection(write=payload["format"] != receipts.FORMAT) as conn:
             saved = conn.execute("SELECT document_json,results_json FROM peer_billing_amendments WHERE amendment_id=?",
                                  (document["id"],)).fetchone()
             if saved:
-                if saved[0] != _json(document) or any(not self._result_present(conn, r) for r in json.loads(saved[1])):
+                if saved[0] != _json(document) or not self._present(conn, document, saved[1]):
                     raise ValueError("Stored amendment receipt is incomplete")
+            elif payload["format"] == receipts.FORMAT:
+                from database import report_read_database
+                with report_read_database(self.service.path):
+                    receipts.receive(conn, document)
             else:
                 from services.billing_correction_transfer import FORMAT as CORRECTION_FORMAT
                 from services.billing_correction_transfer import apply
@@ -195,9 +209,14 @@ class PeerBillingAmendments:
         _peer(member)
         stamp = _now(now)
         with self.service._connection() as conn:
-            row = conn.execute("""SELECT a.document_json,COALESCE(d.retry_at,0) FROM peer_billing_amendments a
-                LEFT JOIN peer_billing_deliveries d ON d.amendment_id=a.amendment_id AND d.member_id=?
-                WHERE d.acknowledged_at IS NULL ORDER BY a.sequence LIMIT 1""", (member,)).fetchone()
+            row = conn.execute(receipts.OUTBOX + """SELECT a.document_json,COALESCE(d.retry_at,0) FROM outgoing a
+                LEFT JOIN peer_billing_deliveries d ON d.amendment_id=a.amendment_id AND d.member_id=:member
+                WHERE d.acknowledged_at IS NULL AND (json_extract(a.document_json,'$.payload.format')<>:receipt
+                    OR COALESCE(d.retry_at,0)<=:stamp OR :reconnect)
+                ORDER BY json_extract(a.document_json,'$.payload.format')=:receipt,
+                    CASE WHEN json_extract(a.document_json,'$.payload.format')=:receipt THEN COALESCE(d.attempts,0) END,
+                    a.sequence LIMIT 1""",
+                dict(receipt=receipts.FORMAT, member=member, stamp=stamp, reconnect=reconnect)).fetchone()
         if row is None:
             return None
         document = json.loads(row[0])

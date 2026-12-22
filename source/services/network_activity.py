@@ -6,6 +6,8 @@ from time import monotonic
 
 
 def load_network_activity(path, members):
+    from services.group_meter_receipts import FORMAT, OUTBOX
+
     if not isinstance(members, list) or len(members) > 100:
         raise ValueError("Choose at most 100 members per status page")
     if any(not isinstance(member, str) or not member.strip() or len(member) > 256 for member in members):
@@ -37,9 +39,10 @@ def load_network_activity(path, members):
                 WHERE NOT EXISTS(SELECT 1 FROM peer_settings_deliveries d
                     WHERE d.peer_id=? AND d.revision=e.revision AND d.acknowledged_at IS NOT NULL)""",
                 (member,)).fetchone()[0]
-            pending_amendments = conn.execute('''SELECT COUNT(*) FROM peer_billing_amendments a
-                WHERE NOT EXISTS(SELECT 1 FROM peer_billing_deliveries d WHERE d.member_id=?
-                    AND d.amendment_id=a.amendment_id AND d.acknowledged_at IS NOT NULL)''', (member,)).fetchone()[0]
+            pending_amendments = conn.execute(OUTBOX + '''SELECT COUNT(*) FROM outgoing a
+                WHERE NOT EXISTS(SELECT 1 FROM peer_billing_deliveries d WHERE d.member_id=:member
+                    AND d.amendment_id=a.amendment_id AND d.acknowledged_at IS NOT NULL)''',
+                dict(receipt=FORMAT, member=member)).fetchone()[0]
             queues[member] = {"web_pending": outgoing - acknowledged, "settings_pending": bool(pending_settings),
                               "amendments_pending": pending_amendments}
         from services.attribution_status import load_attribution_status

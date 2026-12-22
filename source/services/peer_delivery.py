@@ -57,11 +57,14 @@ class PeerSyncSession(PeerHistorySession):
     while a bounded quantum made progress. Failure in one outgoing queue does
     not block another queue. No local clock wins a settings conflict.
     """
-    def __init__(self, *, authorize_settings, authorize_amendment, boot_id=None, contacts=None, **kwargs):
+    def __init__(self, *, authorize_settings, authorize_amendment, boot_id=None, contacts=None,
+                 receipt_signer=None, **kwargs):
         super().__init__(**kwargs)
         path = self.history.store.path
         self.settings = PeerSettingsTransfer(authorize=authorize_settings, path=path)
         self.amendments = PeerBillingAmendments(authorize=authorize_amendment, path=path)
+        from services.group_meter_receipts import ReceiptPublisher
+        self.receipts = ReceiptPublisher(self.amendments.service, receipt_signer)
         self.web = PeerWebDelivery(authorize=kwargs['authorize_event'], path=path)
         self._reconnect = True
         self._amendment_cursor = None
@@ -187,6 +190,13 @@ class PeerSyncSession(PeerHistorySession):
             raise
         except Exception as error:
             errors.append(('web', self._error(error)))
+        try:
+            check()
+            more |= self.receipts.collect(check, reconnect=reconnect)
+        except CancelledError:
+            raise
+        except Exception as error:
+            errors.append(('meter_receipts', self._error(error)))
         try:
             check()
             if self._amendment_cursor is not None:

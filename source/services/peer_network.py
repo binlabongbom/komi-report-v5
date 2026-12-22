@@ -124,7 +124,7 @@ class PeerNetworkNode:
         result = self.data(member, operation, data)
         if not self.authorize_session(member):
             raise PermissionError('Peer session changed during request')
-        if operation in {'web.receive', 'reader.publish', 'epoch.receive'} and self.on_data is not None:
+        if operation in {'web.receive', 'reader.publish', 'epoch.receive', 'billing.amendment'} and self.on_data is not None:
             try:
                 self.on_data()
             except RuntimeError:
@@ -136,6 +136,7 @@ class PeerNetworkNode:
             raise PermissionError('Cannot attach an unverified or local peer')
         transport = self.client_for(member)
         return PeerSyncSession(member=member, transport=transport, path=self.path,
+            receipt_signer=getattr(self.access, "identity", None),
             boot_id=self.election.boot_id,
             contacts=PeerContactPull(exchange=self.contacts, member=member, transport=transport),
             authorize_session=self.authorize_session, authorize_event=self.authorize_event,
