@@ -4,6 +4,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 from fractions import Fraction
+from itertools import pairwise
 
 from database import _open, report_read_checkpoint
 
@@ -64,7 +65,7 @@ class _CalendarProof:
                 (epoch["id"], origin),
             ))
 
-    def unchanged(self, slot, row, first, last, shared, start, end):
+    def reconcile_day(self, slot, row, first, last, shared, start, end):
         from bisect import bisect_left
 
         from services.roaming_report import DROP, SUBJECT_HOLDS
@@ -81,8 +82,7 @@ class _CalendarProof:
                 or local_day.isoformat() != day or local_day not in (left, right)
                 or right != left + timedelta(days=1)
                 or {left.isoformat(), right.isoformat()} & self.frozen
-                or incomplete or resets or json.loads(resolutions) != []
-                or _number(opening) != _number(closing) or _number(delta) != 0):
+                or incomplete or resets or json.loads(resolutions) != []):
             raise ReportSourceAmbiguity()
         midnight = datetime.combine(local_day, time.min, first.tzinfo)
         a = bisect_left(self.local_times, midnight)
@@ -99,9 +99,16 @@ class _CalendarProof:
             shared = self.extra[left]
         serial = self.epoch["document"]["baseline_event"]["payload"]["serial"]
         points = self.proof.points.get(key, {})
-        value = _number(closing)
+        opening, closing, delta = _number(opening), _number(closing), _number(delta)
         # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
         hold = json.loads(review)
+        # บัญชีที่ติดการทบทวนตั้งแต่วันก่อนอาจพัก delta ไว้ที่ศูนย์
+        # ต้องผ่านเงื่อนไขการคงคำเตือนทั้งสองวันด้านล่างเสมอ
+        increase = closing - opening
+        held = kind == "account" and hold is not None and key in self.proof.drops
+        if (increase < 0 or (delta != increase and not (held and delta == 0))
+                or points.get(first) != opening or points.get(last) != closing):
+            raise ReportSourceAmbiguity()
         chosen = None
         for date_key in (left, right):
             candidates = shared.get((serial, date_key.isoformat(), *key), ())
@@ -109,14 +116,29 @@ class _CalendarProof:
             if len(candidates) != 1 or not times:
                 raise ReportSourceAmbiguity()
             witness = candidates[0]
+            # วันข้างเคียงต้องคงเดิม การเพิ่มต้องมีจุดก่อนและหลังอยู่ใน
+            # วันเดียวกันของทั้งสองปฏิทิน ห้ามยกยอดที่พาดขอบวันเข้ามา
+            low = closing if date_key > local_day else opening
+            high = opening if date_key < local_day else closing
+            # รายการย่อยของบัญชีที่ยังไม่พ้นยอดสูงสุดก่อนรีเซ็ตอาจพักยอด
+            # ไว้ทั้งสองแหล่ง ยอมรับได้เฉพาะศูนย์เดิมและห้ามนำส่วนต่างไปคิดเพิ่ม
+            withheld = (held and date_key == local_day and high > low
+                        and delta == witness.delta == 0
+                        and any(t < self.by_day[left][0] and n >= high for t, n in points.items()))
             # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
             if (witness.epoch_id != self.epoch["id"] or not witness.billing_safe
                     or witness.estimated or witness.gaps or witness.account_window
                     or witness.covered_days != (date_key,) or witness.count != len(times)
                     or _stamp(witness.first_at) != times[0] or _stamp(witness.last_at) != times[-1]
-                    or witness.delta != 0 or witness.opening != value or witness.closing != value
-                    or any(points.get(at) != value for at in times)):
+                    or (witness.delta != high - low and not withheld)
+                    or witness.opening != low or witness.closing != high
+                    or points.get(times[0]) != low or points.get(times[-1]) != high):
                 raise ReportSourceAmbiguity()
+            for t0, t1 in pairwise(times):
+                v0, v1 = points.get(t0), points.get(t1)
+                if (v0 is None or v1 is None or v1 < v0
+                        or (v1 > v0 and not (date_key == local_day and first <= t0 < t1 <= last))):
+                    raise ReportSourceAmbiguity()
             if kind:
                 if (kind != "account" or not identity or not (name or "").strip()
                         or set(witness.issues) - SUBJECT_HOLDS
@@ -232,7 +254,7 @@ def require_comparable_report_sources(slots, start=None, end=None):
                     if any(t.astimezone(zone).date().isoformat() != day for t in (first, last)):
                         if calendar is None:
                             calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
-                        witness = calendar.unchanged(slot, row, first, last, shared, start, end)
+                        witness = calendar.reconcile_day(slot, row, first, last, shared, start, end)
                         if stored_inside:
                             replacements[(slot, *k)] = witness
                         continue

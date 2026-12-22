@@ -48,13 +48,13 @@ def _reading(at, *, total=100, account=5, name="Team", account_path="fixture"):
     return MeterReading(HOST, at.isoformat(), tuple(counters), "fixture", WebAuthState.ADMIN)
 
 
-def _group(day, *, fault=None, prior_hold=False):
+def _group(day, *, fault=None, prior_hold=False, increase_at=None):
     DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", HOST, serial=SERIAL)])
     web = WebObservationStore()
     raw = RawCounterHistoryStore()
     midnight = datetime.combine(day, time.min, THAI)
     baseline = datetime.combine(day - timedelta(days=2), time(8), UTC)
-    initial = _reading(baseline, account=8 if prior_hold else 5)
+    initial = _reading(baseline, account=4 if prior_hold == "recovered" else 8 if prior_hold else 5)
     anchor = web.record(0, initial, at=baseline, serial=SERIAL, printer_name="Office")
     store = SlotEpochStore()
     epoch = store.confirm(
@@ -70,6 +70,11 @@ def _group(day, *, fault=None, prior_hold=False):
     if fault != "resolution":
         raw.update_reading(0, initial, at=baseline.astimezone(THAI))
     if prior_hold:
+        if prior_hold == "recovered":
+            reset_at = baseline + timedelta(hours=1)
+            dropped = _reading(reset_at, account=3)
+            web.record(0, dropped, at=reset_at, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+            raw.update_reading(0, dropped, at=reset_at.astimezone(THAI))
         earlier = baseline + timedelta(hours=2)
         web.record(0, _reading(earlier), at=earlier, serial=SERIAL, printer_name="Office", epoch_id=epoch)
         raw.update_reading(0, _reading(earlier), at=earlier.astimezone(THAI))
@@ -85,16 +90,21 @@ def _group(day, *, fault=None, prior_hold=False):
     for hour in hours:
         at = midnight + timedelta(hours=hour)
         utc = at.astimezone(UTC)
+        step = int(increase_at is not None and hour >= increase_at)
+        counts = {"total": 100 + step, "account": 5 + step}
         if hour in (1, 4, 8, 17):
-            raw.update_reading(0, _reading(at), at=at)
+            raw.update_reading(0, _reading(at, **counts), at=at)
             if fault == "duplicate":
                 raw.update_reading(0, _reading(at, account_path="other"), at=at)
             if (hour, fault) in ((1, "missing-first"), (17, "missing-last")):
                 continue
-            web.record(0, _reading(utc), at=utc, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+            web.record(0, _reading(utc, **counts), at=utc, serial=SERIAL, printer_name="Office", epoch_id=epoch)
             continue
         changes = {"gap": {"account": None}, "reset": {"account": 1}, "rename": {"name": "TEAM"}}
-        reading = _reading(utc, total={0: 99, 18: 101}.get(hour, 100), **(changes.get(fault, {}) if hour == 9 else {}))
+        if hour == 9:
+            counts.update(changes.get(fault, {}))
+        counts["total"] = {0: 99, 18: 101 + step}.get(hour, counts["total"])
+        reading = _reading(utc, **counts)
         payload = dict(
             anchor["payload"],
             format="komi.web.observation.v2",
@@ -192,5 +202,51 @@ def test_constant_thai_day_preserves_account_review_from_an_earlier_reset():
 def test_unproved_thai_day_is_still_blocked(fault):
     day = date(2026, 10, 1)
     _group(day, fault=fault)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+@pytest.mark.parametrize("held", [False, "recovered"])
+def test_proven_increase_after_boundary_only_counts_on_shared_date(held):
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, prior_hold=held, increase_at=15)
+    for start, end in ((previous, previous), (day, day), (previous, day)):
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        for field in (TOTAL, ACCOUNT):
+            matches = [r for r in rows if r.canonical_field == field]
+            assert len(matches) == (end - start).days + 1
+            assert sum(r.delta_value for r in matches) == int(end == day)
+            assert all(r.delta_value == 0 for r in matches if r.record_date == previous)
+            if held and field == ACCOUNT:
+                assert all(r.needs_review for r in matches)
+
+
+def test_below_previous_high_without_conserved_delta_must_not_be_promoted():
+    day = date(2026, 10, 1)
+    _group(day, prior_hold=True, increase_at=15)
+    with database._open(commit=False) as conn:
+        rows = load_shared_counter_days(conn, [0], start=day, end=day, report_only=True)
+        account, = (r for r in rows if r.field == ACCOUNT)
+        assert (account.opening, account.closing, account.delta) == (5, 6, 0)
+    rows = load_raw_counter_history([0], period_start=day, period_end=day)
+    subject, = (r for r in rows if r.canonical_field == ACCOUNT)
+    assert subject.delta_value == 0 and subject.pending_review and subject.needs_review
+    assert (subject.opening_value, subject.closing_value) == (5, 6)
+    assert sum(r.delta_value for r in rows if r.canonical_field == TOTAL) == 1
+
+
+@pytest.mark.parametrize("hour", [3, 7])
+def test_increase_before_or_across_group_midnight_remains_ambiguous(hour):
+    day = date(2026, 10, 1)
+    _group(day, increase_at=hour)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+@pytest.mark.parametrize("fault", ["gap", "reset", "rename", "stale", "incomplete", "duplicate", "after"])
+def test_increase_does_not_hide_a_gap_or_unconfirmed_identity(fault):
+    day = date(2026, 10, 1)
+    _group(day, fault=fault, increase_at=15)
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], day, day)
