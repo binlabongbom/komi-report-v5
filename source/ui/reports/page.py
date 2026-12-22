@@ -63,6 +63,7 @@ from ui.reports.legacy import PageHistory
 from ui.styles import reports as reports_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_GREEN, C_RED, C_TEXT2, F_MD, F_SM, SLOT_COLORS
+from ui.web_read_status import web_error_code, web_warning
 from widgets import FrozenLeftTable, VisibleCheckBox, btn, fnt
 
 
@@ -1882,6 +1883,9 @@ class PageHistoryV5(PageHistory):
                 self._report_printer_status_details[row] = (
                     self._report_printer_status_details.get(row, device_name) + "\n\n" + "\n".join(record.remarks)
                 )
+            if is_current and (warning := web_warning(web_error_code(getattr(device, "last_error", "")))):
+                status += tr(" · ตรวจ Web", " · Check Web")
+                status_tooltip += "\n" + warning
             record_combined_gross = record.gross_cost + record.provisional_gross_cost
             record_combined_net = record.net_cost + record.provisional_net_cost
             record_discount = max(0.0, record_combined_gross - record_combined_net)
@@ -2623,10 +2627,12 @@ class PageHistoryV5(PageHistory):
                     latest_label = f"{parsed_latest:%d/%m/%Y %H:%M} น."
             except (TypeError, ValueError):
                 pass
+            warning = web_warning(web_error_code(getattr(device, "last_error", "")))
             status_parts.append(
                 f"{device.name} · "
                 f"{'Online' if device.connection_status == 'online' else 'คงค่าล่าสุด'} · "
                 f"ค่ามิเตอร์ล่าสุด {latest_label}"
+                + (f" · {warning}" if warning else "")
             )
 
         visible_rows: list[tuple[str, str | None]] = []

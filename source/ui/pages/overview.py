@@ -68,6 +68,7 @@ from ui.styles.tokens import (
     PAGE_OVERVIEW_MARGIN_T,
     SLOT_COLORS,
 )
+from ui.web_read_status import web_error_code, web_warning
 from widgets import btn, fmt_baht, fn, fnt, sec_title, sub_title
 
 
@@ -839,6 +840,11 @@ class PageOverviewV2(QWidget):
             state_text, state_color, fallback_detail = state_labels.get(
                 raw_state, state_labels["pending"]
             )
+            error = web_error_code(device.get("last_error"))
+            if error:
+                state_text += tr(" · ตรวจ Web", " · Check Web")
+                if raw_state == "online":
+                    state_color = pending_text
             name = QLabel(str(device.get("name") or f"เครื่อง {int(device.get('slot', 0)) + 1}"))
             name.setFont(fnt(F_MD, True))
             name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -856,7 +862,12 @@ class PageOverviewV2(QWidget):
             status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             sync_at = device.get("last_success_at")
             snmp_at = device.get("last_snmp_read_at")
-            if sync_at:
+            if error:
+                detail = web_warning(error) + "\n" + (
+                    tr("อ่าน Web สำเร็จล่าสุด {time}", "Last successful Web read {time}").format(time=display_time(sync_at))
+                    if sync_at else tr("ยังไม่มีผลอ่าน Web ที่สำเร็จ", "No successful Web read yet")
+                )
+            elif sync_at:
                 detail = tr("ซิงค์ล่าสุด {time}", "Last sync {time}").format(time=display_time(sync_at))
             elif snmp_at:
                 detail = tr("อ่านสถานะล่าสุด {time}", "Last status read {time}").format(time=display_time(snmp_at))

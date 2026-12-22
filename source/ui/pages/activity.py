@@ -35,6 +35,7 @@ from ui.styles import settings as settings_styles
 from ui.styles import text as text_styles
 from ui.styles.reports import LEGACY_FILTER_INPUTS
 from ui.styles.tokens import C_GREEN, C_RED, C_TEXT2, F_2XL, F_MD, F_SM
+from ui.web_read_status import web_error_code, web_warning
 from widgets import ChevronComboBox, btn, fnt
 
 
@@ -488,8 +489,21 @@ class PagePipelineLog(QWidget):
         interval: timedelta | None,
     ) -> tuple[str, str, str, str, str]:
         latest_success = device.last_success_at or (state or {}).get("last_success")
+
+        def unresolved(event: PipelineEvent) -> bool:
+            if event.device_slot != device.slot or event.status != "error":
+                return False
+            # หลังแก้สิทธิ์สำเร็จให้คงเหตุการณ์เก่าในประวัติเท่านั้น
+            # ไม่ใช้เวลา SNMP หรือผลอ่านที่อาจมาจากสมาชิกอื่นล้างคำเตือนที่ยังอยู่
+            if event.stage == "WEB" and not device.last_error and device.last_success_at and web_error_code(event.value):
+                try:
+                    return datetime.fromisoformat(event.at) >= datetime.fromisoformat(device.last_success_at)
+                except (TypeError, ValueError):
+                    pass
+            return True
+
         error_event = next(
-            (event for event in events if event.device_slot == device.slot and event.status == "error"),
+            (event for event in events if unresolved(event)),
             None,
         )
         review_event = next(
@@ -507,10 +521,10 @@ class PagePipelineLog(QWidget):
             raw_reason = device.last_error or (error_event.value if error_event else "")
             from services.support_diagnostics import diagnose
             diagnostic = diagnose(raw_reason)
-            web_failure = diagnostic.code in {'auth_rejected', 'password_rejected', 'admin_required', 'factory_credentials_rejected', 'session_busy', 'tls_handshake', 'tls_protocol', 'tls_certificate', 'certificate_expired', 'certificate_name', 'certificate_trust', 'certificate_pin', 'endpoint_missing'}
+            web_failure = web_error_code(raw_reason)
             return (
                 "อ่าน Web ไม่สำเร็จ" if web_failure else "เชื่อมต่อไม่ได้",
-                self._plain_error(raw_reason),
+                web_warning(web_failure) if web_failure and diagnostic.code == "operation_failed" else self._plain_error(raw_reason),
                 "#B42318",
                 diagnostic.action,
                 latest_success or "",

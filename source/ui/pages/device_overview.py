@@ -23,6 +23,7 @@ from ui.common_dialogs import AllCountersDialog
 from ui.styles import devices as devices_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_GREEN, C_RED, C_TEXT2, F_2XL, F_MD, F_SM, SLOT_COLORS
+from ui.web_read_status import web_error_code, web_warning
 from widgets import btn, fnt
 
 
@@ -99,7 +100,13 @@ class PageDeviceOverview(QWidget):
             identity = QLabel(f"{device.model or 'Model —'} · {device.serial or 'Serial —'}")
             identity.setStyleSheet(text_styles.label(C_TEXT2))
             layout.addWidget(identity)
-            latest = device.last_success_at or device.last_checked_at or "ยังไม่มีข้อมูล"
+            warning = web_warning(web_error_code(getattr(device, "last_error", "")))
+            if warning:
+                warning_label = QLabel(warning)
+                warning_label.setWordWrap(True)
+                warning_label.setStyleSheet(text_styles.label(C_RED))
+                layout.addWidget(warning_label)
+            latest = device.last_success_at or (None if warning else device.last_checked_at) or "ยังไม่มีข้อมูล"
             last_label = QLabel(f"ข้อมูลล่าสุด: {latest}")
             last_label.setStyleSheet(text_styles.label(C_TEXT2, font_size='11px'))
             layout.addWidget(last_label)

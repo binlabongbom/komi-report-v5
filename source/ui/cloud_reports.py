@@ -76,6 +76,7 @@ from ui.styles.reports import (
     NAVY,
 )
 from ui.usage_table import PrinterUsageTable, UsageTable
+from ui.web_read_status import web_error_code, web_warning
 from widgets import ChevronComboBox, FrozenLeftTable, VisibleCheckBox
 
 TOTAL_CUMULATIVE_PRINT = "Total"
@@ -2417,9 +2418,15 @@ class CloudReportsWidget(QWidget):
         row_details = []
         for row in rows:
             device = row["device"]
+            serial = str(getattr(device, "serial", "") or "").strip()
+            current_key = f"serial:{serial}" if serial else f"slot:{row['slot']}"
+            current = row["key"].casefold() == current_key.casefold() or row["key"] == f"slot:{row['slot']}"
+            warning = web_warning(web_error_code(getattr(device, "last_error", ""))) if current else ""
             status = "ควรตรวจสอบ" if row["review"] else (
                 "Online" if str(getattr(device, "connection_status", "")).casefold() == "online" else "ค่าล่าสุด"
             )
+            if warning:
+                status += tr("\nตรวจ Web", "\nCheck Web")
             table_rows.append(
                 (
                     row["name"],
@@ -2432,7 +2439,7 @@ class CloudReportsWidget(QWidget):
                     _money(row["cost"]) if row.get('cost_available', True) else '—',
                 )
             )
-            row_details.append((row['key'], row['slot'], row['name'], ''))
+            row_details.append((row['key'], row['slot'], row['name'], warning))
         # Usage records are not the device roster: a newly configured printer
         # can have a successful meter reading but no report interval yet.
         # Keep it visible without inventing zero usage or adding to chart totals.
@@ -2450,6 +2457,8 @@ class CloudReportsWidget(QWidget):
                 'ไม่พบรายการยอดใช้งานของเครื่องนี้ในช่วงวันที่เลือก · — หมายถึงยังไม่มีข้อมูลสำหรับรายงาน ไม่ใช่ยอด 0',
                 'No usage entries for this printer in the selected period. — means report data is unavailable, not zero usage.')
             detail += '\n' + tr('สถานะการเชื่อมต่อล่าสุด: ', 'Latest connection status: ') + str(getattr(device, 'connection_status', '—'))
+            if warning := web_warning(web_error_code(getattr(device, "last_error", ""))):
+                detail += "\n" + warning
             table_rows.append((device.name, tr('ไม่มีรายการในช่วงนี้', 'No entries in this period'), *('—',) * 7))
             row_details.append((key, slot, device.name, detail))
         printers_signal_blocker = QSignalBlocker(self.printers_table)

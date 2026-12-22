@@ -1,11 +1,25 @@
 "use client";
 
 import { useMemo } from "react";
-import type { HistoryGranularity, HistoryItem, SettingsData, SyncStatus } from "./dashboard-types";
+import type { Device, HistoryGranularity, HistoryItem, SettingsData, SyncStatus } from "./dashboard-types";
 import { formatDate, type Language, tr, num, money } from "./i18n";
 export { num, money } from "./i18n";
 
 export const slotColors = ["#0879db", "#e38b18", "#e45461"];
+
+export function WebReadWarning({ device, language }: {
+  device: Pick<Device, "status_detail" | "last_success_at">; language: Language;
+}) {
+  // แสดงเฉพาะรหัสสาธารณะจาก API ไม่แสดงข้อความผิดพลาดดิบจากเครื่องพิมพ์
+  const code = /^WEB \/ Meter \[(KOMI-[A-Z]+-[0-9]{3})\]$/.exec(device.status_detail)?.[1];
+  if (!code) return null;
+  const warning = code === "KOMI-AUTH-002"
+    ? tr(language, "Web ปฏิเสธการเข้าสู่ระบบ", "Web sign-in rejected")
+    : tr(language, "อ่าน Web ไม่สำเร็จ", "Web read failed");
+  return <div className="inline-warning">{warning} [{code}]<br/>
+    {tr(language, "อ่าน Web สำเร็จล่าสุด", "Last successful Web read")} · {formatDate(device.last_success_at, language)}
+  </div>;
+}
 
 export function StatusBadge({ status, language = "th" }: { status: string; language?: Language }) {
   const normalized = status.toLowerCase();
@@ -69,7 +83,10 @@ function timelineText(value: string, language: Language) {
 }
 
 function SyncDetails({ sync, language }: { sync: SyncStatus; language: Language }) {
-  return <div className="support-content"><div className="sync-cards">{sync.devices.map(device => <article className="panel sync-card" key={device.slot} style={{"--slot": slotColors[device.slot]} as React.CSSProperties}><div><strong>{device.name}</strong><small>{device.host}</small></div><StatusBadge status={device.status} language={language}/><dl><div><dt>{tr(language, "ตรวจล่าสุด", "Last check")}</dt><dd>{formatDate(device.last_checked_at, language)}</dd></div><div><dt>{tr(language, "รอบถัดไป", "Next check")}</dt><dd>{formatDate(device.next_poll_at, language)}</dd></div><div><dt>{tr(language, "Web snapshot วันนี้", "Web snapshots today")}</dt><dd>{device.sample_count_today}</dd></div><div><dt>{tr(language, "SNMP heartbeat วันนี้", "SNMP heartbeats today")}</dt><dd>{device.heartbeat_count_today}</dd></div></dl></article>)}</div><article className="panel"><div className="panel-head"><div><h2>{tr(language, "ตารางการทำงาน 1 วัน", "Daily collection timeline")}</h2><p>{tr(language, "รายละเอียดสำหรับตรวจสอบเมื่อข้อมูลไม่อัปเดต", "Support detail for diagnosing stale data")}</p></div></div><div className="table-wrap timeline-wrap"><table><thead><tr><th>{tr(language, "เวลา", "Time")}</th><th>{tr(language, "โหมด", "Mode")}</th><th>SNMP</th><th>Web Connection</th><th>RAM / Daily Cache</th><th>Database</th></tr></thead><tbody>{sync.timeline.map((item, index) => <tr key={`${item.time_range}-${index}`}><td><strong>{item.time_range}</strong></td><td>{timelineText(item.mode, language)}</td><td>{timelineText(item.snmp, language)}</td><td>{timelineText(item.web, language)}</td><td>{timelineText(item.ram, language)}</td><td>{timelineText(item.database, language)}<small>{timelineText(item.note, language)}</small></td></tr>)}</tbody></table></div></article></div>;
+return <div className="support-content"><div className="sync-cards">{sync.devices.map(device => <article className="panel sync-card" key={device.slot} style={{"--slot": slotColors[device.slot]} as React.CSSProperties}><div><strong>{device.name}</strong><small>{device.host}</small></div>
+    <StatusBadge status={device.status} language={language}/>
+    <WebReadWarning device={device} language={language}/>
+    <dl><div><dt>{tr(language, "ตรวจล่าสุด", "Last check")}</dt><dd>{formatDate(device.last_checked_at, language)}</dd></div><div><dt>{tr(language, "รอบถัดไป", "Next check")}</dt><dd>{formatDate(device.next_poll_at, language)}</dd></div><div><dt>{tr(language, "Web snapshot วันนี้", "Web snapshots today")}</dt><dd>{device.sample_count_today}</dd></div><div><dt>{tr(language, "SNMP heartbeat วันนี้", "SNMP heartbeats today")}</dt><dd>{device.heartbeat_count_today}</dd></div></dl></article>)}</div><article className="panel"><div className="panel-head"><div><h2>{tr(language, "ตารางการทำงาน 1 วัน", "Daily collection timeline")}</h2><p>{tr(language, "รายละเอียดสำหรับตรวจสอบเมื่อข้อมูลไม่อัปเดต", "Support detail for diagnosing stale data")}</p></div></div><div className="table-wrap timeline-wrap"><table><thead><tr><th>{tr(language, "เวลา", "Time")}</th><th>{tr(language, "โหมด", "Mode")}</th><th>SNMP</th><th>Web Connection</th><th>RAM / Daily Cache</th><th>Database</th></tr></thead><tbody>{sync.timeline.map((item, index) => <tr key={`${item.time_range}-${index}`}><td><strong>{item.time_range}</strong></td><td>{timelineText(item.mode, language)}</td><td>{timelineText(item.snmp, language)}</td><td>{timelineText(item.web, language)}</td><td>{timelineText(item.ram, language)}</td><td>{timelineText(item.database, language)}<small>{timelineText(item.note, language)}</small></td></tr>)}</tbody></table></div></article></div>;
 }
 
 export function SystemView({ settings, sync, failures, loading, onRetry, language }: { settings: SettingsData | null; sync: SyncStatus | null; failures: string[]; loading: boolean; onRetry: () => void; language: Language }) {

@@ -61,6 +61,7 @@ from ui.styles.tokens import (
     F_XS,
     SLOT_COLORS,
 )
+from ui.web_read_status import read_tooltip, web_error_code, web_warning
 from widgets import btn, fnt
 
 
@@ -824,7 +825,7 @@ class PageImportV5(QWidget):
             color = C_STATUS_OFFLINE
             text = tr("ไม่สามารถเชื่อมต่อได้", "Offline")
         checked = tr("ตรวจล่าสุด ", "Last checked ") + display_time(stamp) if stamp else ""
-        return _PulsingStatusIndicator(status, color, "\n".join(filter(None, (text, device.last_error, checked))))
+        return _PulsingStatusIndicator(status, color, "\n".join(filter(None, (text, read_tooltip(device.last_error), checked))))
 
     def _device_card(self, device: DeviceConfig, snapshot: dict, parent: QWidget) -> QFrame:
         card = QFrame(parent)
@@ -904,8 +905,9 @@ class PageImportV5(QWidget):
         layout.addWidget(snmp_note)
         if device.last_error or (not snapshot["manual_checked_at"] and device.connection_status != "online"):
             pending = not device.last_error and device.connection_status in {"pending", "unknown", ""}
+            warning = web_warning(web_error_code(device.last_error))
             read_warning = QLabel(
-                tr("รอตรวจสอบการอ่าน", "Awaiting a reading check") if pending
+                warning if warning else tr("รอตรวจสอบการอ่าน", "Awaiting a reading check") if pending
                 else tr(
                     "การอ่านต้องตรวจสอบ · ดูสถานะการอ่าน",
                     "Reading needs review · See Reading status",
@@ -917,7 +919,7 @@ class PageImportV5(QWidget):
             read_warning.setFont(snmp_note.font())
             color = QColor(C_STATUS_PENDING).darker(195).name() if pending else C_STATUS_OFFLINE
             read_warning.setStyleSheet(text_styles.label(color, background='transparent'))
-            read_warning.setToolTip(device.last_error)
+            read_warning.setToolTip(read_tooltip(device.last_error))
             layout.addWidget(read_warning)
         toner_title = QLabel("ปริมาณหมึก")
         toner_title.setStyleSheet(text_styles.label(C_TEXT2, background='transparent'))

@@ -3,7 +3,7 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Device, DeviceUsage, HistoryItem, Overview, UserItem } from "./dashboard-types";
 import { type Language, tr } from "./i18n";
-import { money, num, Sparkline, StatusBadge } from "./report-views";
+import { money, num, Sparkline, StatusBadge, WebReadWarning } from "./report-views";
 import { buildUserRows } from "../lib/report-user-rows";
 
 function activateRow(event: KeyboardEvent, action: () => void) {
@@ -58,9 +58,12 @@ function MixBars({ values }: { values: { label: string; value: number; tone: str
 }
 
 function ReportStatus({ row, language }: { row: DeviceUsage; language: Language }) {
-  if (row.usage.held_days || row.usage.incomplete_days) return <span className="status review">{tr(language, "ควรตรวจสอบ", "Review")}</span>;
-  if (row.usage.provisional_days) return <span className="status provisional">{tr(language, "ระหว่างวัน", "In progress")}</span>;
-  return <StatusBadge status={row.status} language={language}/>;
+  const status = row.usage.held_days || row.usage.incomplete_days
+    ? <span className="status review">{tr(language, "ควรตรวจสอบ", "Review")}</span>
+    : row.usage.provisional_days
+      ? <span className="status provisional">{tr(language, "ระหว่างวัน", "In progress")}</span>
+      : <StatusBadge status={row.status} language={language}/>;
+  return <>{status}{row.is_current_identity && <WebReadWarning device={row} language={language}/>}</>;
 }
 
 export function CloudOverview({ overview, history, users, loading, language }: { overview: Overview | null; history: HistoryItem[]; users: UserItem[]; loading: boolean; language: Language }) {

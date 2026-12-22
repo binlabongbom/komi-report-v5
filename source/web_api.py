@@ -48,6 +48,7 @@ from services.secondary_setup import (
 from services.subject_history import load_subject_history
 from services.sync_schedule import build_daily_timeline, load_schedule_windows
 from services.usage import current_device_identity
+from ui.web_read_status import web_error_code
 
 log = logging.getLogger(__name__)
 MAX_PAGE_LIMIT = 500
@@ -570,6 +571,9 @@ def _page(items: list[dict], *, limit: int, offset: int) -> dict:
 
 
 def _redact_status_detail(value: str, *, secrets: tuple[str, ...] = ()) -> str:
+    # ส่งเฉพาะรหัสสาธารณะ ไม่ส่งหลักฐานดิบ ชื่อบัญชี หรือตำแหน่งไฟล์ไปยังเบราว์เซอร์
+    if code := web_error_code(value):
+        return f"WEB / Meter [{code}]"
     text = str(value or "")
     for secret in secrets:
         if secret:
