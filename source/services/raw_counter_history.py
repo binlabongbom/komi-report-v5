@@ -452,6 +452,59 @@ def iter_raw_counter_rows(connection, slots, columns, *, period_start=None, peri
         yield row
 
 
+def _missing_gap_notes(conn, slots, start, end, visible, replacements):
+    """เก็บหมายเหตุวันที่ไม่มีตัวอย่าง แม้วันกลับมาอ่านจะมีแถวในเครื่องแล้ว"""
+    from services.report_source_consistency import ReportSourceAmbiguity, require_comparable_report_sources
+    from services.shared_report_history import load_shared_counter_days
+    from services.web_evidence_report import review_labels
+
+    if not slots or not conn.execute("SELECT 1 FROM daily_raw_counter_records LIMIT 1").fetchone():
+        return
+    seen = {(r.device_slot, r.device_serial_snapshot, r.record_date, r.canonical_field,
+             r.subject_type, r.subject_id) for r in visible}
+    later = {}
+    for r in load_shared_counter_days(conn, slots, start=start, end=end, report_only=True):
+        # ห้ามนำยอดจัดสรรหรือค่ามิเตอร์จากแถวที่ถูกกันไว้กลับมารวมอีก
+        if (r.count or r.delta or r.first_at or r.last_at or r.opening is not None or r.closing is not None
+                or r.estimated or r.gaps or r.account_window or not r.remarks or len(r.covered_days) < 2):
+            continue
+        left, resume = r.covered_days[0], r.covered_days[-1]
+        field = (r.field, r.subject_type or "", r.subject_id or "")
+        key = (r.slot, r.serial, r.day, *field)
+        if r.day not in r.covered_days[:-1] or key in seen:
+            continue
+        # เมื่อเลือกเฉพาะวันว่าง ตรวจหลักฐานวันถัดไปด้วยกฎเดิมโดยไม่เพิ่มวันลงรายงาน
+        proof = replacements
+        if end and resume > end:
+            scope = (r.slot, resume)
+            if scope not in later:
+                try:
+                    later[scope] = require_comparable_report_sources([r.slot], resume, resume)
+                except ReportSourceAmbiguity:
+                    later[scope] = None
+            proof = later[scope]
+        peer = (proof or {}).get((r.slot, r.serial, resume.isoformat(), *field))
+        if (not peer or peer.epoch_id != r.epoch_id or not peer.count or peer.covered_days != (resume,)
+                or conn.execute("""SELECT 1 FROM report_archive_days WHERE kind='raw'
+                    AND device_slot=? AND record_date BETWEEN ? AND ?""",
+                    (r.slot, left.isoformat(), resume.isoformat())).fetchone()
+                or conn.execute("""SELECT 1 FROM daily_raw_counter_records
+                    WHERE device_slot=? AND device_serial_snapshot=? AND canonical_field=?
+                    AND subject_type=? AND subject_id=? AND record_date>=? AND record_date<?""",
+                    (r.slot, r.serial, *field, left.isoformat(), resume.isoformat())).fetchone()):
+            continue
+        seen.add(key)
+        yield RawCounterDailyRecord(
+            device_slot=r.slot, record_date=r.day, canonical_field=r.field, label=r.metadata["label"],
+            source_path=r.metadata["source_path"], subject_type=field[1], subject_id=field[2],
+            subject_name=r.metadata["subject_name"] or "", opening_value=None, closing_value=None,
+            delta_value=0.0, reset_count=0, sample_count=0, first_success=None, last_success=None,
+            source_name="shared-web", device_name_snapshot=r.metadata["printer_name"], device_serial_snapshot=r.serial,
+            incomplete=bool(r.issues), pending_review=bool(r.issues),
+            remarks=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
+        )
+
+
 def load_raw_counter_history(
     slots: tuple[int, ...] | list[int] | None = None,
     *,
@@ -507,5 +560,7 @@ def load_raw_counter_history(
     with _open(commit=False) as connection:
         selected_slots = list(slots) if slots is not None else [r[0] for r in connection.execute('SELECT slot FROM devices')]
         shared = raw_records(connection, selected_slots, start=period_start, end=period_end, existing=original)
-    return tuple(sorted((*original, *shared), key=lambda r: (
+        notes = tuple(_missing_gap_notes(connection, selected_slots, period_start, period_end,
+                                         (*original, *shared), replacements))
+    return tuple(sorted((*original, *shared, *notes), key=lambda r: (
         r.record_date, r.device_slot, r.subject_type, r.subject_name, r.canonical_field)))
