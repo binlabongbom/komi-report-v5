@@ -69,7 +69,7 @@ def test_installed_customer_uses_public_feed_and_signed_transaction(stable, monk
     good = stable()
     feed = [
         dict(good, tag_name="v5.3.12-qa.pilot", prerelease=True),
-        dict(good, tag_name="v5.3.11", draft=True),
+        dict(good, tag_name="v5.3.14", draft=True),
         dict(good, tag_name="v5.3.13", prerelease=True),
         dict(good, tag_name="v5.4.0"),
         good,
