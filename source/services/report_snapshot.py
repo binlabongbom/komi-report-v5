@@ -67,13 +67,26 @@ class SnapshotDataCache:
 
 def report_last_sync(devices) -> str | None:
     """เวลาอ่าน Web ล่าสุดของชุดเครื่องในรายงาน รวมข้อมูลที่รับจากสมาชิก"""
+    devices = tuple(devices)
     times = [getattr(device, "last_success_at", None) for device in devices]
+    times.extend(_shared_read_times(devices))
+    latest = newest_time(times)
+    if not latest:
+        return None
+    # ตัวแสดงผลอ่านเวลาในข้อความโดยตรง จึงแปลง UTC เป็นเวลาของเครื่องก่อน
+    stamp = datetime.fromisoformat(latest)
+    return stamp.astimezone().isoformat() if stamp.tzinfo else latest
+
+
+def _shared_read_times(devices):
+    # รายงานย้อนหลังอาจไม่มีเครื่องปัจจุบัน จึงไม่เปิดฐานกลุ่มหากไม่มีเลขเครื่องให้เทียบ
+    identified = [device for device in devices if getattr(device, "serial", None)]
+    if not identified:
+        return
     # เวลาอ่านของเครื่องนี้อาจเก่ากว่าของกลุ่ม ใช้เฉพาะเหตุการณ์ที่เข้ารายงานแล้ว
     # และตรงกับรอบมิเตอร์ปัจจุบัน ไม่ใช้เวลารับข้อมูลหรือเวลาเช็ก SNMP
     with _open(commit=False) as conn:
-        for device in devices:
-            if not getattr(device, "serial", None):
-                continue
+        for device in identified:
             # เริ่มจากหัวรอบก่อน เพื่อไม่ต้องค้นประวัติทั้งฐานบนเครื่องที่ไม่ได้เข้ากลุ่ม
             row = conn.execute("""
                 SELECT (
@@ -90,13 +103,7 @@ def report_last_sync(devices) -> str | None:
                 FROM slot_meter_heads h WHERE h.device_slot=?
             """, (device.serial, device.slot)).fetchone()
             if row:
-                times.append(row[0])
-    latest = newest_time(times)
-    if not latest:
-        return None
-    # ตัวแสดงผลอ่านเวลาในข้อความโดยตรง จึงแปลง UTC เป็นเวลาของเครื่องก่อน
-    stamp = datetime.fromisoformat(latest)
-    return stamp.astimezone().isoformat() if stamp.tzinfo else latest
+                yield row[0]
 
 
 def load_report_snapshot(

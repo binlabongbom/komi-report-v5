@@ -79,6 +79,19 @@ def test_unindexed_peer_and_old_epoch_do_not_advance_header():
     assert report_last_sync(devices) is None
 
 
+def test_no_device_identity_does_not_open_shared_history(monkeypatch):
+    from services import report_snapshot
+
+    def unexpected_open(**kwargs):
+        pytest.fail("ไม่มีหมายเลขเครื่องให้ค้นในประวัติกลุ่ม")
+
+    monkeypatch.setattr(report_snapshot, "_open", unexpected_open)
+    assert report_last_sync(()) is None
+    local = datetime(2026, 9, 18, 17, 8, tzinfo=UTC)
+    device = SimpleNamespace(slot=0, serial="", last_success_at=local.isoformat())
+    assert datetime.fromisoformat(report_last_sync([device])) == local
+
+
 def test_standalone_uses_newest_instant_across_offsets_and_skips_empty_slots():
     devices = [
         SimpleNamespace(slot=0, serial="FIRST", last_success_at="2026-09-19T00:02:00+07:00"),
