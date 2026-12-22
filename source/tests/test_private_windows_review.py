@@ -30,11 +30,12 @@ def history(tmp_path, monkeypatch):
     root = tmp_path / "source-tree"
     root.mkdir()
     git(root, "init", "-q")
-    base = put(root, build.REPORT_PATHS + build.STATUS_PATHS, "original")
-    reviewed = put(root, build.STATUS_PATHS, "reviewed UI")
+    base = put(root, build.REPORT_PATHS + build.STATUS_PATHS + build.SYNC_PATHS, "original")
+    reviewed = put(root, build.STATUS_PATHS + build.SYNC_PATHS, "reviewed UI")
     monkeypatch.setattr(build, "ROOT", root)
     monkeypatch.setattr(build, "PATCH", base)
     monkeypatch.setattr(build, "STATUS_REVIEW", reviewed)
+    monkeypatch.setattr(build, "SYNC_REVIEW", reviewed)
     monkeypatch.setattr(build, "VERSION", "5.3.11")
     monkeypatch.setattr(build, "assert_current_version_alignment", lambda: None)
     return SimpleNamespace(base=base, reviewed=reviewed, root=root, candidate=tmp_path / "candidate")
@@ -44,7 +45,11 @@ def test_approved_baseline_is_exact_and_does_not_replace_original_report_guard()
     assert build.PATCH == "cbc0b67670367a7ef1b780f24375d10d4fe0565b"
     assert build.STATUS_REVIEW == "09f2d6174c3b054d8ecc22c24fd8c8b34fc67ac4"
     assert set(build.STATUS_PATHS) == {
-        "source/ui/cloud_reports.py", "source/web_api.py", "web/app/cloud-report-views.tsx",
+        "source/ui/cloud_reports.py", "web/app/cloud-report-views.tsx",
+    }
+    assert build.SYNC_REVIEW == "cc427e13c39965ead76ce2b7cdb4771029c2d55a"
+    assert set(build.SYNC_PATHS) == {
+        "source/web_api.py", "source/services/report_snapshot.py", "source/services/summary_service.py",
     }
     assert set(build.REPORT_PATHS) == {
         "source/services/shared_report_history.py", "source/services/subject_history.py",
@@ -54,7 +59,7 @@ def test_approved_baseline_is_exact_and_does_not_replace_original_report_guard()
     }
 
 
-@pytest.mark.parametrize("name", build.REPORT_PATHS + build.STATUS_PATHS)
+@pytest.mark.parametrize("name", build.REPORT_PATHS + build.STATUS_PATHS + build.SYNC_PATHS)
 def test_any_changed_protected_file_is_rejected(history, name):
     assert build.identity()["source_commit"] == history.reviewed
     put(history.root, [name], "unreviewed")
@@ -65,7 +70,7 @@ def test_any_changed_protected_file_is_rejected(history, name):
 def test_matching_content_without_review_ancestry_is_rejected(history):
     git(history.root, "checkout", "-q", "--detach", history.base)
     put(history.root, ["unrelated"], "side branch")
-    put(history.root, build.STATUS_PATHS, "reviewed UI")
+    put(history.root, build.STATUS_PATHS + build.SYNC_PATHS, "reviewed UI")
     with pytest.raises(subprocess.CalledProcessError):
         build.identity()
 
@@ -96,3 +101,10 @@ def test_verifier_does_not_relabel_a_previous_build(history):
     (history.candidate / "new-file").write_text("dirty", encoding="utf-8")
     with pytest.raises(RuntimeError, match="clean"):
         build.reviewed_5311_identity(history.candidate)
+
+
+def test_sync_review_cannot_approve_changes_to_other_status_files(history, monkeypatch):
+    changed = put(history.root, [build.STATUS_PATHS[0]], "unreviewed status change")
+    monkeypatch.setattr(build, "SYNC_REVIEW", changed)
+    with pytest.raises(subprocess.CalledProcessError):
+        build.identity()

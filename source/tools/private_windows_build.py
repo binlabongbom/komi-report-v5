@@ -22,8 +22,14 @@ PATCH = "cbc0b67670367a7ef1b780f24375d10d4fe0565b"
 STATUS_REVIEW = "09f2d6174c3b054d8ecc22c24fd8c8b34fc67ac4"
 STATUS_PATHS = (
     "source/ui/cloud_reports.py",
-    "source/web_api.py",
     "web/app/cloud-report-views.tsx",
+)
+# ตรวจเฉพาะการแก้เวลา Web ใน 5.3.14 โดยยังตรึงไฟล์รายงานและหน้าจออื่นที่รุ่นเดิม
+SYNC_REVIEW = "cc427e13c39965ead76ce2b7cdb4771029c2d55a"
+SYNC_PATHS = (
+    "source/web_api.py",
+    "source/services/summary_service.py",
+    "source/services/report_snapshot.py",
 )
 REPORT_PATHS = (
     "source/services/shared_report_history.py",
@@ -58,7 +64,7 @@ def _clean_commit(root):
 
 
 def _check_report_sources(root, commit):
-    for baseline, paths in ((PATCH, REPORT_PATHS), (STATUS_REVIEW, STATUS_PATHS)):
+    for baseline, paths in ((PATCH, REPORT_PATHS), (STATUS_REVIEW, STATUS_PATHS), (SYNC_REVIEW, SYNC_PATHS)):
         subprocess.run(["git", "merge-base", "--is-ancestor", baseline, commit], cwd=root, check=True)
         subprocess.run(
             ["git", "diff", "--exit-code", "--quiet", "--no-ext-diff", "--no-textconv",
@@ -75,6 +81,7 @@ def _identity(root, commit):
         "source_commit": commit,
         "reading_patch": PATCH,
         "status_review": STATUS_REVIEW,
+        "sync_review": SYNC_REVIEW,
         "tag": TAG,
         "release_decision": "HOLD",
         "production_go": False,
