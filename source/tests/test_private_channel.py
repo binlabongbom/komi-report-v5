@@ -384,14 +384,17 @@ def test_enrolled_fast_check(group, monkeypatch, tmp_path):
                                     "abcd"*128, group, "https://fixture.example.org/test", 4102444800)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     w = QWidget()
-    w.polling = Mock(peer_network=Mock() if group=="first" else None, is_paused=False)
+    # ใช้ฐานจำลองจริงเพื่อยืนยันว่าเป็นเครื่องเดี่ยว ไม่ให้ mock หลบการตรวจสมาชิก
+    w.polling = Mock(peer_network=None, is_paused=False)
+    w.polling.peer_network_runtime.state = "not_enrolled"
+    w.polling.collectable_devices.return_value = []
     w.polling.active_slots.return_value = ()
     w.polling.peer_history.busy = False
     w.polling.repository.list.return_value = []
     w._quitting = False
     w._settings_page_with_draft = lambda: None
     w._registration_usage_eligibility = lambda: (True, "")
-    checks = ReleaseChecks(w, load_policy=lambda: None, database_path=lambda: tmp_path / "qa.db")
+    checks = ReleaseChecks(w, load_policy=lambda: None, database_path=database.get_db_path)
     monkeypatch.setattr(checks, "uses_github", lambda: True)
     calls = []
 

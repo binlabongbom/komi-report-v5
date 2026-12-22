@@ -14,9 +14,9 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
-    QMessageBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -28,6 +28,7 @@ from i18n import tr
 from services import github_updates, signed_channel, update_service
 from services.build_edition import is_offline_edition
 from services.rolling_update import Schedule
+from services.update_admission import prepare_update
 from services.update_service import UpdateBlocked, UpdateManager, configured_policy
 from widgets import btn
 
@@ -40,6 +41,8 @@ def failure_message(code):
         'channel_evidence_mismatch': ('ข้อมูลช่องอัปเดตหรือลายเซ็นไม่ถูกต้อง', 'Channel metadata or signature verification failed.'),
         'channel_state_unavailable': ('ตรวจโปรไฟล์ช่องอัปเดตและสิทธิ์เข้าถึงไฟล์', 'Check update enrollment and file access.'),
         'update_not_idle': ('รอให้บันทึกงานและพักการใช้งานก่อนติดตั้ง', 'Waiting for saved work and an idle application.'),
+        'waiting_for_reader': ('รอเครื่องอื่นยืนยันว่าอ่านมิเตอร์แทนได้ โปรแกรมจะตรวจอีกครั้งอัตโนมัติ',
+                               'Waiting for a confirmed reader. The update will retry automatically.'),
         'github_unavailable': ('ติดต่อช่องอัปเดตไม่สำเร็จ ลองตรวจอีกครั้งเมื่อเชื่อมต่อได้', 'Could not reach the update channel. Check again when connected.'),
         'github_access_limited': ('GitHub จำกัดการเข้าถึงชั่วคราว ลองตรวจภายหลัง', 'GitHub limited this request. Try again later.'),
         'github_installer_missing': ('พบรุ่นใหม่ แต่ผู้เผยแพร่ยังไม่ได้แนบตัวติดตั้ง Windows x64', 'A new release is published without its Windows x64 installer.'),
@@ -155,7 +158,13 @@ class ReleaseChecks(QObject):
         if (self.cancel_github.is_set() or polling.active_slots() or polling.is_paused
                 or polling.peer_history.busy):
             raise UpdateBlocked("update_not_idle")
+        def idle():
+            return not (self.cancel_github.is_set() or polling.active_slots()
+                        or polling.is_paused or polling.peer_history.busy)
+
+        self._ticket = prepare_update(polling, self.database_path(), installer.version, idle)
         self._checked_candidate = installer
+        return self._ticket.release
 
     def _install(self, path, installer, folder):
         window = self.parent()
@@ -166,7 +175,9 @@ class ReleaseChecks(QObject):
             raise UpdateBlocked("update_not_idle")
         if self._checked_candidate is not installer:
             raise UpdateBlocked("channel_evidence_mismatch")
-        request = dict(path=path, folder=folder, done=Event(), lock=Lock(),
+        # สำรองฐานเรียบร้อยแล้ว ต้องทวนสิทธิ์ก่อนให้ Windows เปิดตัวติดตั้ง
+        self._ticket.revalidate()
+        request = dict(path=path, folder=folder, done=Event(), lock=Lock(), ticket=self._ticket,
                        deadline=monotonic()+8, launched=False, expired=False)
         self.install_requested.emit(request)
         request["done"].wait(9)
@@ -186,6 +197,8 @@ class ReleaseChecks(QObject):
                 if (window._quitting or window.isActiveWindow() or window._settings_page_with_draft() is not None
                     or QApplication.activeModalWidget() or polling.is_paused or polling.active_slots()
                     or polling.peer_history.busy or not window._registration_usage_eligibility()[0]):
+                    return
+                if request["ticket"] is not self._ticket or not self._ticket.valid():
                     return
                 subprocess.Popen([str(request["path"]), "/VERYSILENT", "/NORESTART", "/NOCLOSEAPPLICATIONS",
                                   "/KOMI_ROLLING=1"], cwd=str(request["folder"]), close_fds=True)
@@ -238,8 +251,7 @@ class ReleaseChecks(QObject):
                                        and not QApplication.activeModalWidget())
             options = {"auto_install": self._install, "preflight": self._preflight} if automatic and hasattr(self.parent(), "polling") else {}
             if getattr(sys, "frozen", False):
-                # The installed app requires its signed channel profile. Manual
-                # checks use the same rolling safety gates.
+                # ทุกช่องทางต้องใช้ข้อมูลรุ่นที่ลงนาม ทั้งการตรวจเองและแบบอัตโนมัติ
                 options.update(enrolled=True)
             self.work = _Work(lambda: github_updates.check(
                 database, automatic=automatic, cancelled=self.cancel_github.is_set, **options))
@@ -408,7 +420,8 @@ class UpdatePanel(QWidget):
         self.automatic.clicked.connect(self.checks.set_enabled)
         self.checks.preference_changed.connect(self.automatic.setChecked)
         layout.addWidget(self.automatic)
-        if sys.platform == "win32" and getattr(sys, "frozen", False) and self.checks.uses_github():
+        if (sys.platform == "win32" and getattr(sys, "frozen", False)
+                and self.checks.uses_github() and signed_channel.BUILD_CHANNEL == "qa"):
             enroll = btn(tr("ลงทะเบียนช่องอัปเดต", "Enroll update channel"), "outline")
             enroll.clicked.connect(self._enroll_channel)
             layout.addWidget(enroll)

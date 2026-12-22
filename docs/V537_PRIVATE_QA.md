@@ -64,7 +64,7 @@ Run from the installed shortcut in a clean, standard Windows account with
 UAC and Defender intact. Test a proxy, offline recovery, clock skew, bad
 metadata and a damaged asset. Check that disabling updates survives restart.
 With updates enabled, allow five minutes or use Check now, then leave the
-app idle. No reader election is required. Active writes, unsaved settings
+app idle. Enrolled groups require a verified reader before Setup. Active writes, unsaved settings
 and modal UI defer installation. Check process identity, absence of elevation,
 backup integrity, Setup exit, restart, installed version, app hash, settings
 and preserved database history. Repeat for .9 without replacing enrollment.
@@ -76,3 +76,32 @@ The Linux fixtures exercise signed metadata, GitHub response selection,
 SQLite backup, replay rejection, download integrity, cancellation and timer
 behavior. They cannot certify Windows trust, file locks, public asset safety,
 silent installation, post-launch readback or live GitHub delivery.
+
+## การทดสอบตั้งแต่ 5.3.9
+
+รุ่น 5.3.8 ที่ติดตั้งอยู่ตัดสินใจเริ่ม Setup ด้วยตัวเอง จึงต้องจัดรอบแรกทีละเครื่อง
+ผ่านตัวเลือกอัปเดตอัตโนมัติในแอปบนเครื่องทดสอบ รักษาผู้อ่านเดิมไว้จนเครื่องสำรอง
+อัปเดตกลับมา ตรวจรุ่น ลายเซ็น สถานะลงทะเบียน ประวัติ และอ่าน Web ได้จริง
+จากนั้นจึงคืนตัวเลือกเดิมบนอีกเครื่อง ห้ามใช้การปิดโปรเซสแทนกลไกอัปเดต
+
+ตั้งแต่ 5.3.9 เครื่องที่มีสมาชิกต้องติดต่อผู้อ่านที่ได้รับสิทธิ์ในกลุ่มเดียวกัน
+ตรวจข้อมูลเครื่องพิมพ์ รอบมิเตอร์ รุ่นการตั้งค่า และผลอ่าน Web ใหม่ภายใน 10 นาที
+ผู้อ่านรับรองเครื่องที่ขอติดตั้งได้ทีละเครื่อง เมื่อสมาชิกที่สามออฟไลน์ยังต้องได้สองเสียง
+รายการสมาชิกต้องตรงกัน หากขาดการเชื่อมต่อหรือเปลี่ยนผู้รับรองระหว่างสำรองฐานให้รอรอบถัดไป
+เครื่องที่ไม่มีสมาชิกอื่นและยืนยันฐานได้อัปเดตเองได้
+
+เมื่อผู้อ่านเดิมต้องอัปเดต ให้ตรวจหลักฐานว่าเครื่องที่รับช่วงใช้รุ่นเป้าหมายแล้ว
+และอ่านได้หลังเปิดโปรแกรมใหม่ ทุกครั้งที่ส่งต่อหน้าที่ต้องได้ผล Web อีกครั้ง
+แม้ยอดคงเดิม การยืนยันก่อนเปิด Setup มีอายุไม่เกิน 60 วินาที
+ผู้รับรองกันสิทธิ์ไว้ 10 นาที หากเปิดใหม่โดยมีเครื่องหมายการจองค้างอยู่
+ให้เริ่มนับเวลารอใหม่จากนาฬิกาเดินหน้าในเครื่อง ห้ามลบเครื่องหมายเพื่อเร่งการติดตั้ง
+หากเครื่องที่รับช่วงดับหลังการยืนยันครั้งสุดท้าย การอ่านอาจสะดุดได้
+
+ตรวจรอบ 5.3.9 ไป 5.3.10 โดยเปิด Auto ทั้งคู่และเทียบเวลารัน Setup กับผล Web
+ที่ระบุต้นทางได้จากทั้งสองเครื่อง ตรวจไฟล์สำรอง สถานะกลุ่ม และใบตอบรับหลังเริ่มใหม่
+การจำลองบน loopback ไม่เพียงพอสำหรับอนุมัติส่งลูกค้า
+
+บิลด์ QA ยังคงใช้โปรไฟล์ลงนาม ส่วนบิลด์ลูกค้าต้องกำหนดช่อง stable ตอนสร้าง
+และให้ผู้เผยแพร่ลงนามข้อมูลรุ่นสำหรับ stable/public บนแท็กปกติ
+ห้ามสลับช่องจากค่าแวดล้อมหรือใช้การอ่านฟีดสาธารณะแทนเมื่อโปรไฟล์ QA มีปัญหา
+ต้องทดสอบบิลด์ลูกค้าแยกด้วย Windows ที่ตรวจลายเซ็นได้ตามนโยบายเดิม

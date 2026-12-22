@@ -25,6 +25,7 @@ class PeerNetworkRuntime(QObject):
     changed = pyqtSignal()
     _prepared = pyqtSignal(object)
     _peer_wake = pyqtSignal(str)
+    _verification_read = pyqtSignal(object, int)
 
     def __init__(self, polling, *, runtime_root=None, membership_loader=None,
                  host=None, port=PEER_PORT, bind_host='0.0.0.0', enabled=None):
@@ -54,6 +55,7 @@ class PeerNetworkRuntime(QObject):
         self._debounce.timeout.connect(self.reload)
         self._prepared.connect(self._install, Qt.ConnectionType.QueuedConnection)
         self._peer_wake.connect(self._peer_reconnected, Qt.ConnectionType.QueuedConnection)
+        self._verification_read.connect(self._read_for_update, Qt.ConnectionType.QueuedConnection)
         polling.activity_changed.connect(self._install_pending, Qt.ConnectionType.QueuedConnection)
 
     def start(self):
@@ -188,6 +190,7 @@ class PeerNetworkRuntime(QObject):
                 node = PeerNetworkNode(access=result['access'], client_for=factory.client,
                     ready=lambda slot: not self.polling._stopped and not self.polling.is_paused,
                     on_wake=self._peer_wake.emit)
+                node.maintenance.request_read = lambda slot: self._verification_read.emit(node, slot)
                 self.polling.bind_peer_network(node, address=(self.bind_host, self.port),
                     context=result['context'], members=result['members'])
             else:
@@ -220,6 +223,14 @@ class PeerNetworkRuntime(QObject):
             self.error = 'authorization' if isinstance(error, PermissionError) else 'transport'
             log.warning('Peer enrollment could not attach (%s)', self.error)
         self.changed.emit()
+
+    def _read_for_update(self, node, slot):
+        # คำขอจากสมาชิกที่ผ่านการตรวจแล้วต้องเข้าคิวปกติ ไม่เรียกเครื่องพิมพ์จากเธรด HTTPS
+        polling = self.polling
+        if (self.state == 'connected' and not self._stopped.is_set()
+                and polling.peer_network is node and not polling.is_paused
+                and not polling.active_slots() and not node.maintenance.departing):
+            polling.poll_now(slot)
 
     def _peer_reconnected(self, member):
         if self._stopped.is_set() or member not in self._sessions:

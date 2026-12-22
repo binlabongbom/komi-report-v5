@@ -386,7 +386,8 @@ def test_start_repairs_pending_daily_ledger_before_scheduler_runs(tmp_path):
     )
 
     coordinator.start()
-    coordinator.stop()
+    # รอให้งานตรวจยอดที่เริ่มตอนเปิดตัวอ่านจบก่อนสลับฐานของการทดสอบถัดไป
+    coordinator.stop(wait=True)
 
     with _open(commit=False) as conn:
         ledger = conn.execute(

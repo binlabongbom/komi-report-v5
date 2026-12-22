@@ -88,6 +88,7 @@ class BackgroundPollingCoordinator(QObject):
         self.active: set[int] = set()
         self._futures: dict[int, Future] = {}
         self._started_at: dict[int, float] = {}
+        self._poll_operations: dict[int, str] = {}
         self._manual_requested: set[int] = set()
         self._web_attempted: set[int] = set()
         self._scheduled_joined: dict[int, datetime] = {}
@@ -560,6 +561,14 @@ class BackgroundPollingCoordinator(QObject):
             future.add_done_callback(lambda item, slot=device.slot: self._finished(slot, item, device))
             self.activity_changed.emit()
 
+    def _poll_result(self, slot: int, operation: str, *, saved: bool = False) -> bool:
+        # หนึ่งช่องมีงานเดียว เก็บเฉพาะรหัสผลลัพธ์จน callback ดึงออกในล็อกเดียวกับ active
+        # คงค่า bool ที่ใช้ตัดสินการบันทึกและการอ่านซ้ำ ไม่ใส่ข้อมูลเครื่องลงใน log
+        with self._lock:
+            if slot in self.active:
+                self._poll_operations[slot] = operation
+        return saved
+
     def _finished(self, slot: int, future: Future, polled_device=None) -> None:
         try:
             saved = bool(future.result())
@@ -594,13 +603,14 @@ class BackgroundPollingCoordinator(QObject):
             self.active.discard(slot)
             self._futures.pop(slot, None)
             started = self._started_at.pop(slot, None)
+            operation = self._poll_operations.pop(slot, None)
         duration_ms = round((monotonic() - started) * 1000) if started is not None else None
         log.info(
             "background device poll finished",
             extra={
                 "event": "poll_finished",
                 "device_slot": slot,
-                "operation": "device_read" if saved else "poll_failed_or_no_reading",
+                "operation": operation or ("device_read" if saved else "poll_failed"),
                 "duration_ms": duration_ms,
             },
         )
@@ -854,7 +864,7 @@ class BackgroundPollingCoordinator(QObject):
         # A future queued before deactivation may start after pause() raced
         # with ThreadPoolExecutor. Do not let it issue its first SNMP/Web read.
         if self.is_paused or not self._desktop_scope_matches(device):
-            return False
+            return self._poll_result(device.slot, "poll_skipped_inactive")
         self._align_poll_scope(device, manual=force_web)
         prepared = None
         if self.shared_reads is not None:
@@ -862,7 +872,7 @@ class BackgroundPollingCoordinator(QObject):
             prepared = self.shared_reads.prepare(device.slot, manual=force_web, probe_only=not force_web, request_id=uuid.uuid4().hex,
                 cancelled=lambda: self._stopped or self.is_paused)
             if prepared is None:
-                return False
+                return self._poll_result(device.slot, "poll_skipped_role")
         now = self.clock()
         manual_round = force_web
         round_started_at = now
@@ -877,7 +887,7 @@ class BackgroundPollingCoordinator(QObject):
         else:
             decision, snmp_error, probe_result = self._snmp_round(device, state, now, preferred_oid)
             if decision is None:
-                return False
+                return self._poll_result(device.slot, "poll_skipped_inactive")
             if probe_result is not None and probe_result.serial and probe_result.serial != device.serial:
                 device = replace(device, serial=probe_result.serial)
                 self._align_poll_scope(device, manual=force_web)
@@ -887,7 +897,7 @@ class BackgroundPollingCoordinator(QObject):
         if collector_activation.desktop_scope is not None and probe_result is None:
             return False
         if (probe_result is None or collector_activation.desktop_scope is not None) and not self._desktop_scope_matches(device):
-            return False
+            return self._poll_result(device.slot, "poll_skipped_inactive")
 
         calibration_needed = not preferred_oid and probe_result is not None and state.web_retry_due(now)
         scheduled_read = not manual_round and (decision.request_web or calibration_needed)
@@ -931,7 +941,13 @@ class BackgroundPollingCoordinator(QObject):
                     checked_at=now.isoformat(timespec="seconds"),
                     error=snmp_error,
                 )
-            return False
+                return False
+            # แยกตัวนับคงเดิมออกจากรอบที่ยังรอ Web โดยไม่เทียบข้อความบนหน้าจอ
+            if not state.web_retry_due(now):
+                return self._poll_result(device.slot, "poll_skipped_web_retry")
+            if state.pending_detail:
+                return self._poll_result(device.slot, "poll_skipped_web_throttle")
+            return self._poll_result(device.slot, "poll_skipped_meter_unchanged")
 
         # On-change schedules only expect Web when the real policy asks for it.
         if scheduled_read and (prepared is None or prepared.job["can_read"]):
@@ -975,12 +991,12 @@ class BackgroundPollingCoordinator(QObject):
                     request_id=uuid.uuid4().hex, read=read_printer, printer_name=device.name, prepared=prepared,
                     cancelled=lambda: self._stopped or self.is_paused)
                 if shared_result is None:
-                    return False
+                    return self._poll_result(device.slot, "poll_skipped_role")
                 reading = shared_result.reading
             else:
                 reading = read_printer()
             if not self._desktop_scope_matches(device):
-                return False
+                return self._poll_result(device.slot, "poll_skipped_inactive")
             # Report the actual Web observation time, including a read that
             # crosses midnight. Scheduling retains its separate round anchor.
             observed_at = datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00"))
@@ -1249,6 +1265,8 @@ class BackgroundPollingCoordinator(QObject):
                 success_at=success_at,
                 total=state.last_snmp_total,
             )
+            if shared_result is not None and not shared_result.local:
+                return self._poll_result(device.slot, "peer_read_received", saved=True)
             return True
         except (WebConnectionSessionBusyError, WebConnectionUnsupportedError) as exc:
             if not self._desktop_scope_matches(device):

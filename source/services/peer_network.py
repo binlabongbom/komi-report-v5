@@ -96,6 +96,8 @@ class PeerNetworkNode:
     def dispatch(self, member, operation, data):
         if not self.authorize_session(member):
             raise PermissionError('Peer session is not authorized')
+        if operation == 'peer.update_proof':
+            return self.maintenance.proof(member, data)
         if operation == 'peer.update_ready':
             return self.maintenance.ready_to_take_over(member, data)
         if operation == 'peer.update_guard':

@@ -1,4 +1,4 @@
-"""Signed enrollment persists across releases. No public fallback."""
+"""Signed GitHub updates. The build selects QA enrollment or public stable."""
 
 import base64
 import hashlib
@@ -20,6 +20,8 @@ from services import github_updates as gh
 from services.update_service import UpdateBlocked, _filename, _version, _write_json
 
 PUBLISHER = "0ced52361edc4289243a3a466c28557e3a531bd92a9d85e5bb1339604d4443b6"
+# กำหนดตอนสร้างบิลด์เท่านั้น ชุดทดสอบที่ไม่มีโปรไฟล์ต้องไม่เปลี่ยนไปรับรุ่นลูกค้า
+BUILD_CHANNEL = "qa"
 SLUG = "[a-z][a-z0-9-]{0,39}"
 LIMIT = 65536
 
@@ -71,6 +73,15 @@ def enrollment(raw, machine, now):
     return doc
 
 
+def _tag_suffix(profile):
+    if BUILD_CHANNEL == "stable":
+        require(profile["channel"] == "stable" and profile["group"] == "public")
+        require(profile["origin"] == f"https://github.com/{gh.REPO}")
+        return ""
+    require(BUILD_CHANNEL == "qa")
+    return f"-{profile['channel']}.{profile['group']}"
+
+
 def select(raw, profile, now, current=APP_VERSION):
     doc = verified(raw, "release", now)
     require(
@@ -99,7 +110,7 @@ def select(raw, profile, now, current=APP_VERSION):
     require(re.fullmatch("[0-9a-f]{40}", doc["commit"]))
     version = require_current_release(doc["version"])
     name = _filename(doc)
-    tag = f"v{version}-{profile['channel']}.{profile['group']}"
+    tag = f"v{version}{_tag_suffix(profile)}"
     url = f"{profile['origin']}/releases/download/{tag}/{name}"
     require(doc["name"] == name and doc["url"] == url)
     require(type(doc["size"]) is int and 0 < doc["size"] <= 4 * 1024**3)
@@ -142,6 +153,7 @@ def profile_path():
 
 
 def onboard(raw):
+    require(BUILD_CHANNEL == "qa")
     profile = enrollment(raw, machine_digest(), time.time())
     path = profile_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -154,25 +166,37 @@ def onboard(raw):
 
 
 def approved():
-    machine = machine_digest()
     path = profile_path()
-    with path.open("rb") as stream:
-        profile = enrollment(stream.read(LIMIT + 1), machine, time.time())
+    if BUILD_CHANNEL == "stable":
+        # เครื่องที่มีโปรไฟล์เดิมหรืออ่านสถานะไม่ได้ ต้องหยุดให้ตรวจสอบก่อนเสมอ
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            profile = dict(channel="stable", group="public", origin=f"https://github.com/{gh.REPO}")
+        else:
+            raise UpdateBlocked("channel_evidence_mismatch")
+    else:
+        require(BUILD_CHANNEL == "qa")
+        with path.open("rb") as stream:
+            profile = enrollment(stream.read(LIMIT + 1), machine_digest(), time.time())
     return discover(gh._releases(), profile, time.time())
 
 
 def discover(rows, profile, now, current=APP_VERSION):
     # Untrusted index fields can only select a packet for verification.
-    suffix = re.escape(f"-{profile['channel']}.{profile['group']}")
-    pattern = re.compile(r"v(5[.]3[.](?:0|[1-9][0-9]{0,3}))" + suffix)
+    suffix = _tag_suffix(profile)
+    prerelease = BUILD_CHANNEL == "qa"
+    pattern = re.compile(r"v(5[.]3[.](?:0|[1-9][0-9]{0,3}))" + re.escape(suffix))
     candidates = {}
     for row in rows:
-        if row.get("draft") is not False or row.get("prerelease") is not True:
+        if row.get("draft") is not False or row.get("prerelease") is not prerelease:
             continue
         match = pattern.fullmatch(row.get("tag_name") or "")
         if not match:
             continue
         version = match[1]
+        if not prerelease and _version(version) <= _version(current):
+            continue
         require(version not in candidates)
         candidates[version] = row
     if not candidates:
