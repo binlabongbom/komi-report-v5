@@ -55,7 +55,7 @@ def test_two_idle_desktops_cannot_both_pass_real_setup_preflight(friday, network
         checks = panel(node, node.path)
         together.wait(5)
         try:
-            release = ReleaseChecks._preflight(checks, SimpleNamespace(version="5.3.10"))
+            release = ReleaseChecks._preflight(checks, SimpleNamespace(version="5.3.11"))
         except UpdateBlocked as error:
             if node.member_id == "B":
                 raise
@@ -90,7 +90,7 @@ def test_standalone_gui_transaction_rechecks_before_launch(tmp_path, monkeypatch
     monkeypatch.setattr(update_panel, "subprocess", SimpleNamespace(Popen=lambda argv, **kw: seen.append(argv)))
     checks.install_requested.disconnect()
     checks.install_requested.connect(checks._launch)
-    item = SimpleNamespace(version="5.3.10")
+    item = SimpleNamespace(version="5.3.11")
     for state in ("preparing", "unavailable", "connected"):
         w.polling.peer_network_runtime.state = state
         with pytest.raises(UpdateBlocked, match="waiting_for_reader"):
@@ -117,12 +117,12 @@ def test_grant_lost_on_crash_clock_or_restart_and_recovers(friday, network, monk
     observe(nodes, friday)
     # ห้ามย้อนกลับไปอัปเดตแบบเครื่องเดี่ยวเมื่อฐานยังมีกลุ่ม
     with pytest.raises(UpdateBlocked):
-        prepare_update(panel(None, a.path).parent().polling, a.path, "5.3.10", lambda: True)
+        prepare_update(panel(None, a.path).parent().polling, a.path, "5.3.11", lambda: True)
     w = panel(b, b.path).parent()
     old = a.maintenance
     clock = [100.]
     old.clock = b.maintenance.clock = lambda: clock[0]
-    ticket = prepare_update(w.polling, b.path, "5.3.10", lambda: True)
+    ticket = prepare_update(w.polling, b.path, "5.3.11", lambda: True)
     ticket.revalidate()
     assert ticket.valid()
     clock[0] = 99.
@@ -137,15 +137,15 @@ def test_grant_lost_on_crash_clock_or_restart_and_recovers(friday, network, monk
         ticket.revalidate()
     ticket.release()
     with pytest.raises(UpdateBlocked):
-        prepare_update(w.polling, b.path, "5.3.10", lambda: True)
+        prepare_update(w.polling, b.path, "5.3.11", lambda: True)
     clock[0] += 601
     # นาฬิกาที่เห็นเวลาอ่านจากอนาคตหรือเกินอายุห้ามอนุมัติ
     for shift in (-1, 601):
         b.maintenance.wall = lambda delta=shift: old.wall() + timedelta(seconds=delta)
         with pytest.raises(UpdateBlocked):
-            prepare_update(w.polling, b.path, "5.3.10", lambda: True)
+            prepare_update(w.polling, b.path, "5.3.11", lambda: True)
     b.maintenance.wall = old.wall
-    second = prepare_update(w.polling, b.path, "5.3.10", lambda: True)
+    second = prepare_update(w.polling, b.path, "5.3.11", lambda: True)
     second.revalidate()
     assert second.valid()
     monkeypatch.setattr(a.election, "boot_id", "c" * 32)
@@ -188,7 +188,7 @@ def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, netw
         c._idle_at_check = True
         c.install_requested.disconnect()
         c.install_requested.connect(c._launch)
-        item = SimpleNamespace(version="5.3.10")
+        item = SimpleNamespace(version="5.3.11")
         def launch(argv, **kwargs):
             assert "/KOMI_ROLLING=1" in argv
             launched.append(node.member_id)
@@ -214,7 +214,7 @@ def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, netw
     b.election.boot_id = "b" * 32
     b.maintenance = Maintenance(b)
     configure(b)
-    b.maintenance.version = "5.3.10"
+    b.maintenance.version = "5.3.11"
     clock[0] = 601
     # เครื่องที่เพิ่งกลับมายังไม่มีหลักฐานหลังเปิดโปรแกรม
     with pytest.raises(UpdateBlocked):

@@ -79,7 +79,7 @@ def cluster(tmp_path, friday, monkeypatch):  # noqa: F811
 
 def reserve(node):
     checks = panel(node, node.path)
-    ReleaseChecks._preflight(checks, SimpleNamespace(version="5.3.10"))
+    ReleaseChecks._preflight(checks, SimpleNamespace(version="5.3.11"))
     return checks._ticket
 
 

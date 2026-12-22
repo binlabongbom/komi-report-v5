@@ -284,14 +284,15 @@ def test_missing_web_success_rollover_repairs_crash_gap_idempotently(tmp_path, m
     assert ledger == ("hold", 0, 0)
 
 
-def test_late_reading_is_rejected_without_inflating_delta(tmp_path):
+@pytest.mark.parametrize("same_second", [False, True])
+def test_late_reading_is_rejected_without_inflating_delta(tmp_path, same_second):
     set_db_path(tmp_path / "late.db")
     init_db()
     DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", "192.0.2.10")])
     cache = DailyCacheStore(tmp_path / "cache")
     first = datetime(2026, 7, 16, 8, 0, tzinfo=UTC)
-    latest = first.replace(hour=10)
-    late = first.replace(hour=9)
+    latest = first.replace(hour=10, microsecond=500001 if same_second else 0)
+    late = latest.replace(microsecond=500000) if same_second else first.replace(hour=9)
 
     cache.update_reading(0, _reading(100, first), at=first)
     cache.update_reading(0, _reading(125, latest), at=latest)
@@ -299,7 +300,8 @@ def test_late_reading_is_rejected_without_inflating_delta(tmp_path):
 
     assert state["latest"]["counter.paper.full_color.a4"] == 125
     assert state["delta"]["counter.paper.full_color.a4"] == 25
-    assert state["last_success"] == latest.isoformat(timespec="seconds")
+    # ต้องคงไมโครวินาทีไว้แม้เป็น .000000 เพื่อแยกจากเวลาของแคชรุ่นเก่าที่ถูกตัดเศษ
+    assert state["last_success"] == latest.isoformat(timespec="microseconds")
     assert state["out_of_order"] is True
     assert state["ordering_issues"][-1]["reason"] == "late_sample"
 

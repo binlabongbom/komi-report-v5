@@ -1,0 +1,196 @@
+"""วันของแคชไทยกับวัน UTC ของกลุ่มต้องมีหลักฐานตรงกันก่อนแสดงยอด"""
+
+import hashlib
+import json
+from datetime import UTC, date, datetime, time, timedelta, timezone
+
+import pytest
+
+import database
+from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
+from services.device_config import DeviceConfig, DeviceConfigRepository
+from services.raw_counter_history import RawCounterHistoryStore, load_raw_counter_history
+from services.report_source_consistency import ReportSourceAmbiguity, require_comparable_report_sources
+from services.shared_report_history import load_shared_counter_days
+from services.slot_epoch_store import SlotEpochStore
+from services.web_observations import WebObservationStore, _json
+
+THAI = timezone(timedelta(hours=7))
+TOTAL = "counter.total.total"
+ACCOUNT = "counter.account.total.total"
+HOST = "192.0.2.11"
+SERIAL = "TEST-UTC"
+
+
+def _reading(at, *, total=100, account=5, name="Team", account_path="fixture"):
+    counts = {
+        TOTAL: total,
+        "counter.print.total": total,
+        "counter.copy.total": 0,
+        "counter.print.full_color_total": total,
+        "counter.print.bw_total": 0,
+        "counter.print.full_color.a4": total,
+    }
+    counters = [WebCounterValue(k, k, v, "Meter", "fixture") for k, v in counts.items()]
+    if account is not None:
+        counters.append(
+            WebCounterValue(
+                ACCOUNT,
+                "Total",
+                account,
+                "Account",
+                account_path,
+                subject_type="account",
+                subject_id="1",
+                subject_name=name,
+            )
+        )
+    return MeterReading(HOST, at.isoformat(), tuple(counters), "fixture", WebAuthState.ADMIN)
+
+
+def _group(day, *, fault=None, prior_hold=False):
+    DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", HOST, serial=SERIAL)])
+    web = WebObservationStore()
+    raw = RawCounterHistoryStore()
+    midnight = datetime.combine(day, time.min, THAI)
+    baseline = datetime.combine(day - timedelta(days=2), time(8), UTC)
+    initial = _reading(baseline, account=8 if prior_hold else 5)
+    anchor = web.record(0, initial, at=baseline, serial=SERIAL, printer_name="Office")
+    store = SlotEpochStore()
+    epoch = store.confirm(
+        store.preview(0, anchor["id"], operation="initial", actor="setup_wizard", reason="Reviewed setup")
+    )
+    with database._open() as conn:
+        conn.execute("INSERT INTO lan_peer_group VALUES(1,?)", (json.dumps({"local_installation_id": "pc1"}),))
+        conn.executemany(
+            "INSERT INTO lan_peer_members VALUES(?,?,?,'{}',0)",
+            [("pc1", anchor["payload"]["origin"], "a"), ("pc2", "peer", "b")],
+        )
+    # ถ้าไม่มีประวัติแคชก่อนหน้า โปรแกรมจะใช้ค่าที่ทบทวนในตัวช่วยตั้งค่าเป็นฐาน
+    if fault != "resolution":
+        raw.update_reading(0, initial, at=baseline.astimezone(THAI))
+    if prior_hold:
+        earlier = baseline + timedelta(hours=2)
+        web.record(0, _reading(earlier), at=earlier, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+        raw.update_reading(0, _reading(earlier), at=earlier.astimezone(THAI))
+
+    # แคชไทยมี 4 รอบ ส่วนกลุ่มเห็น 4 และ 11 รอบในสองวัน UTC ที่ติดกัน
+    others = []
+    hours = [1, 2, 3, 4, *range(7, 18)]
+    # ค่าที่เปลี่ยนในวันเดียวกันตาม UTC แต่อยู่นอกช่วงแคชไทย ห้ามถือว่าเป็นวันที่ยอดคงที่
+    if fault == "before":
+        hours.insert(0, 0)
+    if fault == "after":
+        hours.append(18)
+    for hour in hours:
+        at = midnight + timedelta(hours=hour)
+        utc = at.astimezone(UTC)
+        if hour in (1, 4, 8, 17):
+            raw.update_reading(0, _reading(at), at=at)
+            if fault == "duplicate":
+                raw.update_reading(0, _reading(at, account_path="other"), at=at)
+            if (hour, fault) in ((1, "missing-first"), (17, "missing-last")):
+                continue
+            web.record(0, _reading(utc), at=utc, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+            continue
+        changes = {"gap": {"account": None}, "reset": {"account": 1}, "rename": {"name": "TEAM"}}
+        reading = _reading(utc, total={0: 99, 18: 101}.get(hour, 100), **(changes.get(fault, {}) if hour == 9 else {}))
+        payload = dict(
+            anchor["payload"],
+            format="komi.web.observation.v2",
+            meter_epoch_id=epoch,
+            origin="peer",
+            read_id=str(hour),
+            observed_at=utc.isoformat(),
+            reading=json.loads(_json(reading.to_dict())),
+        )
+        others.append({"id": hashlib.sha256(_json(payload).encode()).hexdigest(), "payload": payload})
+    for _ in range(2):
+        web.receive(others, expected_slot=0, expected_serial=SERIAL, expected_epoch=epoch)
+
+    with database._open() as conn:
+        mismatch = {
+            "incomplete": ("incomplete", 1),
+            "local-reset": ("reset_count", 1),
+            "stale": ("last_success", (midnight + timedelta(hours=16, minutes=59)).isoformat()),
+            "opening": ("opening_value", 4),
+            "closing": ("closing_value", 6),
+            "delta": ("delta_value", 1),
+            "identity": ("subject_id", "2"),
+            "name": ("subject_name", "TEAM"),
+            "pending-empty": ("counter_review_json", "{}"),
+            "pending-false": ("counter_review_json", "false"),
+            "invalid-resolutions": ("counter_resolutions_json", "{}"),
+            "wrong-count": ("sample_count", 5),
+        }
+        if fault in mismatch:
+            column, value = mismatch[fault]
+            conn.execute(
+                f"UPDATE daily_raw_counter_records SET {column}=? WHERE canonical_field=? AND record_date=?",
+                (value, ACCOUNT, day.isoformat()),
+            )
+
+
+@pytest.mark.parametrize("day", [date(2026, 9, 17), date(2026, 10, 1)])
+def test_unchanged_thai_day_crossing_utc_midnight_is_not_double_counted(day):
+    _group(day)
+    previous = day - timedelta(days=1)
+    with database._open(commit=False) as conn:
+        samples = conn.execute(
+            """SELECT sample_count,opening_value,closing_value,delta_value,first_success,last_success
+            FROM daily_raw_counter_records WHERE record_date=? AND canonical_field=?""",
+            (day.isoformat(), TOTAL),
+        ).fetchone()
+        assert samples[:4] == (4, 100, 100, 0)
+        assert [datetime.fromisoformat(s).astimezone(UTC).date() for s in samples[4:]] == [previous, day]
+        shared = load_shared_counter_days(conn, [0], start=previous, end=day, report_only=True)
+        assert {r.day: (r.count, r.closing) for r in shared if r.field == TOTAL} == {previous: (4, 100), day: (11, 100)}
+
+    for start, end in ((day, day), (previous, previous), (previous, day)):
+        require_comparable_report_sources([0], start, end)
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        assert len({(r.record_date, r.canonical_field, r.subject_id) for r in rows}) == len(rows)
+        assert {r.record_date for r in rows if r.canonical_field == TOTAL} == {start, end}
+        assert all(r.delta_value == 0 for r in rows)
+
+
+def test_constant_thai_day_preserves_account_review_from_an_earlier_reset():
+    day = date(2026, 10, 1)
+    _group(day, prior_hold=True)
+    require_comparable_report_sources([0], day, day)
+    records = load_raw_counter_history([0], period_start=day, period_end=day)
+    (account,) = (r for r in records if r.canonical_field == ACCOUNT)
+    assert account.needs_review and account.pending_review and account.delta_value == 0
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing-first",
+        "missing-last",
+        "stale",
+        "pending-empty",
+        "pending-false",
+        "invalid-resolutions",
+        "wrong-count",
+        "gap",
+        "reset",
+        "rename",
+        "local-reset",
+        "incomplete",
+        "opening",
+        "closing",
+        "delta",
+        "identity",
+        "name",
+        "duplicate",
+        "before",
+        "after",
+        "resolution",
+    ],
+)
+def test_unproved_thai_day_is_still_blocked(fault):
+    day = date(2026, 10, 1)
+    _group(day, fault=fault)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)

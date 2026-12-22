@@ -1,6 +1,7 @@
 """Reconcile proven grouped subsets for display only. Refuse ambiguous totals."""
 
 import json
+from collections import defaultdict
 from datetime import datetime, time, timedelta
 from fractions import Fraction
 
@@ -34,6 +35,104 @@ def _number(value):
     if value is None or isinstance(value, bool):
         raise ValueError("Counter value unavailable")
     return Fraction(str(value))
+
+
+def _shared_index(rows):
+    index = {}
+    for row in rows:
+        key = (row.serial, str(row.day), row.field, row.subject_type or "", row.subject_id or "")
+        index.setdefault(key, []).append(row)
+    return index
+
+
+class _CalendarProof:
+    """เทียบวันจากแคชกับปฏิทินกลุ่มด้วยรอบอ่านจริง ไม่ย้ายยอดข้ามวัน"""
+
+    def __init__(self, conn, epoch, origin, proof, zone, frozen):
+        self.conn, self.epoch, self.proof = conn, epoch, proof
+        self.zone, self.frozen = zone, frozen
+        self.by_day = defaultdict(list)
+        self.local_times = []
+        self.extra = {}
+        if proof and origin:
+            for stamp in sorted(proof.neighbors):
+                self.by_day[stamp.astimezone(zone).date()].append(stamp)
+            self.local_times = sorted(_stamp(s) for s, in conn.execute(
+                """SELECT w.observed_at FROM slot_meter_assignments a
+                   JOIN web_observations w ON w.event_id=a.event_id
+                   WHERE a.epoch_id=? AND w.origin_id=? AND w.archive_id IS NULL""",
+                (epoch["id"], origin),
+            ))
+
+    def unchanged(self, slot, row, first, last, shared, start, end):
+        from bisect import bisect_left
+
+        from services.roaming_report import DROP, SUBJECT_HOLDS
+        from services.shared_report_history import load_shared_counter_days
+
+        (day, field, kind, identity, opening, closing, delta, _, _, resets,
+         review, incomplete, resolutions, samples, name) = row
+        key = field, kind, identity
+        local_day = first.date()
+        left, right = first.astimezone(self.zone).date(), last.astimezone(self.zone).date()
+        # รองรับเฉพาะวันเดียวตามเวลาที่บันทึก ซึ่งคร่อมเที่ยงคืนของกลุ่มจริง
+        if (not self.proof or not self.local_times or first > last
+                or first.utcoffset() != last.utcoffset() or last.date() != local_day
+                or local_day.isoformat() != day or local_day not in (left, right)
+                or right != left + timedelta(days=1)
+                or {left.isoformat(), right.isoformat()} & self.frozen
+                or incomplete or resets or json.loads(resolutions) != []
+                or _number(opening) != _number(closing) or _number(delta) != 0):
+            raise ReportSourceAmbiguity()
+        midnight = datetime.combine(local_day, time.min, first.tzinfo)
+        a = bisect_left(self.local_times, midnight)
+        b = bisect_left(self.local_times, midnight + timedelta(days=1))
+        if (samples < 2 or b - a != samples or self.local_times[a] != first
+                or self.local_times[b - 1] != last):
+            raise ReportSourceAmbiguity()
+
+        # วันข้างเคียงนอกตัวกรองใช้พิสูจน์เท่านั้น ไม่เพิ่มช่วงส่งออกหรือคิดยอดซ้ำ
+        if (start and left < start) or (end and right > end):
+            if left not in self.extra:
+                self.extra[left] = _shared_index(load_shared_counter_days(
+                    self.conn, [slot], start=left, end=right, report_only=True))
+            shared = self.extra[left]
+        serial = self.epoch["document"]["baseline_event"]["payload"]["serial"]
+        points = self.proof.points.get(key, {})
+        value = _number(closing)
+        # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
+        hold = json.loads(review)
+        chosen = None
+        for date_key in (left, right):
+            candidates = shared.get((serial, date_key.isoformat(), *key), ())
+            times = self.by_day[date_key]
+            if len(candidates) != 1 or not times:
+                raise ReportSourceAmbiguity()
+            witness = candidates[0]
+            # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
+            if (witness.epoch_id != self.epoch["id"] or not witness.billing_safe
+                    or witness.estimated or witness.gaps or witness.account_window
+                    or witness.covered_days != (date_key,) or witness.count != len(times)
+                    or _stamp(witness.first_at) != times[0] or _stamp(witness.last_at) != times[-1]
+                    or witness.delta != 0 or witness.opening != value or witness.closing != value
+                    or any(points.get(at) != value for at in times)):
+                raise ReportSourceAmbiguity()
+            if kind:
+                if (kind != "account" or not identity or not (name or "").strip()
+                        or set(witness.issues) - SUBJECT_HOLDS
+                        or any(self.proof.account_names.get((identity, at)) != name.strip() for at in times)):
+                    raise ReportSourceAmbiguity()
+                # คงคำเตือนเดิมของบัญชีไว้ ห้ามสรุปว่าได้รับการตรวจแล้ว
+                if hold is not None and (
+                    not isinstance(hold, dict) or key not in self.proof.drops or DROP not in witness.issues
+                    or _stamp(hold["at"]) >= self.by_day[left][0]
+                ):
+                    raise ReportSourceAmbiguity()
+            elif witness.issues or hold is not None or key in self.proof.drops:
+                raise ReportSourceAmbiguity()
+            if date_key == local_day:
+                chosen = witness
+        return chosen
 
 
 def require_comparable_report_sources(slots, start=None, end=None):
@@ -90,7 +189,8 @@ def require_comparable_report_sources(slots, start=None, end=None):
                 local = conn.execute(
                     """SELECT record_date,canonical_field,subject_type,subject_id,
                     opening_value,closing_value,delta_value,first_success,last_success,reset_count,
-                    counter_review_json,incomplete,counter_resolutions_json FROM daily_raw_counter_records WHERE """
+                    counter_review_json,incomplete,counter_resolutions_json,sample_count,subject_name
+                    FROM daily_raw_counter_records WHERE """
                     + " AND ".join(clauses),
                     parameters,
                 ).fetchall()
@@ -102,11 +202,12 @@ def require_comparable_report_sources(slots, start=None, end=None):
                         frozen.update(d for d, in conn.execute(
                             f"SELECT record_date FROM {table} WHERE device_slot=?", (slot,)))
                 shared = None
+                calendar = None
                 seen = set()
                 for index, row in enumerate(local):
                     if index % 256 == 0:
                         report_read_checkpoint()
-                    day, field, kind, identity, opening, closing, delta, first, last, resets, review, incomplete, resolutions = row
+                    day, field, kind, identity, opening, closing, delta, first, last, resets, review, incomplete, resolutions = row[:13]
                     first, last = _stamp(first), _stamp(last)
                     if last < baseline:
                         continue  # Wholly pre-baseline history keeps its existing contract.
@@ -116,24 +217,25 @@ def require_comparable_report_sources(slots, start=None, end=None):
                     time_inside = (lower is None or last >= lower) and (upper is None or first < upper)
                     if not stored_inside and not time_inside:
                         continue
-                    if (
-                        first > last
-                        or first.astimezone(zone).date().isoformat() != day
-                        or last.astimezone(zone).date().isoformat() != day
-                    ):
+                    if first > last:
                         raise ReportSourceAmbiguity()
                     if local_origin is None:
                         raise ReportSourceAmbiguity()  # Multiple durable origins, binding unavailable.
                     if shared is None:
-                        shared = {}
-                        for r in load_shared_counter_days(conn, [slot], start=start, end=end, report_only=True):
-                            k = (r.serial, str(r.day), r.field, r.subject_type or "", r.subject_id or "")
-                            shared.setdefault(k, []).append(r)
+                        shared = _shared_index(load_shared_counter_days(
+                            conn, [slot], start=start, end=end, report_only=True))
                     k = (serial, day, field, kind, identity)
                     if k in seen:
                         # A second local path cannot consume the same shared delta.
                         raise ReportSourceAmbiguity()
                     seen.add(k)
+                    if any(t.astimezone(zone).date().isoformat() != day for t in (first, last)):
+                        if calendar is None:
+                            calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
+                        witness = calendar.unchanged(slot, row, first, last, shared, start, end)
+                        if stored_inside:
+                            replacements[(slot, *k)] = witness
+                        continue
                     candidates = shared.get(k, [])
                     if len(candidates) == 1 and proof and day not in frozen and not incomplete:
                         w = candidates[0]

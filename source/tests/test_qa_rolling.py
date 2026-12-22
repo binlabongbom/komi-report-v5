@@ -89,6 +89,51 @@ def test_same_enrollment_two_releases(signed_lab, tmp_path):
     assert hashlib.sha256(raw).digest() == before
 
 
+def test_539_to_5310_pilot_is_never_a_customer_upgrade(signer, signed_lab, monkeypatch, tmp_path):
+    # ใช้ข้อมูลที่ลงนามชุดเดียวกันทั้งสองช่อง เพื่อทดสอบเลขรุ่นสองหลักและการแยกผู้รับ
+    pin, sign = signer
+    _, release, now = signed_lab
+    origin = f"https://github.com/{q.gh.REPO}"
+    profile = dict(channel="qa", group="pilot", origin=origin)
+    raw = sign(dict(profile, publisher=pin, kind="enrollment", machine="1" * 64))
+
+    def row(version):
+        tag = f"v{version}-qa.pilot"
+        name = q._filename({"version": version})
+        body = release(version, channel="qa", group="pilot", url=f"{origin}/releases/download/{tag}/{name}")
+        asset = dict(
+            name=name, state="uploaded", size=55, digest="sha256:" + hashlib.sha256(version.encode()).hexdigest()
+        )
+        return dict(
+            tag_name=tag, draft=False, prerelease=True, target_commitish="b" * 40, body=body.decode(), assets=[asset]
+        )
+
+    current, target = "5.3.9", "5.3.10"
+    old, new = row(current), row(target)
+    discover = q.discover
+    monkeypatch.setattr(q, "discover", lambda rows, group, ts: discover(rows, group, ts, current))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lab"))
+    monkeypatch.setattr(q, "machine_digest", lambda: "1" * 64)
+    q.onboard(raw)
+    for rows in ([old, new], [new, old]):
+        monkeypatch.setattr(q.gh, "_releases", lambda rows=rows: rows)
+        assert q.approved().version == target
+    assert q.profile_path().read_bytes() == raw
+
+    # จำลองเครื่องลูกค้าใหม่ ยังไม่มีไฟล์โปรไฟล์และต้องไม่ขอรหัสเครื่องหรือส่งข้อมูลล็อกอิน
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "customer"))
+    monkeypatch.setattr(q, "BUILD_CHANNEL", "stable")
+    monkeypatch.setattr(q, "machine_digest", lambda: pytest.fail("unexpected device lookup"))
+    monkeypatch.setattr(q.gh, "build_opener", lambda *_: pytest.fail("unexpected network request"))
+    for row_qa in (new, dict(new, prerelease=False), dict(new, tag_name=f"v{target}")):
+        monkeypatch.setattr(q.gh, "_releases", lambda row_qa=row_qa: [row_qa])
+        assert q.approved() is None
+    monkeypatch.setattr(q.gh, "_releases", lambda: [dict(new, tag_name=f"v{target}", prerelease=False)])
+    with pytest.raises(q.UpdateBlocked, match="channel_evidence_mismatch"):
+        q.approved()
+    assert not q.profile_path().exists()
+
+
 def test_tamper_and_target(signed_lab):
     raw, release, now = signed_lab
     with pytest.raises(q.UpdateBlocked):
@@ -165,7 +210,7 @@ def test_sequential_checks_preserve_seed(signed_lab, tmp_path, monkeypatch):
         return q.discover([row], lab, now, gh.APP_VERSION)
 
     monkeypatch.setattr(q, "approved", approved)
-    for current, target in (("5.3.7", "5.3.8"), ("5.3.8", "5.3.9")):
+    for current, target in (("5.3.7", "5.3.8"), ("5.3.8", "5.3.9"), ("5.3.9", "5.3.10")):
         monkeypatch.setattr(gh, "APP_VERSION", current)
         packet = release(target, size=len(target))
         monkeypatch.setattr(gh, "_open", lambda url, data=target: io.BytesIO(data.encode()))
@@ -174,7 +219,7 @@ def test_sequential_checks_preserve_seed(signed_lab, tmp_path, monkeypatch):
         assert gh.check(db, **options).status == "already_opened"
         monkeypatch.setattr(gh, "APP_VERSION", target)
         assert gh.check(db, **options).status == "current"
-    assert events == ["5.3.8", "5.3.9"]
+    assert events == ["5.3.8", "5.3.9", "5.3.10"]
 
 
 def test_first_enrollment_no_overwrite_or_fallback(signed_lab, tmp_path, monkeypatch):
