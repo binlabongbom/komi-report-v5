@@ -34,7 +34,8 @@ def test_overview_fits_six_metrics_and_switches_detail_panels_on_narrow_windows(
     assert tr("วันนี้", "Today") in page.card_total_usage.lbl_diff.text()
     page._ov_filter = "month"
     page._apply_summary(summary)
-    assert tr("ยังไม่ลงบัญชี", "Unposted") in page.card_total_usage.lbl_diff.text()
+    assert tr("รอตรวจ +1,614", "Pending review +1,614") in page.card_total_usage.lbl_diff.text()
+    assert tr("วันนี้", "Today") not in page.card_total_usage.lbl_diff.text()
 
     def fits(widget):
         return widget.isVisible() and page.rect().contains(widget.mapTo(page, QPoint())) and (
@@ -51,7 +52,8 @@ def test_overview_fits_six_metrics_and_switches_detail_panels_on_narrow_windows(
     assert page.printer_card.geometry().right() < page.trend_card.geometry().left()
     assert page.printer_card.height() == page.trend_card.height()
     assert page.rect().bottom() - page.trend_card.geometry().bottom() == PAGE_OVERVIEW_MARGIN_B
-    assert all(card.height() == 68 for card in page._summary_cards)
+    roomy_heights = [card.height() for card in page._summary_cards]
+    assert min(roomy_heights) >= 68
     wide_chart_height = page.trend_card.height()
     rows = [page.printer_list_layout.itemAt(index).widget()
             for index in range(page.printer_list_layout.count())]
@@ -68,7 +70,8 @@ def test_overview_fits_six_metrics_and_switches_detail_panels_on_narrow_windows(
 
     page.resize(1212, 510)
     app.processEvents()
-    assert all(fits(card) and card.height() == 54 for card in page._summary_cards)
+    assert all(fits(card) and 54 <= card.height() < roomy
+               for card, roomy in zip(page._summary_cards, roomy_heights, strict=True))
     assert fits(page.printer_card) and fits(page.trend_card)
     assert all(reading.isHidden() for reading in readings)
     assert all(fits(bar) for row in rows for bar in row.findChildren(QWidget, "overview_toner_bar"))

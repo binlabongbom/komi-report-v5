@@ -25,7 +25,8 @@ from v5_pages import PageFleetSettings, _TonerLevelBar
     (125, 100.0, "100%"),
 ])
 def test_toner_values_distinguish_missing_data_from_empty_supply(bar_type, value, percentage, displayed):
-    bar = bar_type("C", value, "#009DC4")
+    options = {"height": 32} if bar_type is _OverviewTonerBar else {}
+    bar = bar_type("C", value, "#009DC4", **options)
     assert isinstance(bar, TonerBar)
     assert bar.property("tonerKey") == "C"
     assert bar.property("tonerPercent") == percentage
@@ -33,11 +34,15 @@ def test_toner_values_distinguish_missing_data_from_empty_supply(bar_type, value
 
 
 @pytest.mark.parametrize("bar_type, name, height, minimum, maximum", [
-    (_OverviewTonerBar, "overview_toner_bar", 32, 46, 76),
+    (_OverviewTonerBar, "overview_toner_bar", 32, 52, 16777215),
+    (_OverviewTonerBar, "overview_toner_bar", 24, 52, 16777215),
     (_TonerLevelBar, "toner_level_bar", 20, 42, 16777215),
 ])
 def test_shared_toner_preserves_page_geometry_and_white_corners(bar_type, name, height, minimum, maximum):
-    bar = bar_type("K", 100, "#1F2937")
+    options = {"height": height} if bar_type is _OverviewTonerBar else {}
+    bar = bar_type("K", 100, "#1F2937", **options)
+    if bar_type is _OverviewTonerBar:
+        assert bar.sizeHint().width() == 74
     assert bar.objectName() == name
     assert bar.height() == height
     assert bar.minimumWidth() == minimum

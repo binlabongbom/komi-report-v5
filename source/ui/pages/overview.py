@@ -94,6 +94,34 @@ class _OverviewMetricCard(MetricCard):
         layout.setColumnStretch(0, 1)
 
 
+    def _heading_width(self) -> int:
+        return self.lbl_title.sizeHint().width() + self.layout().horizontalSpacing() + self.lbl_val.sizeHint().width()
+
+    def required_width(self) -> int:
+        # วัดหลังแปลข้อความและเลือกฟอนต์แล้ว รวมกรอบ ระยะขอบ และช่องว่างระหว่างป้าย
+        self.ensurePolished()
+        self.lbl_diff.setWordWrap(False)
+        return max(self._heading_width(), self.lbl_diff.sizeHint().width()) + self._insets() + 2
+
+    def _insets(self) -> int:
+        margins = self.layout().contentsMargins()
+        return margins.left() + margins.right() + 2 * self.frameWidth()
+
+    def fit_height(self, width: int, roomy: bool) -> int:
+        # ถ้าจำนวนเงินยาว ให้ย้ายทั้งจำนวนลงบรรทัดใหม่ ไม่หั่นเลขหรือลดขนาดตัวอักษร
+        grid = self.layout()
+        available = max(1, width - self._insets())
+        stacked = self._heading_width() > available
+        if stacked != (grid.getItemPosition(grid.indexOf(self.lbl_val))[0] == 1):
+            grid.addWidget(self.lbl_title, 0, 0, 1, 2 if stacked else 1)
+            grid.addWidget(self.lbl_val, 1 if stacked else 0, 0 if stacked else 1, 1, 2 if stacked else 1)
+            grid.addWidget(self.lbl_diff, 2 if stacked else 1, 0, 1, 2)
+        if self.lbl_diff.sizeHint().width() > available:
+            self.lbl_diff.setWordWrap(True)
+        border = 2 * self.frameWidth()
+        height = grid.heightForWidth(width - border) if grid.hasHeightForWidth() else grid.sizeHint().height()
+        return max(68 if roomy else 54, height + border)
+
     def set_metric(self, value: object, detail: str = "", *, available: bool = True) -> None:
         self.lbl_val.setText(fn(value) if available else "—")
         self._set_detail(detail if available else tr("ไม่มี Counter แยกประเภท", "No counter breakdown"))
@@ -392,8 +420,41 @@ class PageOverviewV2(QWidget):
             self.period_combo.blockSignals(False)
         self.refresh()
 
+    def _layout_metrics(self, width: int, roomy: bool) -> None:
+        grid = self._summary_grid
+        margins = grid.contentsMargins()
+        available = width - PAGE_OVERVIEW_MARGIN_L - PAGE_OVERVIEW_MARGIN_R
+        available -= margins.left() + margins.right() + 2 * self.summary_strip.frameWidth()
+        spacing = grid.horizontalSpacing()
+        size = F_2XL - (3 if roomy else 6) if width >= 900 else F_XL
+        for card in self._summary_cards:
+            card.lbl_title.setFont(fnt(F_LG if roomy else F_MD, True))
+            card.lbl_detail.setFont(fnt(F_SM if roomy else F_XS))
+            card.lbl_val.setFont(fnt(size, True))
+
+        # ยืมพื้นที่จากคอลัมน์ที่มีข้อความสั้นก่อนลดเหลือสองคอลัมน์
+        required = [card.required_width() for card in self._summary_cards]
+        minima = [max(required[i], required[i + 3]) for i in range(3)]
+        columns = 3 if width >= 900 and sum(minima) + 2 * spacing <= available else 2
+        for i in range(3):
+            grid.setColumnMinimumWidth(i, minima[i] if columns == 3 else 0)
+            grid.setColumnStretch(i, int(i < columns))
+        if columns != self._overview_columns:
+            self._overview_columns = columns
+            for i, card in enumerate(self._summary_cards):
+                grid.addWidget(card, *divmod(i, columns))
+
+        for start in range(0, len(required), columns):
+            row = self._summary_cards[start:start + columns]
+            height = max(card.fit_height(minima[i] if columns == 3 else (available - spacing) // 2, roomy)
+                         for i, card in enumerate(row))
+            for card in row:
+                card.setFixedHeight(height)
+        grid.invalidate()
+        self.summary_strip.setFixedHeight(grid.sizeHint().height() + 2 * self.summary_strip.frameWidth())
+
     def _reflow_overview(self, width: int, height: int) -> None:
-        columns = 3 if width >= 900 else 2
+        wide = width >= 900
         compact = height < 560
         self.layout().setContentsMargins(
             PAGE_OVERVIEW_MARGIN_L, 6 if compact else PAGE_OVERVIEW_MARGIN_T,
@@ -402,30 +463,12 @@ class PageOverviewV2(QWidget):
         self.layout().setSpacing(4 if compact else 8)
         inset = 3 if compact else 8
         self.printer_card.layout().setContentsMargins(10, inset, 10, inset)
-        self.view_bar.setMinimumHeight(80 if compact and columns == 2 else 130)
-        columns_changed = columns != self._overview_columns
-        if columns_changed:
-            self._overview_columns = columns
-            for index, card in enumerate(self._summary_cards):
-                row, column = divmod(index, columns)
-                self._summary_grid.addWidget(card, row, column)
-            for column in range(3):
-                self._summary_grid.setColumnStretch(column, int(column < columns))
-        roomy = height >= 680
-        if columns_changed or roomy != self._roomy_overview:
-            self._roomy_overview = roomy
-            wide_value_size = F_2XL - (3 if roomy else 6)
-            for card in self._summary_cards:
-                card.setFixedHeight(68 if roomy else 54)
-                card.lbl_title.setFont(fnt(F_LG if roomy else F_MD, True))
-                card.lbl_detail.setFont(fnt(F_SM if roomy else F_XS))
-                card.lbl_val.setFont(fnt(wide_value_size if columns == 3 else F_XL, True))
+        self.view_bar.setMinimumHeight(80 if compact and not wide else 130)
+        self._layout_metrics(width, height >= 680)
+        if self._roomy_overview != (height >= 680):
+            self._roomy_overview = height >= 680
             for bar in self.printer_list.findChildren(_OverviewTonerBar):
-                bar.setFixedHeight(32 if roomy else 24)
-            self._summary_grid.invalidate()
-            self.summary_strip.setFixedHeight(
-                self._summary_grid.sizeHint().height() + 2 * self.summary_strip.frameWidth()
-            )
+                bar.setFixedHeight(32 if self._roomy_overview else 24)
         action_row = 0 if width >= 670 else 1
         action_position = self._overview_header.indexOf(self._overview_actions)
         if self._overview_header.getItemPosition(action_position)[0] != action_row:
@@ -433,12 +476,12 @@ class PageOverviewV2(QWidget):
                                             2 if action_row == 0 else 0, 1,
                                             1 if action_row == 0 else 2,
                                             Qt.AlignmentFlag.AlignRight)
-        self.overview_tabs.setVisible(columns == 2)
+        self.overview_tabs.setVisible(not wide)
         self._show_printer_readings = width >= 1060 and height >= 680
         self._show_overview_details(self.overview_tabs.currentIndex())
 
     def _show_overview_details(self, index: int) -> None:
-        wide = self._overview_columns == 3
+        wide = self.overview_tabs.isHidden()
         self.printer_card.setVisible(wide or index == 0)
         self.trend_card.setVisible(wide or index == 1)
         for row in self.printer_list.findChildren(_OverviewPrinterRow):
@@ -905,6 +948,7 @@ class PageOverviewV2(QWidget):
         self._refresh_read_action()
         self.lbl_time.setText(datetime.now().strftime("%H:%M:%S"))
         apply_language(self)
+        self._layout_metrics(self.width(), self.height() >= 680)
 
 
 PageOverview = PageOverviewV2
