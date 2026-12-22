@@ -17,6 +17,24 @@ from tools.version_gate import assert_current_version_alignment
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCH = "cbc0b67670367a7ef1b780f24375d10d4fe0565b"
+# จุดอ้างอิงเดิมของยอดรายงานยังมีผลกับทั้ง 8 ไฟล์
+# เปลี่ยนเฉพาะการแสดงคำเตือน Web ที่ตรวจเทียบผลรายงานแล้วใน 5.3.11
+STATUS_REVIEW = "09f2d6174c3b054d8ecc22c24fd8c8b34fc67ac4"
+STATUS_PATHS = (
+    "source/ui/cloud_reports.py",
+    "source/web_api.py",
+    "web/app/cloud-report-views.tsx",
+)
+REPORT_PATHS = (
+    "source/services/shared_report_history.py",
+    "source/services/subject_history.py",
+    "source/services/report_models.py",
+    "source/services/report_excel_export.py",
+    "source/services/roaming_report.py",
+    "web/app/dashboard-types.ts",
+    "web/lib/report-user-rows.ts",
+    "source/tests/test_report_reading_gaps.py",
+)
 SIGNER = "0ced52361edc4289243a3a466c28557e3a531bd92a9d85e5bb1339604d4443b6"
 VERSION = require_current_release()
 TAG = f"v{VERSION}-qa.{PATCH[:7]}"
@@ -33,43 +51,60 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def identity():
-    assert_current_version_alignment()
-    commit, state = git_identity(ROOT)
+def _clean_commit(root):
+    commit, state = git_identity(root)
     require(state == "clean" and re.fullmatch("[a-f0-9]{40}", commit), "Need a clean, committed checkout")
-    subprocess.run(["git", "merge-base", "--is-ancestor", PATCH, commit], cwd=ROOT, check=True)
-    subprocess.run(
-        [
-            "git",
-            "diff",
-            "--exit-code",
-            "--quiet",
-            PATCH,
-            commit,
-            "--",
-            "source/services/shared_report_history.py",
-            "source/services/subject_history.py",
-            "source/services/report_models.py",
-            "source/services/report_excel_export.py",
-            "source/services/roaming_report.py",
-            "source/ui/cloud_reports.py",
-            "source/web_api.py",
-            "web/app/cloud-report-views.tsx",
-            "web/app/dashboard-types.ts",
-            "web/lib/report-user-rows.ts",
-            "source/tests/test_report_reading_gaps.py",
-        ],
-        cwd=ROOT,
-        check=True,
-    )
+    return commit
+
+
+def _check_report_sources(root, commit):
+    for baseline, paths in ((PATCH, REPORT_PATHS), (STATUS_REVIEW, STATUS_PATHS)):
+        subprocess.run(["git", "merge-base", "--is-ancestor", baseline, commit], cwd=root, check=True)
+        subprocess.run(
+            ["git", "diff", "--exit-code", "--quiet", "--no-ext-diff", "--no-textconv",
+             baseline, commit, "--", *paths],
+            cwd=root,
+            check=True,
+        )
+
+
+def _identity(root, commit):
+    _check_report_sources(root, commit)
     return {
         "version": VERSION,
         "source_commit": commit,
         "reading_patch": PATCH,
+        "status_review": STATUS_REVIEW,
         "tag": TAG,
         "release_decision": "HOLD",
         "production_go": False,
     }
+
+
+def identity():
+    assert_current_version_alignment()
+    return _identity(ROOT, _clean_commit(ROOT))
+
+
+def reviewed_5311_identity(candidate: Path):
+    """ตรวจบิลด์เดิมที่สร้างก่อนเพิ่มตัวตรวจ โดยแยก SHA แอปและเครื่องมือตรวจอย่างชัดเจน"""
+    tools = identity()
+    candidate = candidate.resolve(strict=True)
+    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=candidate, text=True).strip()
+    require(Path(top).resolve(strict=True) == candidate, "Expected checkout root")
+    commit = _clean_commit(candidate)
+    require(VERSION == "5.3.11" and commit == STATUS_REVIEW, "Unexpected 5.3.11 build source")
+    # ไฟล์ทั้งหมดที่ใช้สร้างโปรแกรมต้องตรงกัน รวมทั้งเลขรุ่นและสคริปต์ลงนาม
+    changed = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", commit, tools["source_commit"]],
+        cwd=ROOT,
+    )
+    require(set(changed.split(b"\0")) == {
+        b"source/tools/private_windows_build.py",
+        b"source/tests/test_private_windows_review.py",
+        b"",
+    }, "Review checkout must differ only in its verifier and tests")
+    return dict(_identity(candidate, commit), verifier_commit=tools["source_commit"])
 
 
 def verify(root, meta):
