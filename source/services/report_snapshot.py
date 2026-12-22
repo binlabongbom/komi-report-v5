@@ -5,18 +5,19 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from threading import Event, Lock
 from types import MappingProxyType
 from typing import Any
 
-from database import get_db_path, report_read_database
+from database import _open, get_db_path, report_read_database
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfigRepository
 from services.legacy_history_import import load_imported_legacy_history
 from services.legacy_readings import load_latest_readings
 from services.monthly_history import load_usage_history
 from services.raw_counter_history import load_raw_counter_history, load_usage_meter_baselines
+from services.reader_status import newest_time
 from services.report_account_print import print_columns
 from services.report_chart_models import build_report_chart_models
 from services.report_models import build_legacy_raw_tables, build_printer_rows, build_user_rows, cooperate
@@ -62,6 +63,40 @@ class SnapshotDataCache:
             return result
         finally:
             self.lock.release()
+
+
+def report_last_sync(devices) -> str | None:
+    """เวลาอ่าน Web ล่าสุดของชุดเครื่องในรายงาน รวมข้อมูลที่รับจากสมาชิก"""
+    times = [getattr(device, "last_success_at", None) for device in devices]
+    # เวลาอ่านของเครื่องนี้อาจเก่ากว่าของกลุ่ม ใช้เฉพาะเหตุการณ์ที่เข้ารายงานแล้ว
+    # และตรงกับรอบมิเตอร์ปัจจุบัน ไม่ใช้เวลารับข้อมูลหรือเวลาเช็ก SNMP
+    with _open(commit=False) as conn:
+        for device in devices:
+            if not getattr(device, "serial", None):
+                continue
+            # เริ่มจากหัวรอบก่อน เพื่อไม่ต้องค้นประวัติทั้งฐานบนเครื่องที่ไม่ได้เข้ากลุ่ม
+            row = conn.execute("""
+                SELECT (
+                    SELECT w.observed_at
+                    FROM web_observations w INDEXED BY idx_web_observation_instant
+                    WHERE w.device_slot=h.device_slot AND w.device_serial=?
+                      AND EXISTS (
+                          SELECT 1 FROM shared_report_events r
+                          JOIN slot_meter_assignments a USING (epoch_id, event_id)
+                          WHERE r.epoch_id=h.epoch_id AND r.event_id=w.event_id
+                      )
+                    ORDER BY julianday(w.observed_at) DESC, w.event_id DESC LIMIT 1
+                )
+                FROM slot_meter_heads h WHERE h.device_slot=?
+            """, (device.serial, device.slot)).fetchone()
+            if row:
+                times.append(row[0])
+    latest = newest_time(times)
+    if not latest:
+        return None
+    # ตัวแสดงผลอ่านเวลาในข้อความโดยตรง จึงแปลง UTC เป็นเวลาของเครื่องก่อน
+    stamp = datetime.fromisoformat(latest)
+    return stamp.astimezone().isoformat() if stamp.tzinfo else latest
 
 
 def load_report_snapshot(
@@ -184,7 +219,7 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
         models["legacy_unverified"] = legacy_unverified
         models["legacy_raw"] = read("raw_model", lambda: build_legacy_raw_tables(raw, devices, cancelled=cancelled), selected)
     checkpoint()
-    last_sync = max((str(device.last_success_at) for device in devices if getattr(device, "last_success_at", None)), default=None)
+    last_sync = report_last_sync(devices)
     return ReportSnapshot(tuple(periods), MappingProxyType(dict(
         records=selected_monthly or daily, daily_records=daily, usage_daily_records=usage_daily,
         chart_daily_records=chart_daily,

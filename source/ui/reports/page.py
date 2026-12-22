@@ -52,7 +52,7 @@ from services.report_period_policy import (
     validate_report_period,
 )
 from services.report_scope import report_slots
-from services.report_snapshot import SnapshotDataCache, load_report_snapshot
+from services.report_snapshot import SnapshotDataCache, load_report_snapshot, report_last_sync
 from services.report_subject_names import reported_subject_id
 from services.subject_history import SubjectDailyCacheStore, SubjectPeriodUsage, load_subject_history
 from services.support_diagnostics import safe_text, with_diagnostic
@@ -532,14 +532,7 @@ class PageHistoryV5(PageHistory):
             subjects = ()
             raw_counter_records = ()
         devices = tuple(self._historical_devices())
-        last_sync = max(
-            (
-                str(device.last_success_at)
-                for device in devices
-                if getattr(device, "last_success_at", None)
-            ),
-            default=None,
-        )
+        last_sync = report_last_sync(devices)
         from services.report_excel_export import build_daily_category_costs
         prepared = {"legacy_latest": load_latest_readings(devices, self.cache),
                     "legacy_unverified": legacy_unverified} if active_tab == 4 else None
