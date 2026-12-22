@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
+from enum import Enum
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -16,6 +18,27 @@ from services.update_service import UpdateBlocked, _version
 from services.web_observations import validate_event
 
 PERIOD = 300
+log = logging.getLogger(__name__)
+
+
+class _Wait(Enum):
+    # ใช้เฉพาะรหัสตายตัว ไม่บันทึกคำขอ ตัวตนของสมาชิก หรือข้อผิดพลาดจากเครือข่าย
+    VOTE = "maintenance_vote_active"
+    BUSY = "maintenance_in_progress"
+    PEER = "peer_not_ready"
+    VERSION = "reader_version_pending"
+    NO_READER = "no_ready_reader"
+    MISSING = "web_evidence_missing"
+    STALE = "web_evidence_stale"
+    MISMATCH = "web_evidence_mismatch"
+    QUEUED = "web_read_queued"
+    PENDING = "web_read_pending"
+    HANDOFF = "handoff_verification_queued"
+    CLOCK = "maintenance_clock_recheck"
+    WINDOW = "maintenance_window_expired"
+
+    def report(self):
+        log.info("rolling update waiting", extra={"event": "update_wait", "operation": self.value})
 
 
 class Schedule:
@@ -41,8 +64,10 @@ class Schedule:
         return max(1, round(1000 * (self.next_at - self.clock())))
 
 
-def need(condition):
+def need(condition, reason=None):
     if not condition:
+        if isinstance(reason, _Wait):
+            reason.report()
         raise UpdateBlocked("waiting_for_reader")
 
 
@@ -56,9 +81,10 @@ def recent_origin(node, scope, member, now, *, since=None):
             ORDER BY julianday(observed_at) DESC, sequence DESC LIMIT 1""",
             (scope.slot, scope.serial, origin),
         ).fetchone()
-    need(row and 0 <= (now - datetime.fromisoformat(row[0])).total_seconds() <= 600)
+    need(row and 0 <= (now - datetime.fromisoformat(row[0])).total_seconds() <= 600,
+         _Wait.STALE if row else _Wait.MISSING)
     if since is not None:
-        need(datetime.fromisoformat(row[0]) >= since)
+        need(datetime.fromisoformat(row[0]) >= since, _Wait.STALE)
     event = json.loads(row[2])
     validate_event(event)
     payload = event["payload"]
@@ -67,13 +93,15 @@ def recent_origin(node, scope, member, now, *, since=None):
         and payload["observed_at"] == row[0]
         and payload["origin"] == origin
         and payload["serial"] == scope.serial
-        and payload.get("meter_epoch_id") == scope.epoch_id
+        and payload.get("meter_epoch_id") == scope.epoch_id,
+        _Wait.MISMATCH,
     )
     need(
         any(
             c.get("canonical_field") == "counter.total.total" and type(c.get("count")) in (int, float)
             for c in payload["reading"]["counters"]
-        )
+        ),
+        _Wait.MISSING,
     )
     return row[1]
 
@@ -111,13 +139,13 @@ class Maintenance:
     def _available(self, key=None):
         now = self.clock()
         if self._vote is not None:
-            need(now >= self._vote_start)
+            need(now >= self._vote_start, _Wait.CLOCK)
             if now >= self.promised_until:
                 self._marker.unlink(missing_ok=True)
                 self._vote = None
-        need(not self.reserving and not self.departing)
+        need(not self.reserving and not self.departing, _Wait.BUSY)
         need(self._vote is None or self._vote == key or
-             (self._offered and key is not None and self._vote[:2] == key[:2]))
+             (self._offered and key is not None and self._vote[:2] == key[:2]), _Wait.VOTE)
 
     def _grant(self, key):
         from services.update_service import _write_json
@@ -133,7 +161,7 @@ class Maintenance:
         known = set(n.access.members(slot)) | {n.member_id}
         # สิทธิ์หมดอายุหรือระบุสมาชิกไม่ครบต้องไม่ทำให้กลุ่มกลายเป็นเครื่องเดี่ยว
         approved = {c["document"]["member_id"] for c in n.access.contacts()}
-        need(known == approved and 1 <= len(known) <= 3)
+        need(known == approved and 1 <= len(known) <= 3, _Wait.PEER)
         return sorted(known)
 
     def _packet(self, scope, boot, token):
@@ -151,7 +179,7 @@ class Maintenance:
         for field in ("sender", "token"):
             need(isinstance(data[field], str) and re.fullmatch(r"[0-9a-f]{32}", data[field]))
         p = n.election.presence(member, scope)
-        need(p.ready and p.boot_id == data["boot"])
+        need(p.ready and p.boot_id == data["boot"], _Wait.PEER)
         return scope, p, (member, data["sender"], data["token"])
 
     def _queue_read(self, slot, purpose):
@@ -160,9 +188,15 @@ class Maintenance:
             key = (slot, purpose)
             now = self.clock()
             if not self.request_read or now < self._requested.get(key, 0):
+                _Wait.PENDING.report()
                 return
             self._requested[key] = now + 120
         self.request_read(slot)
+        # แจ้งว่าเข้าคิวหลังส่งคำขอสำเร็จเท่านั้น การรอคิวเดิมไม่ใช่การอ่านครั้งใหม่
+        if purpose == "takeover":
+            _Wait.HANDOFF.report()
+        else:
+            _Wait.QUEUED.report()
 
     def proof(self, member, data):
         scope, p, key = self._accept(member, data, {"target", "purpose", "previous"})
@@ -170,18 +204,18 @@ class Maintenance:
         need(purpose in {"guard", "prepare", "takeover"})
         need(_version(data["target"])[:2] == _version(RELEASE_LINE + ".0")[:2])
         if purpose != "guard":
-            need(_version(self.version) >= _version(data["target"]))
+            need(_version(self.version) >= _version(data["target"]), _Wait.VERSION)
         with self.lock:
             self._available(key)
             if purpose == "takeover":
-                need(self._vote == key)
+                need(self._vote == key, _Wait.PEER)
         if purpose == "takeover":
             self._queue_read(scope.slot, purpose)
             return {"queued": True}
-        need(p.incumbent == (purpose == "guard"))
+        need(p.incumbent == (purpose == "guard"), _Wait.PEER)
         try:
             event = recent_origin(self.node, scope, self.node.member_id, self.wall(), since=self.started_at)
-            need(event != data["previous"])
+            need(event != data["previous"], _Wait.STALE)
         except UpdateBlocked:
             if not self.request_read:
                 raise ValueError("Missing fresh peer evidence") from None
@@ -193,15 +227,16 @@ class Maintenance:
         previous = self.previous_event.get(scope.slot)
         response = self.node.client_for(peer).call(
             "peer.update_proof", dict(packet, target=target, purpose=purpose, previous=previous))
-        need(response.get("event") and response["event"] != previous)
+        need(response.get("event") and response["event"] != previous, _Wait.PENDING)
         event = recent_origin(self.node, scope, peer, self.wall())
-        need(event == response["event"])
+        need(event == response["event"], _Wait.MISMATCH)
         return event
 
     def ready_to_take_over(self, member, data):
         scope, p, key = self._accept(member, data, {"event", "target"})
-        need(not p.incumbent and _version(self.version) >= _version(data["target"]))
-        need(recent_origin(self.node, scope, self.node.member_id, self.wall(), since=self.started_at) == data["event"])
+        need(not p.incumbent and _version(self.version) >= _version(data["target"]), _Wait.PEER)
+        need(recent_origin(self.node, scope, self.node.member_id, self.wall(), since=self.started_at) == data["event"],
+             _Wait.MISMATCH)
         with self.lock:
             self._grant(key)
             self._offered = True
@@ -212,7 +247,7 @@ class Maintenance:
         with closing(sqlite3.connect(n.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
             need(not db.execute(
                 "SELECT 1 FROM reader_jobs WHERE device_slot=? AND phase='reading' AND authority_boot=? AND deadline>?",
-                (slot, n.jobs._lease_id(slot), n.jobs.clock())).fetchone())
+                (slot, n.jobs._lease_id(slot), n.jobs.clock())).fetchone(), _Wait.PENDING)
 
     def handoff(self, slots, target, idle):
         """ส่งงานเมื่ออีกเครื่องอัปเดตและมีหลักฐานอ่านได้จริงตั้งแต่เปิดโปรแกรมครั้งล่าสุด"""
@@ -224,7 +259,7 @@ class Maintenance:
         offers = []
         for slot in slots:
             scope = n.current_scope(slot)
-            need(n.election.owns(scope))
+            need(n.election.owns(scope), _Wait.PEER)
             self._idle_jobs(slot)
             for peer in self.roster(slot):
                 if peer == n.member_id:
@@ -232,48 +267,54 @@ class Maintenance:
                 try:
                     p = n._probe(peer, scope)
                 except (TimeoutError, ConnectionError):
+                    _Wait.PEER.report()
                     continue
-                need(p.member_id == peer and p.scope == scope)
+                need(p.member_id == peer and p.scope == scope, _Wait.PEER)
                 if not p.ready or p.incumbent:
+                    _Wait.PEER.report()
                     continue
                 packet = self._packet(scope, p.boot_id, token)
                 try:
                     event = self._evidence(peer, scope, packet, target, "prepare")
-                except (TimeoutError, ConnectionError, ValueError, UpdateBlocked):
+                except (TimeoutError, ConnectionError, ValueError, UpdateBlocked) as exc:
+                    if not isinstance(exc, UpdateBlocked):
+                        _Wait.PEER.report()
                     if len(packet["members"]) == 2:
                         raise
                     continue
                 req = dict(packet, event=event, target=target)
-                need(n.client_for(peer).call("peer.update_ready", req) == dict(req, ready=True))
+                need(n.client_for(peer).call("peer.update_ready", req) == dict(req, ready=True), _Wait.PEER)
                 offers.append((peer, scope, packet, event))
                 break
             else:
+                _Wait.NO_READER.report()
                 raise UpdateBlocked("waiting_for_reader")
-        need(len({peer for peer, *_ in offers}) == 1)
+        need(len({peer for peer, *_ in offers}) == 1, _Wait.NO_READER)
         with self.lock:
             self._available()
-            need(idle())
+            need(idle(), _Wait.BUSY)
             self.departing = True
         try:
             for peer, scope, packet, event in offers:
                 self._idle_jobs(scope.slot)
                 n.election.invalidate(scope.slot)
                 elected = n.election.select(scope)
-                need(elected.member_id == peer and elected.boot_id == packet["boot"])
+                need(elected.member_id == peer and elected.boot_id == packet["boot"], _Wait.PEER)
                 self.previous_event[scope.slot] = event
             # เครื่องรับต้องเลือกตัวเองและอ่านอีกครั้งก่อนยืนยันรอบถัดไป
             self.yield_until = self.clock() + 60
             for peer, _scope, packet, event in offers:
                 result = n.client_for(peer).call("peer.update_proof",
                     dict(packet, target=target, purpose="takeover", previous=event))
-                need(result == {"queued": True})
+                need(result == {"queued": True}, _Wait.PEER)
         finally:
             self.abort()
 
     def promise(self, member, data):
         scope, p, key = self._accept(member, data, {"event"})
-        need(p.incumbent)
-        need(recent_origin(self.node, scope, self.node.member_id, self.wall(), since=self.started_at) == data["event"])
+        need(p.incumbent, _Wait.PEER)
+        need(recent_origin(self.node, scope, self.node.member_id, self.wall(), since=self.started_at) == data["event"],
+             _Wait.MISMATCH)
         with self.lock:
             self._grant(key)
             self._offered = False
@@ -282,12 +323,13 @@ class Maintenance:
     def _guard(self, peer, scope, packet, target):
         n = self.node
         need(n.current_scope(scope.slot) == scope and self.roster(scope.slot) == packet["members"])
-        need(n.election.owner(scope) == peer)
+        need(n.election.owner(scope) == peer, _Wait.PEER)
         p = n._probe(peer, scope)
-        need(p.member_id == peer and p.boot_id == packet["boot"] and p.scope == scope and p.ready and p.incumbent)
+        need(p.member_id == peer and p.boot_id == packet["boot"] and p.scope == scope and p.ready and p.incumbent,
+             _Wait.PEER)
         event = self._evidence(peer, scope, packet, target, "guard")
         req = dict(packet, event=event)
-        need(n.client_for(peer).call("peer.update_guard", req) == dict(req, reserved=True))
+        need(n.client_for(peer).call("peer.update_guard", req) == dict(req, reserved=True), _Wait.PEER)
 
     def begin(self, slots, target=APP_VERSION):
         n = self.node
@@ -302,20 +344,26 @@ class Maintenance:
             for slot in slots:
                 scope = n.current_scope(slot)
                 peer = n.election.owner(scope)
-                need(peer and peer != n.member_id)
+                need(peer and peer != n.member_id, _Wait.NO_READER)
                 p = n._probe(peer, scope)
                 packet = self._packet(scope, p.boot_id, token)
-                need(peer in packet["members"])
+                need(peer in packet["members"], _Wait.PEER)
                 self._guard(peer, scope, packet, target)
                 guards[slot] = (peer, scope, packet)
-            need(len({(peer, packet["boot"]) for peer, scope, packet in guards.values()}) == 1)
+            need(len({(peer, packet["boot"]) for peer, scope, packet in guards.values()}) == 1, _Wait.NO_READER)
             with self.lock:
-                need(0 <= self.clock() - start < self.WINDOW)
+                need(0 <= self.clock() - start < self.WINDOW, _Wait.WINDOW)
                 self.admission = (guards, start, target)
                 self.departing = True
                 self.reserving = False
         except Exception as exc:
             self.abort()
+            # คำตอบ 409 จากสมาชิกใช้ ValueError ร่วมกันหลายเหตุ จึงไม่เดาว่าฝั่งนั้นติดรุ่นหรือสิทธิ์ใด
+            if isinstance(exc, (TimeoutError, ConnectionError)) or type(exc) is ValueError:
+                _Wait.PEER.report()
+            elif not isinstance(exc, UpdateBlocked):
+                log.warning("rolling update check failed",
+                            extra={"event": "update_check_error", "operation": "reader_check_failed"})
             raise UpdateBlocked("waiting_for_reader") from exc
 
     def valid(self):
@@ -323,12 +371,12 @@ class Maintenance:
                     0 <= self.clock() - self.admission[1] < self.WINDOW)
 
     def revalidate(self, slots):
-        need(self.valid())
+        need(self.valid(), _Wait.WINDOW)
         guards, _, target = self.admission
         need(tuple(guards) == tuple(slots))
         for peer, scope, packet in guards.values():
             self._guard(peer, scope, packet, target)
-        need(self.valid())
+        need(self.valid(), _Wait.WINDOW)
 
     def abort(self):
         with self.lock:

@@ -1,5 +1,6 @@
 """ประสานงานในเธรดอัปเดต ตรวจซ้ำหลังสำรองข้อมูล แล้วส่งสิทธิ์สั้น ๆ ให้ UI"""
 
+import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -7,6 +8,14 @@ from time import monotonic
 
 from services.rolling_update import need
 from services.update_service import UpdateBlocked
+
+log = logging.getLogger(__name__)
+
+
+def _require(condition, operation):
+    if not condition:
+        log.info("Update admission deferred", extra={"event": "update_wait", "operation": operation})
+        raise UpdateBlocked("waiting_for_reader")
 
 
 def local_roster(path):
@@ -38,37 +47,42 @@ class UpdateAdmission:
         return tuple(sorted(d.slot for d in self.polling.collectable_devices()))
 
     def _check_local(self):
-        need(self.node is self.polling.peer_network and self.runtime is self.polling.peer_network_runtime)
-        need(not self.polling.is_paused and not self.polling.active_slots() and not self.polling.peer_history.busy)
-        need(self._slots() == self.slots and self.group == local_roster(self.path))
+        _require(self.node is self.polling.peer_network and self.runtime is self.polling.peer_network_runtime,
+                 "peer_runtime_changed")
+        _require(not self.polling.is_paused, "reader_paused")
+        _require(not self.polling.active_slots(), "reader_active_job")
+        _require(not self.polling.peer_history.busy, "peer_sync_busy")
+        _require(self._slots() == self.slots and self.group == local_roster(self.path), "scope_changed")
         group, members = self.group
         if self.node is None:
-            need(not group and self.runtime.state == "not_enrolled")
+            _require(not group and self.runtime.state == "not_enrolled", "peer_runtime_pending")
         else:
-            need(self.runtime.state == "connected" and self.node.path == self.path)
-            need(self.node.member_id in members)
+            _require(self.runtime.state == "connected" and self.node.path == self.path, "peer_disconnected")
+            _require(self.node.member_id in members, "local_membership_pending")
             for slot in self.slots:
-                need(tuple(self.node.maintenance.roster(slot)) == members)
-                need(self.node.ready(slot))
+                _require(tuple(self.node.maintenance.roster(slot)) == members, "peer_roster_mismatch")
+                _require(self.node.ready(slot), "local_reader_not_ready")
 
     def reserve(self, target, idle):
         self._check_local()
         if not self.node or len(self.group[1]) == 1:
             return
-        need(self.slots)
+        _require(self.slots, "no_active_slots")
         node = self.node
         holders = {}
         for slot in self.slots:
             scope = node.current_scope(slot)
             holder = node.election.select(scope)
-            need(holder.ready and holder.scope == scope)
+            _require(holder.ready and holder.scope == scope, "elected_reader_not_ready")
             holders[slot] = holder.member_id
         self._check_local()
-        need(idle())
+        _require(idle(), "update_not_idle")
         own = [s for s in self.slots if holders[s] == node.member_id]
         if own:
             # ผู้ถือหน้าที่ไม่แข่งขอจองกับเครื่องสำรอง ต้องมีหลักฐานใหม่หลังส่งมอบอีกรอบ
             node.maintenance.handoff(own, target, idle)
+            log.info("Reader transfer requested", extra={"event": "update_wait",
+                                                        "operation": "handoff_pending_confirmation"})
             raise UpdateBlocked("waiting_for_reader")
         node.maintenance.begin(self.slots, target)
         self.guard = node.maintenance

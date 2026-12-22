@@ -1,9 +1,31 @@
+import json
+import logging
 from unittest.mock import Mock
 
+import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from observability import JsonLogFormatter
 from services.rolling_update import Schedule
-from ui.update_panel import ReleaseChecks, UpdatePanel, start_automatic_checks
+from services.update_service import UpdateBlocked
+from ui.update_panel import ReleaseChecks, UpdatePanel, _Work, start_automatic_checks
+
+
+@pytest.mark.parametrize("error,operation", [
+    (UpdateBlocked("waiting_for_reader"), "waiting_for_reader"),
+    (UpdateBlocked("update_not_idle"), "update_not_idle"),
+    (UpdateBlocked("fixture-private-text"), "update_blocked"),
+    (RuntimeError("fixture-private-text"), "check_failed"),
+])
+def test_update_log_records_only_bounded_operation(caplog, error, operation):
+    with caplog.at_level(logging.INFO, logger="ui.update_panel"):
+        _Work(Mock(side_effect=error)).run()
+    raw = [JsonLogFormatter().format(r) for r in caplog.records if r.name == "ui.update_panel"]
+    assert len(raw) == 1 and "fixture-private-text" not in raw[0]
+    record = json.loads(raw[0])
+    assert record["event"] == ("update_wait" if operation in {"waiting_for_reader", "update_not_idle"}
+                                else "update_check_error")
+    assert record["operation"] == operation and "exception" not in record
 
 
 def test_five_minute_clock_and_bounded_backoff():

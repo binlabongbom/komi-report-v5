@@ -104,9 +104,18 @@ class _Work(QRunnable):
         try:
             value = self.operation()
         except UpdateBlocked as error:
+            # เก็บเฉพาะเหตุที่กำหนดไว้ ข้อความ exception อาจมี URL หรือรายละเอียดภายใน
+            reason = str(error)
+            if reason in {"waiting_for_reader", "update_not_idle", "github_unavailable",
+                          "github_access_limited", "pending_transaction", "cancelled"}:
+                log.info("Update check deferred", extra={"event": "update_wait", "operation": reason})
+            else:
+                log.warning("Update check blocked", extra={"event": "update_check_error",
+                                                          "operation": "update_blocked"})
             self.result.completed.emit(str(error), False)
         except Exception:
-            log.warning("Update check did not finish", exc_info=True)
+            log.warning("Update check did not finish", extra={"event": "update_check_error",
+                                                            "operation": "check_failed"})
             self.result.completed.emit("failed", False)
         else:
             self.result.completed.emit(value or "", True)
@@ -153,6 +162,7 @@ class ReleaseChecks(QObject):
         if not getattr(sys, "frozen", False) or not getattr(window, "polling", None):
             raise UpdateBlocked("update_not_idle")
         if not self._idle_at_check:
+            log.info("Application in use", extra={"event": "update_wait", "operation": "desktop_in_use"})
             raise UpdateBlocked("update_not_idle")
         polling=window.polling
         if (self.cancel_github.is_set() or polling.active_slots() or polling.is_paused

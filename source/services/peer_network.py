@@ -4,6 +4,7 @@ The access object is supplied by enrollment, never by a discovery packet. Its
 methods recheck current authorization inside repository transactions. This
 assembly deliberately does not create membership or choose a company.
 """
+import errno
 from pathlib import Path
 from threading import Event, RLock, Thread
 
@@ -160,7 +161,16 @@ class PeerNetworkNode:
                 f'https://{transport.host}:{transport.port}', member=member,
                 context=transport.context, authorize_certificate=transport.authorize,
                 timeout=min(timeout, transport.timeout))
-        return transport.reader_endpoint(self.member_id).presence(self.member_id, scope)
+        endpoint = transport.reader_endpoint(self.member_id)
+        try:
+            return endpoint.presence(self.member_id, scope)
+        except OSError as exc:
+            # ไม่มีเส้นทางไปสมาชิกหนึ่งให้ตรวจสมาชิกถัดไปได้เหมือนกรณีติดต่อหมดเวลา
+            # จำกัดเฉพาะข้อผิดพลาดเส้นทาง ห้ามนับการปฏิเสธสิทธิ์หรือ TLS เป็นออฟไลน์
+            number = getattr(exc, "winerror", None) or exc.errno
+            if type(exc) is OSError and number in {errno.ENETUNREACH, errno.EHOSTUNREACH, 10051, 10065}:
+                raise ConnectionError("Peer route unavailable") from exc
+            raise
 
     def _publish(self, member, event, scope):
         receipt = self.client_for(member).reader_endpoint(self.member_id).publish(event, scope)
