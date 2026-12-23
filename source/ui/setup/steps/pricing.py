@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from PyQt6.QtCore import QDate, Qt
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtCore import QDate, QSize, Qt
+from PyQt6.QtGui import QColor, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QButtonGroup,
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import DEFAULT_BILLING_DAY
+from i18n import tr
 from services.device_config import DeviceConfig
 from ui.numeric_inputs import NumericDateEdit as QDateEdit
 from ui.numeric_inputs import NumericDoubleSpinBox as QDoubleSpinBox
@@ -32,6 +33,28 @@ from ui.styles import surfaces as surfaces_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_TEXT2, F_LG, F_MD, F_XL
 from widgets import fnt
+
+
+class _PrinterPriceTitle(QLabel):
+    """ชื่อที่ยาวติดกันต้องขึ้นบรรทัดใหม่ได้โดยไม่ดันช่องราคาออกนอกจอ"""
+
+    _wrap = int(Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().height())
+
+    def heightForWidth(self, width: int) -> int:
+        if width >= super().minimumSizeHint().width():
+            return super().heightForWidth(width)
+        return self.fontMetrics().boundingRect(0, 0, max(1, width), 0, self._wrap, self.text()).height()
+
+    def paintEvent(self, event) -> None:
+        if self.contentsRect().width() >= super().minimumSizeHint().width():
+            return super().paintEvent(event)
+        # ใช้กติกาตัดบรรทัดเดียวกับที่ใช้วัดความสูง เฉพาะคำยาวเกินบรรทัด
+        with QPainter(self) as painter:
+            painter.setPen(self.palette().color(self.foregroundRole()))
+            painter.drawText(self.contentsRect(), self._wrap, self.text())
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,7 +251,11 @@ class PricingStep(QWidget):
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(0, 14, 0, 14)
             card_layout.setSpacing(7)
-            card_title = QLabel(f"เครื่อง {slot + 1}")
+            card_title = _PrinterPriceTitle()
+            # แปลเฉพาะคำอธิบาย เก็บชื่อเครื่องตามที่ผู้ใช้ตั้งแม้คล้ายคำแปลหรือแท็ก
+            card_title.setProperty("i18n_data", True)
+            card_title.setTextFormat(Qt.TextFormat.PlainText)
+            card_title.setWordWrap(True)
             card_title.setFont(fnt(F_MD, True))
             card_title.setStyleSheet(text_styles.label("#172033", border="none", background="transparent"))
             card_layout.addWidget(card_title)
@@ -403,8 +430,14 @@ class PricingStep(QWidget):
         for slot, (card, title) in enumerate(self.device_price_cards):
             device = selected.get(slot)
             card.setVisible(device is not None)
-            if device is not None:
-                title.setText(f"{device.name} · ราคาเฉพาะเครื่อง")
+            title.setProperty("printer_name", device.name if device is not None else None)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        suffix = tr("ราคาเฉพาะเครื่อง", "Printer-specific prices")
+        for _, title in self.device_price_cards:
+            name = title.property("printer_name")
+            title.setText(f"{name} · {suffix}" if name is not None else "")
 
     def selection(self) -> PricingSelection:
         """Read one immutable draft for validation, review and persistence."""

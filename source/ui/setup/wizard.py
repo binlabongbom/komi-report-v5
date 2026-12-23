@@ -573,6 +573,7 @@ class SetupWizardV5(QDialog):
             self._update_review()
         apply_language(self)
         self.meter_step.retranslate()
+        self.pricing_step.retranslate()
         self._update_device_actions()
         self._sync_language_switch()
 
