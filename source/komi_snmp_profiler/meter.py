@@ -37,7 +37,10 @@ from .meter_export import (
 from .models import MeterReading, WebAuthState
 from .mono_950i import is_950i_model
 from .subject_identity import counter_name_is_placeholder
-from .subject_identity import subject_name_is_placeholder as _subject_name_is_placeholder
+from . import subject_identity as _subject_identity
+
+# คงชื่อที่ตัวอ่านรุ่นก่อนใช้ และให้ทั้งสองทางอ้างถึงฟังก์ชันเดียวกัน
+_subject_name_is_placeholder = _subject_identity.subject_name_is_placeholder
 
 
 class MeterExportReaderLike(Protocol):

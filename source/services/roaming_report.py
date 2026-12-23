@@ -167,14 +167,15 @@ def account_windows(proof, key, zone, *, day_names=None):
             boundary = changed or skipped
             ambiguous = not name or day_names.get((key[2], day)) != name
             segments = []
+            # เริ่มช่วงด้วยเวลาและค่าจากรอบเดียวกันเสมอ รวมถึงรอบแรกของวัน
+            first, opening = at, value
         elif changed or skipped:
             if values[previous] > opening:
                 segments.append((first, previous, opening, values[previous]))
             gap = gap or skipped
             ambiguous = ambiguous or changed
-        if new_day or changed or skipped:
-            opening = value
-        if value == opening:
+            first, opening = at, value
+        elif value == opening:
             first = at
         previous = at
         if index + 1 < len(times) and times[index + 1].astimezone(zone).date() == day:

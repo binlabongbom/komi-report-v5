@@ -16,7 +16,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 from komi_snmp_profiler.connectors import (
     TlsPolicy,
     WebConnectionAuthenticationError,
-    WebConnectionCertificateError,
+    WebConnectionCertificateError as WebConnectionCertificateError,  # คงชื่อที่นำเข้าผ่าน workers ได้ตามเดิม
     WebConnectionSessionBusyError,
 )
 from komi_snmp_profiler.credential_store import (
