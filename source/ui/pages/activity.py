@@ -320,10 +320,12 @@ class PagePipelineLog(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 12, 14, 14)
         layout.setSpacing(10)
-        hint = QLabel(
+        hint = QLabel(tr(
             "เปรียบเทียบมิเตอร์เปิดวันกับค่าล่าสุด · ยอดที่ตรวจสอบได้บันทึกเมื่ออ่านสำเร็จ "
-            "· คลิกแถวเพื่อดูรายละเอียดการอ่าน"
-        )
+            "· คลิกแถวเพื่อดูรายละเอียดการอ่าน",
+            "Compare opening and latest meters. Verified usage is saved after a successful read. "
+            "Select a row for reading details.",
+        ))
         hint.setWordWrap(True)
         hint.setStyleSheet(text_styles.label('#245268', background='#EEF6F9', padding='10px'))
         layout.addWidget(hint)
@@ -427,9 +429,10 @@ class PagePipelineLog(QWidget):
     @staticmethod
     def _display_time(value: str | None) -> str:
         if not value:
-            return "ยังไม่มีข้อมูล"
+            return tr("ยังไม่มีข้อมูล", "No data yet")
         try:
-            return datetime.fromisoformat(value).astimezone().strftime("%d/%m/%Y %H:%M:%S") + " น."
+            local = datetime.fromisoformat(value).astimezone().strftime("%d/%m/%Y %H:%M:%S")
+            return tr("{time} น.", "{time}").format(time=local)
         except ValueError:
             return value.replace("T", " ")
 
@@ -447,15 +450,15 @@ class PagePipelineLog(QWidget):
         )
         if latest is None:
             if device.last_checked_at or device.last_success_at:
-                return "ระบบจะตรวจ SNMP ตามรอบที่กำหนด"
-            return "รอ Scheduler เริ่มรอบแรก หรือกดอ่านจากเครื่อง"
+                return tr("ระบบจะตรวจ SNMP ตามรอบที่กำหนด", "SNMP checks follow the configured schedule")
+            return tr("รอ Scheduler เริ่มรอบแรก หรือกดอ่านจากเครื่อง", "Wait for the first scheduled read or select Read now")
         try:
             due = datetime.fromisoformat(latest.at) + interval
         except ValueError:
-            return "รอ Scheduler รอบถัดไป"
+            return tr("รอ Scheduler รอบถัดไป", "Waiting for the next scheduled read")
         if due <= now:
-            return "ถึงเวลาตรวจแล้ว · กำลังรอ Timer/คิว"
-        return f"SNMP รอบถัดไปประมาณ {due.strftime('%H:%M')} น."
+            return tr("ถึงเวลาตรวจแล้ว · กำลังรอ Timer/คิว", "Check due · Waiting in the queue")
+        return tr("SNMP รอบถัดไปประมาณ {time} น.", "Next SNMP check around {time}").format(time=due.strftime("%H:%M"))
 
     @staticmethod
     def _plain_error(value: str) -> str:

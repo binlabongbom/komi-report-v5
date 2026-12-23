@@ -25,7 +25,7 @@ class _Cache:
 def test_status_time_displays_local_timezone_for_remote_utc_observation():
     from datetime import datetime
     stamp = '2026-09-22T09:52:38+00:00'
-    expected = datetime.fromisoformat(stamp).astimezone().strftime('%d/%m %H:%M') + ' น.'
+    expected = datetime.fromisoformat(stamp).astimezone().strftime('%d/%m/%Y %H:%M:%S') + ' น.'
     assert PagePipelineLog._display_time(stamp) == expected
 
 
@@ -36,7 +36,8 @@ def test_remote_reader_is_searchable_and_copied_without_changing_printer_name():
         device_name='DMS Printer', reader_name='REMOTE-PC', status='ok')
     page = PagePipelineLog(repository=_Repository(), cache=_Cache())
     try:
-        page.tabs.setCurrentIndex(1)
+        page.view_mode.setCurrentIndex(1)
+        assert page.views.currentIndex() == 1
         page.search.setText('remote-pc')
         page.refresh_live()
         assert page.live_table.rowCount() == 1
@@ -67,16 +68,18 @@ def test_sync_log_opens_with_a_plain_language_status_and_compact_event_history()
     )
     page = PagePipelineLog(repository=_Repository(), cache=_Cache())
 
-    assert page.tabs.tabText(0) == "สถานะการอ่าน"
-    assert page.tabs.tabText(1) == "ประวัติการอ่าน"
-    assert page.tabs.tabText(3) == "การทำงานอัตโนมัติ"
-    assert page.tabs.count() == 5
-    assert page.tabs.widget(4).widget() is page.counter_reviews
+    assert page.view_mode.itemText(0) == "สถานะการอ่าน"
+    assert page.view_mode.itemText(1) == "ประวัติการอ่าน"
+    assert page.view_mode.itemText(3) == "ตรวจสอบมิเตอร์"
+    assert page.view_mode.count() == page.views.count() == 5
+    assert page.views.widget(3).widget() is page.counter_reviews
+    assert page.views.widget(4) is page.audit
     assert page.status_rows.count() == 1
     assert "กำลังเริ่มต้นการอ่าน" in page.status_banner.text()
     status_card = page.status_rows.itemAt(0).widget()
     assert any("รอรอบแรก" in label.text() for label in status_card.findChildren(type(page.status_banner)))
-    page.tabs.setCurrentIndex(3)
+    page.view_mode.setCurrentIndex(3)
+    assert page.views.currentWidget() is page.counter_review_page
     page.refresh_timeline()
     assert page.timeline_table.rowCount() >= 6
     assert page.schedule_band_layout.count() >= 5
@@ -85,11 +88,14 @@ def test_sync_log_opens_with_a_plain_language_status_and_compact_event_history()
         for segment_index in range(page.schedule_band_layout.count())
         for label in page.schedule_band_layout.itemAt(segment_index).widget().findChildren(type(page.status_banner))
     )
-    assert "ช่วงเริ่มงาน" in timeline_text
-    assert "ช่วงเลิกงาน" in timeline_text
+    assert timeline_text.count("ช่วงเร่งด่วน") == 2
+    assert "07:30–08:30" in timeline_text
+    assert "16:30–17:30" in timeline_text
+    assert "ช่วงปกติ" in timeline_text
     assert not page.timeline_table.isVisible()
     assert page.rules_table.rowCount() >= 10
-    page.tabs.setCurrentIndex(1)
+    page.view_mode.setCurrentIndex(1)
+    assert page.views.currentIndex() == 1
     page.refresh_live()
     assert page.live_table.rowCount() == 1
     assert page.live_table.item(0, 0).text().count(":") == 2
@@ -164,6 +170,10 @@ def test_reading_status_dynamic_content_is_fully_english():
         page = PagePipelineLog(repository=_Repository(), cache=_Cache())
         page.refresh()
         apply_language(page)
+        assert page._display_time("2026-09-22T09:52:38+00:00").endswith(":38")
+        assert page._display_time(None) == "No data yet"
+        assert all(not any("\u0e00" <= ch <= "\u0e7f" for ch in page.view_mode.itemText(i))
+                   for i in range(page.view_mode.count()))
         visible_copy = [
             widget.text()
             for widget in [
