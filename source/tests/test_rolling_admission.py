@@ -163,6 +163,15 @@ def test_grant_lost_on_crash_clock_or_restart_and_recovers(friday, network, monk
 @pytest.mark.parametrize("installed,target", [("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), (APP_VERSION, NEXT_VERSION)])
 def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, network, monkeypatch, installed, target):  # noqa: F811
     """ตรวจครบจากจุดตัดสินใจของแอปถึงการขอเปิด Setup โดยแทนที่เฉพาะตัวติดตั้ง"""
+    _exercise_rolling(friday, network, monkeypatch, installed, target)
+
+
+def test_rolling_after_lost_publish_ack_preserves_one_read_and_install_order(friday, network, monkeypatch):  # noqa: F811
+    """เครื่องรับบันทึกหลักฐานแล้ว แต่ใบตอบรับหายขณะส่งต่อหน้าที่หลังเปิดใหม่"""
+    _exercise_rolling(friday, network, monkeypatch, "5.3.14", "5.3.15", lose_ack=True)
+
+
+def _exercise_rolling(friday, network, monkeypatch, installed, target, *, lose_ack=False):
     from PyQt6.QtWidgets import QWidget
 
     from services.rolling_update import Maintenance
@@ -207,9 +216,39 @@ def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, netw
 
     def read(tag):
         assert pending.pop(0) == ("B", 0)
-        b.shared_reads.collect(0, manual=True, request_id=tag,
-                               read=lambda: meter(b.maintenance.wall(), 2600, 1600, 1000),
-                               printer_name="Fixture")
+        def collect():
+            return b.shared_reads.collect(
+                0, manual=True, request_id=tag, read=read_once, printer_name="Fixture"
+            )
+
+        reads = []
+        def read_once():
+            reads.append(tag)
+            assert reads == [tag]
+            return meter(b.maintenance.wall(), 2600, 1600, 1000)
+
+        if lose_ack and tag == "after-reboot":
+            original = b.shared_reads.publish
+            observed = []
+
+            def lose_reply(member, event, scope):
+                assert tuple(original(member, event, scope)) == (event["id"],)
+                observed.append(event["id"])
+                raise TimeoutError("simulated lost reply after commit")
+
+            with monkeypatch.context() as failure:
+                failure.setattr(b.shared_reads, "publish", lose_reply)
+                with pytest.raises(TimeoutError, match="simulated lost reply"):
+                    collect()
+            assert launched == ["B"] and reads == [tag]
+            assert len(observed) == 1
+            assert collect().event["id"] == observed[0]
+            for node in (a, b):
+                events = node.shared_reads.observations.page()["events"]
+                assert sum(event["id"] == observed[0] for event in events) == 1
+        else:
+            collect()
+        assert reads == [tag]
         assert b.session("A").run().status == "complete"
 
     apply(b)
