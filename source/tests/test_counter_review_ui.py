@@ -28,6 +28,10 @@ def test_subject_and_raw_reviews_use_their_own_store(tmp_path):
             dialog.confirm.click()
             assert dialog.result() == QDialog.DialogCode.Accepted
         assert widget.items.count() == 0
+        assert widget.items.currentIndex() == -1
+        assert not widget.open_button.isEnabled()
+        widget.open_button.click()
+        assert widget._dialog is None
     finally:
         widget.close()
         app.processEvents()
@@ -70,6 +74,10 @@ def test_confirmation_clears_row_and_writes_audit(tmp_path):
         dialog.confirm.click()
         assert dialog.result() == QDialog.DialogCode.Accepted
         assert widget.items.count() == 0
+        assert widget.items.currentIndex() == -1
+        assert not widget.open_button.isEnabled()
+        widget.open_button.click()
+        assert widget._dialog is None
         state = cache.load(0, STAMP.date())
         assert not state["counter_review"]
         assert state["counter_resolutions"][0]["baseline"] == 12
@@ -96,6 +104,37 @@ def test_new_reading_while_dialog_open_rejects_stale_confirmation(tmp_path):
         widget.open_review()
         assert widget._dialog.preview["baseline"] == 14
         widget._dialog.reject()
+    finally:
+        widget.close()
+        app.processEvents()
+
+def test_pending_counter_is_selectable_without_placeholder_or_lost_selection(tmp_path):
+    from services.daily_cache import DailyCacheStore
+    from test_subject_counter_review import pending as subject_pending
+    from test_raw_counter_review import pending as raw_pending
+
+    app = QApplication.instance() or QApplication([])
+    subjects = subject_pending(tmp_path)
+    _, raw, _ = raw_pending()
+    widget = CounterReviewPanel(
+        DeviceConfigRepository(), DailyCacheStore(tmp_path / "empty"),
+        subject_cache=subjects, raw_cache=raw, clock=lambda: STAMP.replace(hour=12),
+    )
+    try:
+        widget.show()
+        app.processEvents()
+        assert widget.items.count() == 2 and widget.open_button.isEnabled()
+        assert widget.items.currentIndex() == 0
+        assert widget.items.currentData() == widget.items.itemData(0)
+        widget.items.setCurrentIndex(1)
+        chosen = widget.items.currentData()
+        widget.refresh()
+        assert widget.items.currentData() == chosen
+        widget.open_button.click()
+        assert widget._dialog is not None and widget._dialog.cache is raw
+        widget._dialog.reject()
+        app.processEvents()
+        assert widget.items.count() == 2 and widget.items.currentData() == chosen
     finally:
         widget.close()
         app.processEvents()

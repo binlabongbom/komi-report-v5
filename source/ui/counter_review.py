@@ -195,9 +195,13 @@ class CounterReviewPanel(QWidget):
             for key in raw_state["counter_review"]:
                 label = raw_state["source"]["counter_sources"][key]["label"]
                 self.items.addItem(f"{device.name} · {label}", (device.slot, day, key, "raw"))
-        index = self.items.findData(selected)
-        if index >= 0:
-            self.items.setCurrentIndex(index)
+        # เมื่อมีข้อความในช่องว่าง Qt อาจคง index -1 แม้มีรายการแล้ว
+        # เลือกรายการเดิมตามข้อมูลครบชุด หรือรายการแรกเพื่อเปิดดูเท่านั้น
+        index = next(
+            (i for i in range(self.items.count()) if self.items.itemData(i) == selected),
+            0 if self.items.count() else -1,
+        )
+        self.items.setCurrentIndex(index)
         self.open_button.setEnabled(self.items.count() > 0)
         self.items.setEnabled(self.items.count() > 0)
         self.message.setText("" if self.items.count() else tr("ไม่มีรายการรอตรวจสอบในข้อมูลวันนี้", "No pending reviews in today's data"))
