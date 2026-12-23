@@ -1647,6 +1647,9 @@ def _finish_desktop_shutdown(window, instance_guard):
     # Keep desktop ownership until transactions and GUI disposal have finished.
     window.polling.stop(wait=True)
     window.registration.stop(wait=True)
+    # Qt อาจจบหลังปิดหน้าต่างแจ้งเตือนโดยไม่ผ่านเมนูออก
+    # รอให้บริการเว็บของโปรเซสนี้คืนพอร์ตก่อนให้ตัวถัดไปเปิด
+    window.web_service.stop()
     if getattr(window, "_timeline_started", False):
         record_event("handoff" if getattr(window, "_timeline_handoff", False) else "close")
     # The first-run Wizard is parentless and retained separately from MainWindow.

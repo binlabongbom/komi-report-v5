@@ -4,6 +4,24 @@ import app
 import pytest
 
 
+def test_exit_outside_tray_stops_web_before_releasing_instance(monkeypatch):
+    """เมื่อ Qt จบจากหน้าต่างอื่น ต้องไม่ทิ้ง Web ตัวเก่าไว้ขวางการเปิดซ้ำ"""
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QObject
+    from services import collector_activation
+
+    calls = []
+    window = QObject()
+    window.polling = SimpleNamespace(stop=lambda wait: calls.append(("poll", wait)))
+    window.registration = SimpleNamespace(stop=lambda wait: calls.append(("reg", wait)))
+    window.web_service = SimpleNamespace(stop=lambda: calls.append("web"))
+    guard = SimpleNamespace(release=lambda: calls.append("guard"))
+    monkeypatch.setattr(app, "_active_v5_setup_dialog", None)
+    monkeypatch.setattr(collector_activation, "release_exclusive_desktop", lambda: calls.append("owner"))
+    app._finish_desktop_shutdown(window, guard)
+    assert calls == [("poll", True), ("reg", True), "web", "owner", "guard"]
+
+
 class _Event:
     def __init__(self) -> None:
         self.accepted = False

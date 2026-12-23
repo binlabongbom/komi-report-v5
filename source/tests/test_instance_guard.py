@@ -1,13 +1,48 @@
 from __future__ import annotations
 
+import gc
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtTest import QSignalSpy
+import pytest
+from PyQt6.QtNetwork import QLocalSocket
+from PyQt6.QtTest import QSignalSpy, QTest
 from PyQt6.QtWidgets import QApplication
 
 from services.instance_guard import SingleInstanceGuard
+
+
+@pytest.mark.parametrize("command", [b"activate", b"open-web", None])
+def test_pending_activation_survives_python_gc(tmp_path, monkeypatch, command):
+    """ทดสอบการเปิดซ้ำตอนโปรแกรมรับสายแล้ว แต่ยังไม่ได้รับคำสั่ง"""
+    app = QApplication.instance() or QApplication([])
+    primary = SingleInstanceGuard(tmp_path / "activation.lock")
+    client = QLocalSocket()
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda typ, value, tb: errors.append(value))
+    web = QSignalSpy(primary.web_open_requested)
+    desktop = QSignalSpy(primary.activation_requested)
+    try:
+        assert primary.acquire() and primary.server is not None
+        client.connectToServer(primary.server_name)
+        assert client.waitForConnected(1000)
+        app.processEvents()
+        QTest.qWait(15)
+        gc.collect()
+        app.processEvents()
+        if command is not None:
+            client.write(command)
+            client.flush()
+        QTest.qWait(350)
+        assert not errors
+        assert bytes(client.readAll()) == b"ok"
+        assert (len(desktop), len(web)) == ((0, 1) if command == b"open-web" else (1, 0))
+    finally:
+        client.abort()
+        primary.release()
+        app.processEvents()
 
 
 def test_second_launch_notifies_the_running_instance(tmp_path):

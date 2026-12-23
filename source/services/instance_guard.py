@@ -70,11 +70,19 @@ class SingleInstanceGuard(QObject):
             # Read asynchronously: a connection can arrive before its command.
             timer = QTimer(socket)
             timer.setSingleShot(True)
-            socket.readyRead.connect(lambda client=socket: self._handle_request(client))
-            timer.timeout.connect(lambda client=socket: self._handle_request(client))
+            socket.readyRead.connect(self._on_command)
+            timer.timeout.connect(self._on_command)
             timer.start(250)
             if socket.bytesAvailable():
                 self._handle_request(socket)
+
+    def _on_command(self) -> None:
+        # หลีกเลี่ยงการเก็บ socket ไว้ใน lambda ที่ต่อกับสัญญาณของตัวเอง
+        # ระหว่างรอข้อมูล Python อาจเก็บวงจรนี้ก่อน Qt เรียกกลับ
+        source = self.sender()
+        client = source.parent() if isinstance(source, QTimer) else source
+        if isinstance(client, QLocalSocket):
+            self._handle_request(client)
 
     def _handle_request(self, socket: QLocalSocket) -> None:
         if socket.property("handled"):

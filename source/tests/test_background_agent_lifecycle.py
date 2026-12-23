@@ -128,13 +128,17 @@ def test_registration_ignores_queued_events_after_shutdown(monkeypatch):
 
 
 @pytest.mark.parametrize("chunks,accepted", [([b"st", b"op"], True), ([b"ping"], False)])
-def test_agent_pipe_handles_split_commands_and_rejects_unknown(tmp_path, chunks, accepted):
+def test_agent_pipe_handles_split_commands_and_rejects_unknown(tmp_path, chunks, accepted, monkeypatch):
+    import gc
+    import sys
     from PyQt6.QtNetwork import QLocalServer, QLocalSocket
     from PyQt6.QtTest import QTest
     app = QApplication.instance() or QApplication([])
     server = QLocalServer()
     assert server.listen(agent_server_name(tmp_path / "protocol.sqlite3"))
     agent = BackgroundAgent(server)
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda typ, value, tb: errors.append(value))
     stops = []
     agent.stop = lambda: stops.append(True)
     client = QLocalSocket()
@@ -148,9 +152,12 @@ def test_agent_pipe_handles_split_commands_and_rejects_unknown(tmp_path, chunks,
             if index < len(chunks) - 1:
                 assert not stops
                 assert client.bytesAvailable() == 0
+                # ตัวรับต้องอยู่รอส่วนท้ายของคำสั่งได้แม้ Python เก็บขยะระหว่างชิ้น
+                gc.collect()
         deadline = monotonic() + 2
         while client.bytesAvailable() == 0 and monotonic() < deadline:
             QTest.qWait(10)
+        assert not errors
         assert bytes(client.readAll()) == (b"ok" if accepted else b"error")
         QTest.qWait(10)
         assert bool(stops) == accepted

@@ -210,12 +210,20 @@ class BackgroundAgent(QObject):
             socket.setProperty("command", b"")
             timer = QTimer(socket)
             timer.setSingleShot(True)
-            socket.readyRead.connect(lambda client=socket: self._read_command(client))
-            timer.timeout.connect(lambda client=socket: self._read_command(client, expired=True))
+            socket.readyRead.connect(self._on_command)
+            timer.timeout.connect(self._on_command)
             timer.start(1000)
             socket.disconnected.connect(socket.deleteLater)
             if socket.bytesAvailable():
                 self._read_command(socket)
+
+    def _on_command(self) -> None:
+        # ระบุสายจากสัญญาณ Qt โดยตรง เพื่อรอคำสั่งที่แบ่งมาหลายช่วงได้
+        source = self.sender()
+        expired = isinstance(source, QTimer)
+        client = source.parent() if expired else source
+        if isinstance(client, QLocalSocket):
+            self._read_command(client, expired=expired)
 
     def _read_command(self, socket: QLocalSocket, *, expired: bool = False) -> None:
         if socket.property("handled"):
