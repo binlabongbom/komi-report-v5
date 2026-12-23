@@ -14,7 +14,7 @@ from pathlib import Path
 
 from services.web_access import read_web_runtime_values
 from services.web_service import WebServiceManager
-from services.web_port import read_web_port
+from services.web_port import API_PORT, NEXT_PORT, WEB_PORT_KEY, read_web_port
 
 
 def _wait_for_port(host: str, port: int, process: subprocess.Popen[bytes], timeout: float = 30.0) -> None:
@@ -120,7 +120,7 @@ def run(
     source_root = source_root.resolve()
     web_runtime = web_runtime.expanduser().resolve()
     port = read_web_port(web_runtime / ".env.local")
-    api_ready = _port_open("127.0.0.1", 8766)
+    api_ready = _port_open("127.0.0.1", API_PORT)
     web_port_open = _port_open("127.0.0.1", port)
     web_ready = _https_open("127.0.0.1", port) if web_port_open else False
     if api_ready and web_ready:
@@ -131,7 +131,7 @@ def run(
         return 0
     if api_ready or web_port_open:
         raise RuntimeError(
-            f"พบ Web service เพียงบางส่วน กรุณาปิด process ที่ใช้ port {port}/8766 แล้วเปิดใหม่"
+            f"พบ Web service เพียงบางส่วน กรุณาปิด process ที่ใช้ port {port}/{API_PORT} แล้วเปิดใหม่"
         )
     if not (web_runtime / ".next" / "BUILD_ID").is_file():
         raise FileNotFoundError(f"ไม่พบ Web build ใน runtime: {web_runtime}")
@@ -160,17 +160,17 @@ def run(
     try:
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        environment["KOMI_WEB_PORT"] = str(port)
+        environment[WEB_PORT_KEY] = str(port)
         api = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "web_api:app", "--host", "127.0.0.1", "--port", "8766"],
+            [sys.executable, "-m", "uvicorn", "web_api:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
             cwd=source_root,
             env=environment,
         )
-        _wait_for_port("127.0.0.1", 8766, api)
+        _wait_for_port("127.0.0.1", API_PORT, api)
 
         runtime_values = read_web_runtime_values(web_runtime / ".env.local")
         environment.update(runtime_values)
-        environment["KOMI_WEB_PORT"] = str(port)
+        environment[WEB_PORT_KEY] = str(port)
         if standalone:
             certificate = Path(runtime_values.get("KOMI_TLS_CERT_FILE", ""))
             private_key = Path(runtime_values.get("KOMI_TLS_KEY_FILE", ""))
@@ -178,9 +178,9 @@ def run(
                 raise RuntimeError("ไม่พบ Certificate สำหรับเปิด Web Report ผ่าน HTTPS")
             environment.update(runtime_values)
             environment["HOSTNAME"] = "127.0.0.1"
-            environment["PORT"] = "3001"
+            environment["PORT"] = str(NEXT_PORT)
             web = subprocess.Popen([str(node), "server.js"], cwd=web_runtime, env=environment)
-            _wait_for_port("127.0.0.1", 3001, web)
+            _wait_for_port("127.0.0.1", NEXT_PORT, web)
             proxy = WebServiceManager._https_proxy_server(
                 certificate=certificate,
                 private_key=private_key,

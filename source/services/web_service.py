@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from services.web_port import read_web_port
+from services.web_port import API_PORT, DEFAULT_WEB_PORT, NEXT_PORT, read_web_port
 
 WebServiceState = Literal["stopped", "starting", "running", "external", "failed"]
 _PACKAGED_RUNTIME_STAMP = ".komi-packaged-runtime-build-id"
@@ -68,7 +68,7 @@ def _packaged_api_config(app: object):
     return uvicorn.Config(
         app,
         host="127.0.0.1",
-        port=8873,
+        port=API_PORT,
         access_log=False,
         log_level="warning",
         log_config=None,
@@ -131,7 +131,7 @@ class WebServiceManager:
             current = self.status()
             if current.state in {"starting", "running", "external"}:
                 return current
-            if _port_open(8873) or _port_open(read_web_port(self.runtime_root / ".env.local")):
+            if _port_open(API_PORT) or _port_open(read_web_port(self.runtime_root / ".env.local")):
                 return self.status(detail="Port already occupied; no external service is adopted or stopped")
             self._active_port = read_web_port(self.runtime_root / ".env.local")
             frozen = bool(getattr(sys, "frozen", False))
@@ -261,7 +261,7 @@ class WebServiceManager:
             )
             port = self._active_port if process_running and self._active_port else read_web_port(self.runtime_root / ".env.local")
             web_ready = _port_open(port)
-            api_ready = _port_open(8873)
+            api_ready = _port_open(API_PORT)
             if web_ready and api_ready and process_running:
                 state: WebServiceState = "running"
                 default_detail = "Web service พร้อมใช้งาน"
@@ -344,13 +344,13 @@ class WebServiceManager:
                 daemon=True,
             )
             api_thread.start()
-            self._wait_for_port(8873, timeout=20)
+            self._wait_for_port(API_PORT, timeout=20)
 
             environment = os.environ.copy()
             environment.update(read_web_runtime_values(env_path))
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
             environment["HOSTNAME"] = "127.0.0.1"
-            environment["PORT"] = "3084"
+            environment["PORT"] = str(NEXT_PORT)
             log_handle = self.log_path.open("ab")
             try:
                 node_process = subprocess.Popen(
@@ -368,7 +368,7 @@ class WebServiceManager:
                 )
             finally:
                 log_handle.close()
-            self._wait_for_port(3084, timeout=30, process=node_process)
+            self._wait_for_port(NEXT_PORT, timeout=30, process=node_process)
 
             proxy_server = self._https_proxy_server(
                 certificate=material.certificate_path,
@@ -449,7 +449,7 @@ class WebServiceManager:
 
     @staticmethod
     def _https_proxy_server(
-        *, certificate: Path, private_key: Path, port: int = 3083
+        *, certificate: Path, private_key: Path, port: int = DEFAULT_WEB_PORT
     ) -> http.server.ThreadingHTTPServer:
         """Expose the standalone Next server through TLS without build tooling."""
 
@@ -463,7 +463,7 @@ class WebServiceManager:
                     self.headers,
                     remote_address=str(self.client_address[0]),
                 )
-                upstream = http.client.HTTPConnection("127.0.0.1", 3084, timeout=30)
+                upstream = http.client.HTTPConnection("127.0.0.1", NEXT_PORT, timeout=30)
                 try:
                     upstream.request(self.command, self.path, body=body, headers=headers)
                     response = upstream.getresponse()

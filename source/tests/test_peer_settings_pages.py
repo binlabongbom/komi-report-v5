@@ -161,7 +161,7 @@ def test_client_receives_all_pages_with_one_approval_despite_lost_first_reply(mo
         return response.status_code, response.json(), "a" * 64, []
     monkeypatch.setattr(client, "_request", request)
     receiver = journal(tmp_path / "receiver.db")
-    candidate = SecondaryPeerCandidate("https://192.0.2.20:3000", "Synthetic", 1, "test", "a" * 64)
+    candidate = SecondaryPeerCandidate("https://192.0.2.20:3083", "Synthetic", 1, "test", "a" * 64)
     pages = 0
     for page in client.iter_settings_history_pages(candidate):
         outcome = receiver.receive_page(page)
