@@ -827,6 +827,12 @@ def _write_machine_sheet(
     grouped_costs = _costs_by_device(costs)
     for row_index, device in enumerate(devices, start=5):
         device_records = grouped_records.get(device.key, ())
+        if not device_records:
+            # รายชื่ออาจมาจากการตั้งค่าหรือบัญชีผู้ใช้ จึงยังสรุปยอดมิเตอร์ของเครื่องนี้ไม่ได้
+            # เว้นตัวเลขไว้เหมือนชีตรายวัน ส่วนแถวที่มีหลักฐานว่าอ่านได้ศูนย์ยังแสดงตามปกติ
+            empty = [device.label] + [None] * (total_columns - 2) + [_export_text("ไม่มีข้อมูล", "No data")]
+            _write_row(worksheet, row_index, empty, currency_columns=set())
+            continue
         device_costs = grouped_costs.get(device.key, ())
         row: list[object] = [device.label]
         print_available = _operation_available(device_records, "print")
