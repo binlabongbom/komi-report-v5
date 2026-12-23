@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 from i18n import tr
 from komi_snmp_profiler.device_profiles import WebMeterProtocol, resolve_device_meter_profile
 from services.support_diagnostics import diagnose
+from ui.styles import setup as setup_styles
 from ui.styles import text as text_styles
 from ui.styles.tokens import C_ACCENT, C_GREEN, C_RED, C_SECTION_TEXT, C_TEXT2, F_LG, F_MD, F_SM
 from widgets import btn, fnt
@@ -152,7 +153,7 @@ class PrinterAccessDialog(QDialog):
 
         group = QFrame()
         group.setObjectName("selected_printer_access")
-        group.setStyleSheet("QFrame#selected_printer_access{background:#FFFFFF;border:1px solid #D6E0EA;border-radius:8px;}")
+        group.setStyleSheet(setup_styles.PRINTER_ACCESS_GROUP)
         rows = QVBoxLayout(group)
         rows.setContentsMargins(12, 8, 12, 8)
         rows.setSpacing(7)
@@ -162,7 +163,7 @@ class PrinterAccessDialog(QDialog):
             if index:
                 line = QFrame()
                 line.setFixedHeight(1)
-                line.setStyleSheet("background:#E3EAF1;")
+                line.setStyleSheet(setup_styles.PRINTER_ACCESS_DIVIDER)
                 rows.addWidget(line)
             row = QHBoxLayout()
             identity = QVBoxLayout()

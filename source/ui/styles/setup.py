@@ -294,8 +294,8 @@ COMPANY_PAGE_READONLY_STYLE = (
 
 PRICE_PAGE_MODE_STYLE = (
     "QPushButton{background:#FFFFFF;color:#172033;border:1px solid "
-    "#CBD5E1;border-radius:6px;padding:14px "
-    "18px;font-weight:700;text-align:left;}QPushButton:hover{border-color:#7C91AA;background:"
+    "#CBD5E1;border-radius:6px;padding:8px "
+    "12px;font-weight:700;text-align:center;}QPushButton:hover{border-color:#7C91AA;background:"
     "#F8FAFC;}QPushButton:checked{background:#EAF3FB;color:#0B4F8A;border:2px solid "
     "#1769AA;}QPushButton:focus{border:2px solid #1769AA;background:#F8FCFF;}"
 )
@@ -341,3 +341,7 @@ COMPANY_PAGE_DISCLOSURE_STYLE = (
     "border-radius:4px;padding:7px;text-align:left;}"
     "QToolButton:focus{border-color:#0879C9;}"
 )
+
+PRINTER_ACCESS_GROUP = "QFrame#selected_printer_access{background:#FFFFFF;border:1px solid #D6E0EA;border-radius:8px;}"
+
+PRINTER_ACCESS_DIVIDER = "background:#E3EAF1;"

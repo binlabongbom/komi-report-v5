@@ -19,6 +19,7 @@ from i18n import tr
 from services.activity_timeline import load_day
 from ui.background_read import LatestRead
 from ui.numeric_inputs import NumericDateEdit
+from ui.styles import reports as reports_styles
 from ui.styles.reports import LEGACY_FILTER_INPUTS
 from widgets import ChevronComboBox, btn, paint_chevron
 
@@ -313,10 +314,7 @@ class ReadingTimeline(QWidget):
         self.date.setAccessibleName(tr("วันที่ตรวจสอบ", "Timeline date"))
         self.date.setCalendarPopup(True)
         self.date.setMaximumDate(QDate.currentDate())
-        self.date.setStyleSheet("QDateEdit{background:white;color:#223B56;border:1px solid #BAC9D9;"
-                                "border-radius:6px;padding:4px 9px;min-height:26px;min-width:114px;font-size:13px;}"
-                                "QDateEdit::drop-down{border:0;width:32px;}"
-                                "QDateEdit::down-arrow{image:none;width:0;height:0;}")
+        self.date.setStyleSheet(reports_styles.TIMELINE_DATE)
         self.today = btn(tr("วันนี้", "Today"), "outline")
         self.today.clicked.connect(self._today)
         for widget in (self.printer, self.date, self.today):
@@ -326,7 +324,7 @@ class ReadingTimeline(QWidget):
         root.setSpacing(8)
         bar = QHBoxLayout()
         self.head = QLabel()
-        self.head.setStyleSheet("color:#1B3856;font-size:15px;font-weight:700;")
+        self.head.setStyleSheet(reports_styles.TIMELINE_HEADING)
         self.head.setProperty("i18n_data", True)
         bar.addWidget(self.head)
         bar.addStretch()
@@ -347,7 +345,7 @@ class ReadingTimeline(QWidget):
         self.chart = TimeChart()
         root.addWidget(self.chart, 1)
         self.hint = QLabel()
-        self.hint.setStyleSheet("color:#526A83;font-size:12px;")
+        self.hint.setStyleSheet(reports_styles.TIMELINE_HINT)
         self.hint.setProperty("i18n_data", True)
         self.hint.setWordWrap(True)
         root.addWidget(self.hint)
@@ -355,8 +353,7 @@ class ReadingTimeline(QWidget):
         self.details.setReadOnly(True)
         self.details.setProperty("i18n_data", True)
         self.details.setAccessibleName(tr("รายละเอียดเหตุการณ์", "Event details"))
-        self.details.setStyleSheet("background:#F6F9FD;color:#193954;border:1px solid #D4E0EB;"
-                                   "border-radius:6px;padding:4px;font-size:13px;")
+        self.details.setStyleSheet(reports_styles.TIMELINE_DETAILS)
         self.details.setFixedHeight(108)
         root.addWidget(self.details)
         self.chart.selected.connect(self._select)

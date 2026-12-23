@@ -227,3 +227,19 @@ def quality_summary(warning: bool) -> str:
 def users_visualization_qss() -> str:
     """Keep the opt-in account view scoped; preserve its reviewed rules."""
     return 'QWidget#users_visualization{background:white;} QFrame#account_metric{background:white;border:1px solid #DEE5EE;border-radius:8px;} QLineEdit#account_search{padding:7px;border:1px solid #CCD7E5;border-radius:6px;min-height:26px;} QLineEdit#account_search:focus{border-color:#3977D5;}'
+
+TIMELINE_DATE = (
+    "QDateEdit{background:white;color:#223B56;border:1px solid #BAC9D9;"
+    "border-radius:6px;padding:4px 9px;min-height:26px;min-width:114px;font-size:13px;}"
+    "QDateEdit::drop-down{border:0;width:32px;}"
+    "QDateEdit::down-arrow{image:none;width:0;height:0;}"
+)
+
+TIMELINE_HEADING = "color:#1B3856;font-size:15px;font-weight:700;"
+
+TIMELINE_HINT = "color:#526A83;font-size:12px;"
+
+TIMELINE_DETAILS = (
+    "background:#F6F9FD;color:#193954;border:1px solid #D4E0EB;"
+    "border-radius:6px;padding:4px;font-size:13px;"
+)

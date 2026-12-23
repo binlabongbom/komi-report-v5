@@ -247,3 +247,5 @@ def detail_warning(warning: bool) -> str:
         if warning
         else "color:#52677D;border:none;"
     )
+
+DATABASE_DIVIDER = "background:#DFE7EF; border:0;"

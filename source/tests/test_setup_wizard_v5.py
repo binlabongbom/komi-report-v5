@@ -36,7 +36,7 @@ from komi_snmp_profiler.connectors import (
     WebConnectionSessionBusyError,
     WebConnectionTlsError,
 )
-from komi_snmp_profiler.credential_store import PUBLIC_FACTORY_ADMIN_PASSWORDS
+from komi_snmp_profiler.credential_store import AdminCredential, PUBLIC_FACTORY_ADMIN_PASSWORDS
 from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
 from runtime_config import load_runtime_settings
 from services.device_config import DeviceConfig, DeviceConfigRepository
@@ -302,7 +302,7 @@ def test_setup_wizard_uses_the_approved_five_step_flow(tmp_path):
         assert "A3 สี <b>4.00</b>" in pricing_review
         assert "A3 ขาวดำ <b>1.00</b> บาท/หน้า" in pricing_review
         assert wizard.next_button.text() == "บันทึกและเปิดโปรแกรม"
-        assert "พร้อมนำเครื่องพิมพ์เข้าระบบ" in wizard.review_ready_note.text()
+        assert "พร้อมบันทึกและเริ่มอ่านตามตาราง" in wizard.review_ready_note.text()
         registration_review = wizard.review_sections["registration"].text()
         assert f"Version {APP_VERSION}" in registration_review
         assert "bizhub C450i × 1" in registration_review
@@ -312,9 +312,9 @@ def test_setup_wizard_uses_the_approved_five_step_flow(tmp_path):
         assert wizard.privacy_notice_accepted.isHidden()
         assert wizard.registration_online_mode.isHidden()
         assert wizard.registration_offline_mode.isHidden()
-        assert REGISTRATION_NOTICE_VERSION in wizard.privacy_notice_status.text()
-        assert wizard.choose_database_path_button.text() == "Browse"
-        assert wizard.legacy_import_button.text() == "Import"
+        assert "เมื่อบันทึก จะลงทะเบียน" in wizard.privacy_notice_status.text()
+        assert wizard.choose_database_path_button.text() == "เลือกที่เก็บฐานใหม่…"
+        assert wizard.legacy_import_button.text() == "นำเข้าประวัติ V4.6…"
         assert wizard.first_started_input.width() < wizard.company_name_input.width()
         assert wizard.version_input.width() < wizard.company_name_input.width()
         wizard.view_privacy_notice_button.click()
@@ -322,6 +322,7 @@ def test_setup_wizard_uses_the_approved_five_step_flow(tmp_path):
         notice_dialog = wizard._wizard_child_dialogs[-1]
         notice_copy = notice_dialog.findChild(QPlainTextEdit).toPlainText()
         assert notice_dialog.isVisible()
+        assert REGISTRATION_NOTICE_VERSION in notice_copy
         assert "ข้อมูลที่ส่ง" in notice_copy
         assert "Serial Number" in notice_copy
         assert "ไม่ส่ง IP address" in notice_copy
@@ -753,7 +754,7 @@ def test_setup_wizard_uses_a_centered_screen_bounded_window(tmp_path):
         available = (wizard.screen() or app.primaryScreen()).availableGeometry()
 
         assert wizard.parent() is None
-        assert wizard.minimumWidth() == 800
+        assert wizard.minimumWidth() == 720
         assert wizard.minimumHeight() == 520
         assert wizard.width() <= min(1120, available.width())
         assert wizard.height() <= min(720, available.height())
@@ -786,7 +787,12 @@ def test_setup_wizard_stays_readable_when_macos_uses_a_dark_palette(tmp_path):
             wizard.company_form.fieldGrowthPolicy()
             == QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
-        assert wizard.company_name_input.minimumWidth() >= 470
+        wizard.resize(980, 620)
+        wizard.show()
+        app.processEvents()
+        assert wizard.company_name_input.isVisible()
+        assert wizard.company_name_input.width() >= 470
+        assert wizard.company_name_input.sizePolicy().horizontalPolicy().name == "Expanding"
         assert all("color:#334155" in label.styleSheet() for label in wizard.company_form_labels)
 
         _add_selected_device(wizard, "Virtual Printer", "127.0.0.1")
@@ -1304,7 +1310,7 @@ def test_device_test_worker_accepts_public_meter_for_public_capable_press_even_i
     counter = WebCounterValue("counter.total.total", "Total", 100, "Total", "test")
     monkeypatch.setattr(
         "ui.setup.workers.MeterReader.read",
-        lambda _reader, host: MeterReading.create(
+        lambda _reader, host, *, model, web_protocol, serial: MeterReading.create(
             host,
             [counter],
             "web_connection_public",
@@ -1456,16 +1462,19 @@ def test_setup_wizard_keeps_successful_public_factory_password_only_in_memory_un
         _add_selected_device(wizard, "Legacy Office", "192.0.2.7")
         wizard.discovered_devices[0]["password"] = ""
         wizard._test_generation = 5
+        synthetic = secrets.token_urlsafe(18)
 
         wizard._test_result(
             DeviceTestResult(
                 generation=5,
                 host="192.0.2.7",
                 slot=0,
+                used_factory=True,
+                restored_account=AdminCredential(password=synthetic),
                 payload={
                     "online": True,
                     "web_ok": True,
-                    "credential_default_index": 1,
+                    "web_auth_state": "admin",
                     "model": "KONICA MINOLTA bizhub C458",
                     "serial": "LEGACY-7",
                     "total": 100,
@@ -1473,11 +1482,13 @@ def test_setup_wizard_keeps_successful_public_factory_password_only_in_memory_un
             )
         )
 
-        assert wizard.discovered_devices[0]["password"] == PUBLIC_FACTORY_ADMIN_PASSWORDS[1]
+        entry = wizard.discovered_devices[0]
+        assert secrets.compare_digest(entry["password"], synthetic)
+        assert entry["credential_origin"] == "public_factory_default"
+        assert entry["remember_account"] is False
         with sqlite3.connect(database.get_db_path()) as connection:
             dump = "\n".join(connection.iterdump())
-        assert PUBLIC_FACTORY_ADMIN_PASSWORDS[0] not in dump
-        assert PUBLIC_FACTORY_ADMIN_PASSWORDS[1] not in dump
+        assert not any(value in dump for value in (*PUBLIC_FACTORY_ADMIN_PASSWORDS, synthetic))
         wizard.close()
         app.processEvents()
     finally:
@@ -1674,7 +1685,12 @@ def test_setup_keeps_local_configuration_but_does_not_open_when_registration_enq
         assert wizard.result() == int(QDialog.DialogCode.Rejected)
         assert DeviceConfigRepository().setup_complete() is True
         assert database.get_cfg("registration_status") == "action_required"
-        assert not wizard.registration_offline_button.isVisible()
+        # ปุ่มนี้เป็นทางเข้าโหมดฉุกเฉินเท่านั้น ไม่มีการเปิดโหมดไฟล์สิทธิ์เก่า
+        from ui.policy import issuer_available
+        assert wizard.registration_offline_mode.isHidden()
+        assert wizard.registration_offline_button.isVisible()
+        assert "โหมดฉุกเฉิน" in wizard.registration_offline_button.text()
+        assert wizard.registration_offline_button.isEnabled() == issuer_available()
         wizard.close()
         app.processEvents()
     finally:
@@ -1727,7 +1743,12 @@ def test_setup_hidden_legacy_mode_cannot_bypass_online_registration(tmp_path):
         assert state["mode"] == "online"
         assert state["notice_version"] == REGISTRATION_NOTICE_VERSION
         assert state["notice_accepted_at"]
-        assert not wizard.registration_offline_button.isVisible()
+        # ปุ่มนี้เป็นทางเข้าโหมดฉุกเฉินเท่านั้น ไม่มีการเปิดโหมดไฟล์สิทธิ์เก่า
+        from ui.policy import issuer_available
+        assert wizard.registration_offline_mode.isHidden()
+        assert wizard.registration_offline_button.isVisible()
+        assert "โหมดฉุกเฉิน" in wizard.registration_offline_button.text()
+        assert wizard.registration_offline_button.isEnabled() == issuer_available()
         wizard.close()
         app.processEvents()
     finally:
@@ -2020,15 +2041,17 @@ def test_setup_wizard_does_not_scan_before_user_enters_device_step(tmp_path):
         database.set_db_path(original_path)
 
 
-def test_setup_wizard_creates_and_persists_selected_database_path(tmp_path):
+def test_setup_wizard_creates_and_persists_selected_database_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("KOMI_V53_DB_PATH", raising=False)
     original_path = _wizard_database(tmp_path)
     app = QApplication.instance() or QApplication([])
-    target = tmp_path / "customer-data" / "KOMI_Report_V5.db"
+    target = tmp_path / "customer-data" / "KOMI_Report_V5_3.db"
     runtime_config = tmp_path / "runtime.toml"
     try:
         wizard = SetupWizardV5(runtime_config_path=str(runtime_config))
 
         assert wizard.database_path_input.text() == str(Path(database.get_db_path()).resolve())
+        assert not wizard._set_database_destination(str(target.with_name("KOMI_Report_V5.db")))
         assert wizard._set_database_destination(str(target)) is True
         assert not target.exists()
 
@@ -2184,30 +2207,59 @@ def test_setup_wizard_price_fields_keep_currency_outside_the_input(tmp_path):
         database.set_db_path(original_path)
 
 
-def test_setup_wizard_shared_pricing_and_billing_fit_without_scrolling(tmp_path):
+@pytest.mark.parametrize("language", ("th", "en"))
+def test_setup_wizard_shared_pricing_and_billing_fit_without_scrolling(tmp_path, language):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+
+    from i18n import get_language, set_language
+    from ui.styles.application import build_qss
+    from ui.styles.typography import configure_application_font
+
     original_path = _wizard_database(tmp_path)
     app = QApplication.instance() or QApplication([])
+    previous = (get_language(), app.styleSheet(), app.font())
+    wizard = None
     try:
+        configure_application_font(app)
+        app.setStyleSheet(build_qss())
         wizard = SetupWizardV5(legacy_source_paths=[])
-        wizard.stack.setCurrentIndex(3)
-        wizard.resize(1120, 720)
+        _add_selected_device(wizard, "Example", "192.0.2.10")
+        wizard._set_wizard_language(language)
+        wizard._enter_price_step()
         wizard.show()
-        app.processEvents()
-
-        assert wizard.shared_price_mode.isChecked()
-        assert wizard.price_scroll.verticalScrollBar().maximum() == 0
-        assert wizard.billing_section.isVisible()
-        assert wizard.billing_section.geometry().bottom() <= wizard.price_scroll.viewport().height()
-        assert wizard.waste_paper_pct.isVisible()
-        assert wizard.billing_end_day.isVisible()
-
-        wizard.resize(980, 620)
-        app.processEvents()
-        assert wizard.price_scroll.verticalScrollBar().maximum() == 0
-        assert wizard.billing_section.geometry().bottom() <= wizard.price_scroll.viewport().height()
-        wizard.close()
-        app.processEvents()
+        wizard.shared_price_row["a4_color"].setValue(9234.56)
+        wizard.waste_paper_pct.setValue(2.5)
+        wizard.billing_end_day.setCurrentIndex(30)
+        for width, height in ((1120, 720), (980, 620), (720, 520), (980, 620)):
+            wizard.resize(width, height)
+            QTest.qWait(50)
+            view = wizard.price_scroll
+            assert wizard.size().width() == width
+            assert view.horizontalScrollBar().maximum() == 0
+            assert wizard.shared_price_mode.isChecked()
+            assert wizard.billing_section.isVisible()
+            if width >= 980:
+                assert view.verticalScrollBar().maximum() == 0
+                assert wizard.billing_section.geometry().bottom() < view.viewport().height()
+            else:
+                view.verticalScrollBar().setValue(view.verticalScrollBar().maximum())
+                app.processEvents()
+            for control in (wizard.waste_paper_pct, wizard.billing_end_day):
+                assert control.isVisible()
+                start = control.mapTo(view.viewport(), QPoint())
+                assert view.viewport().rect().contains(control.rect().translated(start))
+            assert wizard.shared_price_row["a4_color"].value() == 9234.56
+            assert wizard.waste_paper_pct.value() == 2.5
+            assert wizard.billing_end_day.currentData() == 31
     finally:
+        if wizard is not None:
+            wizard.close()
+            wizard.deleteLater()
+            app.processEvents()
+        set_language(previous[0])
+        app.setStyleSheet(previous[1])
+        app.setFont(previous[2])
         database.set_db_path(original_path)
 
 
@@ -2391,7 +2443,8 @@ def test_legacy_printer_with_successful_history_skips_new_baseline_and_back_skip
     reopened.close()
 
 
-def test_confirmed_meter_is_committed_to_the_selected_first_run_database(tmp_path):
+def test_confirmed_meter_is_committed_to_the_selected_first_run_database(tmp_path, monkeypatch):
+    monkeypatch.delenv("KOMI_V53_DB_PATH", raising=False)
     QApplication.instance() or QApplication([])
     original_path = database.get_db_path()
     database.set_cfg("company_name", "First run customer")
@@ -2493,8 +2546,8 @@ def test_setup_worker_passes_explicit_xml_choice_even_when_snmp_identifies_unkno
     monkeypatch.setattr("ui.setup.workers.SnmpTotalProbe.read", lambda *_: SimpleNamespace(
         model="bizhub 457", serial="SYNTHETIC", total=100, total_oid="1.2.3", oid_values=()))
     calls = []
-    def read(reader, host, *, model, web_protocol):
-        calls.append((model, web_protocol))
+    def read(reader, host, *, model, web_protocol, serial):
+        calls.append((model, web_protocol, serial))
         return MeterReading.create(host,
             [WebCounterValue("counter.total.total", "Total", 100, "Total", "synthetic")],
             "xml", WebAuthState.PUBLIC if protocol == "legacy_xml_public" else WebAuthState.ADMIN)
@@ -2502,7 +2555,7 @@ def test_setup_worker_passes_explicit_xml_choice_even_when_snmp_identifies_unkno
     device = DeviceConfig(0, "Synthetic", "192.0.2.10", web_protocol=protocol)
     result = DeviceTestWorker([device])._test(device)
     assert result["web_ok"]
-    assert calls == [("bizhub 457", protocol)]
+    assert calls == [("bizhub 457", protocol, "SYNTHETIC")]
 
 
 def test_waste_hover_explains_quantity_rounding_and_preserves_zero():

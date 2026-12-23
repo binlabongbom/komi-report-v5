@@ -401,7 +401,7 @@ class PageSettings(QWidget):
         def section_heading(label):
             line = QFrame()
             line.setFixedHeight(1)
-            line.setStyleSheet("background:#DFE7EF; border:0;")
+            line.setStyleSheet(settings_styles.DATABASE_DIVIDER)
             l3.addWidget(line)
             label.setStyleSheet(settings_styles.ADVANCED_HEADING)
             label.setProperty("i18n_data", True)
