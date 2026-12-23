@@ -507,3 +507,218 @@ def test_cancel_while_waiting_for_local_sample_keeps_export_unwritten(tmp_path, 
         export_report_selection(target, day, day, database_path=database.get_db_path(),
                                 cancelled=cancelled, progress=lambda *_: None)
     assert cancelled.is_set() and not target.exists()
+
+
+def _peer_read_after_last_local(web, epoch, day, readings, *, total=101):
+    """จำลองการอ่านหลังเปลี่ยนเครื่องอ่าน แยกวันที่ของกลุ่มออกจากวันที่ในเครื่อง"""
+    with database._open(commit=False) as conn:
+        row = conn.execute("SELECT document_json FROM slot_meter_epochs WHERE id=?", (epoch,)).fetchone()
+    anchor = json.loads(row[0])["document"]["baseline_event"]["payload"]
+    events = []
+    for offset, (name, count) in enumerate(readings):
+        at = datetime.combine(day, time(18 + offset), THAI).astimezone(UTC)
+        reading = _reading(at, total=total, account=count, name=name)
+        payload = dict(
+            anchor, format="komi.web.observation.v2", meter_epoch_id=epoch,
+            origin="peer", read_id=f"after-{offset}", observed_at=at.isoformat(),
+            reading=json.loads(_json(reading.to_dict())),
+        )
+        events.append({"id": hashlib.sha256(_json(payload).encode()).hexdigest(), "payload": payload})
+    for batch in (events[::-1], events):
+        web.receive(batch, expected_slot=0, expected_serial=SERIAL, expected_epoch=epoch)
+
+
+@pytest.mark.parametrize("readings", [[("", 6)], [("", 6), ("", 6)], [("", 6), ("Team", 6)]])
+def test_nameless_flat_peer_keeps_proven_usage_under_review(readings):
+    from contextlib import closing
+
+    from fastapi.testclient import TestClient
+
+    import web_api
+
+    day = date(2026, 10, 1)
+    web, epoch = _group(day, increase_at=15)
+    _peer_read_after_last_local(web, epoch, day, readings)
+    with closing(TestClient(web_api.app, raise_server_exceptions=False)) as client:
+        result = client.get(f"/api/v1/reports/users?period_start={day}&period_end={day}")
+        assert result.status_code == 200
+        row, = result.json()["items"]
+        assert (row["subject_name"], row["latest_total"], row["usage"]) == ("Team", 6, 1)
+        assert row["needs_review"]
+    rows = load_raw_counter_history([0], period_start=day, period_end=day)
+    account, = [r for r in rows if r.canonical_field == ACCOUNT]
+    assert account.pending_review and account.needs_review
+    assert sum(r.delta_value for r in rows if r.canonical_field == TOTAL) == 1
+
+
+@pytest.mark.parametrize(
+    "readings",
+    [[("", 7)], [("", 5)], [("", 6), ("TEAM", 6)], [("", 6), ("Team", 7)], [("", None)]],
+)
+def test_missing_name_cannot_hide_new_usage_rename_reset_or_missing_sample(readings):
+    day = date(2026, 10, 1)
+    web, epoch = _group(day, increase_at=15)
+    _peer_read_after_last_local(web, epoch, day, readings)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+def test_flat_named_samples_and_unchanged_id_only_tail_show_numeric_zero_with_review(tmp_path):
+    from contextlib import closing
+    from threading import Event
+
+    from openpyxl import load_workbook
+
+    from services.report_export_job import export_report_selection
+    from services.roaming_report import window_label
+
+    day = date(2026, 10, 1)
+    web, epoch = _group(day)
+    _peer_read_after_last_local(web, epoch, day, [("", 5)], total=100)
+    with database._open(commit=False) as conn:
+        evidence = load_shared_counter_days(conn, [0], start=day, end=day, report_only=True)
+        record, = [r for r in evidence if r.field == ACCOUNT]
+        assert record.delta == 0 and record.account_window.name == "Team"
+        assert window_label((record.account_window,)) == "0"
+    path = tmp_path / "flat-review.xlsx"
+    export_report_selection(
+        path, day, day, database_path=database.get_db_path(), cancelled=Event(), progress=lambda *_: None
+    )
+    with closing(load_workbook(path, data_only=True)) as book:
+        sheet = book["มุมมองผู้ใช้"]
+        header = list(next(sheet.iter_rows(min_row=4, max_row=4, values_only=True)))
+        row, = [r for r in sheet.values if r[0] == "Team"]
+        assert row[header.index("รวมหน้า")] == row[header.index("จำนวนหน้า")] == 0
+        assert "ตรวจ" in row[-1]
+
+
+@pytest.mark.parametrize(
+    "names, counts, expected",
+    [
+        (["Group", "Group", "", "", "Group", "Group"], [1, 2, 2, 2, 2, 4], 3),
+        (["Group", "Group", ""], [1, 1, 1], 0),
+        (["Group", ""], [1, 1], None),
+        (["Group", "", "Group"], [1, 1, 1], None),
+    ],
+)
+def test_flat_id_only_segments_count_only_adjacent_named_pairs(names, counts, expected):
+    from services.roaming_report import EpochHistory, read_neighbors, verified_named_segments, window_label
+
+    key = (ACCOUNT, "account", "3")
+    times = [datetime(2026, 8, 8, hour, tzinfo=UTC) for hour in range(len(names))]
+    values = dict(zip(times, counts, strict=True))
+    labels = {("3", t): name for t, name in zip(times, names, strict=True)}
+    proof = EpochHistory({key: values}, set(), {key: times}, labels, read_neighbors(times))
+    window = verified_named_segments(proof, key, times)
+    assert window.name == "Group" and window.increase == expected
+    assert window.reportable == (expected is not None)
+    assert not window.preserve_allocation
+    if expected is None:
+        assert window_label((window,), numeric=True) == "รอตรวจ"
+    elif expected == 0:
+        assert window_label((window,), numeric=True) == 0
+    else:
+        assert window_label((window,)) == "ช่วง +3"
+    assert all(labels["3", t] == name for t, name in zip(times, names, strict=True))
+
+
+@pytest.mark.parametrize("fault", ["conflict", "missing", "rename", "gap", "reset", "new-value", "no-name"])
+def test_flat_id_only_segments_never_override_a_conflict_or_gap(fault):
+    from services.roaming_report import EpochHistory, read_neighbors, verified_named_segments
+
+    key = (ACCOUNT, "account", "001")
+    a, b, c = (datetime(2026, 8, 8, hour, tzinfo=UTC) for hour in range(3))
+    names = ["Group", "Group", ""]
+    values = {a: 1, b: 2, c: 2}
+    if fault == "conflict":
+        names[1] = None
+    if fault == "rename":
+        names[1] = "GROUP"
+    if fault == "no-name":
+        names = ["", "", ""]
+    if fault in {"reset", "new-value"}:
+        values[c] = 1 if fault == "reset" else 3
+    if fault == "missing":
+        del values[c]
+    labels = {("001", at): name for at, name in zip((a, b, c), names, strict=True)}
+    observed = [a, b, c]
+    if fault == "gap":
+        observed.append(b + timedelta(seconds=30))
+    proof = EpochHistory({key: values}, set(), {key: sorted(values)}, labels, read_neighbors(observed))
+    assert verified_named_segments(proof, key, [a, b, c]) is None
+
+
+def test_reviewed_zero_requires_every_segment_to_be_reportable():
+    from services.roaming_report import AccountWindow, window_label
+
+    known = AccountWindow("Group", 0, "two named readings", reportable=True)
+    withheld = AccountWindow("Group", 0, "source not ready", reportable=False)
+    assert window_label((known,), numeric=True) == 0
+    assert window_label((known, withheld), numeric=True) == "รอตรวจ"
+    assert window_label((withheld,), numeric=True) == "รอตรวจ"
+    assert window_label((withheld,), english=True) == "Review"
+
+
+def _last_local_read(web, epoch, day, count, *, name="", total=100):
+    at = datetime.combine(day, time(20), THAI)
+    reading = _reading(at.astimezone(UTC), account=count, name=name, total=total)
+    web.record(0, reading, at=at.astimezone(UTC), serial=SERIAL, printer_name="Office", epoch_id=epoch)
+    RawCounterHistoryStore().update_reading(0, reading, at=at)
+
+
+@pytest.mark.parametrize("prior_use", [False, True])
+def test_held_local_id_after_peer_does_not_erase_named_history(prior_use):
+    # เคยรีเซ็ตมาก่อน แคชของผู้อ่านบันทึกชื่อว่างตามรอบใหม่ แต่เครื่องรับยังมีชื่อเก่า
+    day = date(2026, 10, 1)
+    before = day - timedelta(days=1)
+    web, epoch = _group(day, prior_hold=True, prior_use=prior_use)
+    total, account = 100 + int(prior_use), 5 + int(prior_use)
+    _peer_read_after_last_local(web, epoch, day, [("", account)], total=total)
+    require_comparable_report_sources([0], day, day)
+    _last_local_read(web, epoch, day, account, total=total)
+
+    def raw():
+        with database._open(commit=False) as conn:
+            return conn.execute(
+                "SELECT subject_name,counter_review_json,delta_value FROM daily_raw_counter_records "
+                "WHERE canonical_field=? AND record_date=?", (ACCOUNT, day.isoformat())
+            ).fetchone()
+
+    stored = raw()
+    assert stored[0] == "" and json.loads(stored[1]) and stored[2] == 0
+    for start, end in ((day, day), (before, before), (before, day)):
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        assert sum(r.delta_value for r in rows if r.canonical_field == TOTAL) == int(prior_use and start == before)
+        records = [r for r in rows if r.canonical_field == ACCOUNT]
+        assert len(records) == (end - start).days + 1
+        assert all(r.needs_review and r.pending_review for r in records)
+        assert all(r.delta_value == 0 for r in records)
+        if end == day:
+            selected, = (r for r in records if r.record_date == day)
+            assert selected.account_window.name == "Team"
+            assert selected.account_window.increase == 0
+            assert not selected.account_window.preserve_allocation
+    assert raw() == stored
+
+
+@pytest.mark.parametrize("name,count", [("", 6), ("", 4), ("TEAM", 5), ("1", 5), ("", None)])
+def test_held_local_id_cannot_hide_change_or_missing_sample(name, count):
+    day = date(2026, 10, 1)
+    web, epoch = _group(day, prior_hold=True)
+    _peer_read_after_last_local(web, epoch, day, [("", 5)], total=100)
+    _last_local_read(web, epoch, day, count, name=name)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+def test_blank_held_cache_without_id_only_local_observation_is_refused():
+    day = date(2026, 10, 1)
+    web, epoch = _group(day, prior_hold=True)
+    _peer_read_after_last_local(web, epoch, day, [("", 5)], total=100)
+    with database._open() as conn:
+        conn.execute(
+            "UPDATE daily_raw_counter_records SET subject_name='' WHERE record_date=? AND canonical_field=?",
+            (day.isoformat(), ACCOUNT),
+        )
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)

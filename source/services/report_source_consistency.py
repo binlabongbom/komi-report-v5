@@ -114,7 +114,7 @@ class _CalendarProof:
     def reconcile_day(self, slot, row, first, last, shared, start, end):
         from bisect import bisect_left
 
-        from services.roaming_report import DROP, SUBJECT_HOLDS
+        from services.roaming_report import DROP, SUBJECT_HOLDS, verified_named_segments
         from services.shared_report_history import load_shared_counter_days
 
         (day, field, kind, identity, opening, closing, delta, _, _, resets,
@@ -159,6 +159,11 @@ class _CalendarProof:
         increase = closing - opening
         dropped_account = kind == "account" and key in self.proof.drops
         held = dropped_account and hold is not None
+        comparison_name = (name or "").strip()
+        # หลังรีเซ็ต แคชใช้ชื่อจากรอบสุดท้ายแม้เครื่องให้เพียง ID ขณะที่ฝั่งรับยังมีชื่อเดิม
+        # เทียบกับชื่อที่อ่านได้จริงตอนต้นช่วงเท่านั้น รอบไร้ชื่อต้องผ่านการตรวจทีละคู่ด้านล่าง
+        if held and name == "" and not early_only and self.proof.account_names.get((identity, last)) == "":
+            comparison_name = self.proof.account_names.get((identity, first))
         if early_only and (increase or delta):
             raise ReportSourceAmbiguity()
         if (increase < 0 or (delta != increase and not (held and delta == 0))
@@ -189,8 +194,15 @@ class _CalendarProof:
             if withheld and hold is None:
                 peer_hold = True
             # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
+            # ตรวจหลักฐานจากจุดดิบซ้ำก่อนใช้ยอดแสดงผล ไม่มีการเติมชื่อให้รอบที่ขาด
+            partial = None
+            if witness.account_window is not None:
+                partial = verified_named_segments(self.proof, key, times)
+                if (partial is None or partial != witness.account_window
+                        or partial.name != comparison_name or (partial.increase or 0) != high - low):
+                    raise ReportSourceAmbiguity()
             if (witness.epoch_id != self.epoch["id"] or not witness.billing_safe
-                    or witness.estimated or witness.gaps or witness.account_window
+                    or witness.estimated or witness.gaps
                     or witness.covered_days != (date_key,) or witness.count != len(times)
                     or _stamp(witness.first_at) != times[0] or _stamp(witness.last_at) != times[-1]
                     or (witness.delta != high - low and not withheld)
@@ -205,9 +217,10 @@ class _CalendarProof:
                         or (v1 > v0 and not (previous_use or local_use))):
                     raise ReportSourceAmbiguity()
             if kind:
-                if (kind != "account" or not identity or not (name or "").strip()
+                if (kind != "account" or not identity or not comparison_name
                         or set(witness.issues) - SUBJECT_HOLDS
-                        or any(self.proof.account_names.get((identity, at)) != name.strip() for at in times)):
+                        or (partial is None and any(
+                            self.proof.account_names.get((identity, at)) != comparison_name for at in times))):
                     raise ReportSourceAmbiguity()
                 # คงคำเตือนเดิมของบัญชีไว้ ห้ามสรุปว่าได้รับการตรวจแล้ว
                 if hold is not None and (

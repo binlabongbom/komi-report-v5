@@ -2,9 +2,9 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
 from bisect import bisect_left
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 from typing import NamedTuple
@@ -141,6 +141,49 @@ def account_day_names(proof, zone):
     return names
 
 
+def verified_named_segments(proof, key, times):
+    """รับเฉพาะผลต่างที่ปลายทั้งสองมีชื่อเดียวกัน รอบไร้ชื่อต้องมีค่าเท่าเดิม"""
+    if key[1] != "account" or not key[2] or len(times) < 2:
+        return None
+    values = proof.points.get(key, {})
+    names = proof.account_names
+    previous = times[0]
+    name = names.get((key[2], previous))
+    if not name or previous not in values:
+        return None
+    blank_seen = named_pair = False
+    segments = []
+    first = previous
+    for at in times[1:]:
+        observed = names.get((key[2], at))
+        # ค่าว่างคือเครื่องส่งเฉพาะเลขบัญชี ส่วน None คือชื่อขัดกันหรือไม่มีรอบ
+        if observed not in ("", name) or at not in values or proof.neighbors[at][0] != previous:
+            return None
+        if values[at] < values[previous]:
+            return None
+        if not observed or not names[key[2], previous]:
+            if values[at] != values[previous]:
+                return None
+            if values[previous] > values[first]:
+                segments.append((first, previous, values[first], values[previous]))
+            blank_seen = True
+            first = at
+        else:
+            named_pair = True
+            if values[at] == values[first]:
+                first = at
+        previous = at
+    if not blank_seen:
+        return None
+    if values[previous] > values[first]:
+        segments.append((first, previous, values[first], values[previous]))
+    increase = sum(end - start for _, _, start, end in segments)
+    note = "บางรอบมีเพียง ID ชื่อและยอดรายวันยังรอตรวจ แสดงเฉพาะช่วงที่ยืนยันชื่อได้"
+    details = "\n".join([note, *(_note(*part) for part in segments)])
+    # ศูนย์ต้องมาจากรอบติดกันที่มีชื่อทั้งคู่ ห้ามแทนค่าที่ยังขาดด้วยศูนย์
+    return AccountWindow(name, increase if named_pair else None, details, reportable=named_pair)
+
+
 def account_windows(proof, key, zone, *, day_names=None):
     """แยกเฉพาะวันซึ่งนำยอดจากชื่อหรือรอบก่อนหน้ามารวมไม่ได้"""
     if not proof or key[1] != "account" or not key[2]:
@@ -162,6 +205,7 @@ def account_windows(proof, key, zone, *, day_names=None):
         )
         skipped = previous is not None and before != previous
         if new_day:
+            day_start = index
             gap = before is not None and before.astimezone(zone).date() == day
             # ปัญหาของวันก่อนยังต้องเตือน แต่ไม่ตัดช่วงที่อ่านครบภายในวันใหม่
             boundary = changed or skipped
@@ -184,6 +228,12 @@ def account_windows(proof, key, zone, *, day_names=None):
         if not (boundary or ambiguous or gap):
             continue
 
+        if ambiguous and not gap and not boundary:
+            partial = verified_named_segments(proof, key, times[day_start:index + 1])
+            if partial is not None:
+                windows[day] = partial
+                continue
+
         # รวมเฉพาะผลต่างในช่วงที่ติดกัน ไม่ลบข้ามรอบหาย ชื่อใหม่ หรือการรีเซ็ต
         increase = value - opening if name and value > opening else None
         if increase is not None:
@@ -199,9 +249,11 @@ def account_windows(proof, key, zone, *, day_names=None):
     return windows
 
 
-def window_label(windows, *, english=False):
+def window_label(windows, *, english=False, numeric=False):
+    if windows and all(w.reportable and w.increase == 0 for w in windows):
+        return 0 if numeric else "0"
     # ค่าเป็นข้อความเพื่อไม่ให้ Excel รวมยอดช่วงนี้เป็นยอดรายวันโดยอัตโนมัติ
-    if len(windows) == 1 and windows[0].increase is not None:
+    if len(windows) == 1 and windows[0].increase:
         return ("Interval +" if english else "ช่วง +") + str(windows[0].increase)
     return "Review" if english else "รอตรวจ"
 

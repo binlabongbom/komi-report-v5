@@ -1025,7 +1025,7 @@ def _write_user_sheet(
         if windows:
             # แถวที่รอตรวจผูกกับบัญชีบนเครื่องเดียว ยอดนี้ใช้แสดงผลโดยไม่จัดสรรราคา
             interval = sum(report_usage(record) for record in subject_records) or window_label(
-                windows, english=_export_language.get() == "en")
+                windows, english=_export_language.get() == "en", numeric=True)
         subject_keys_by_device = defaultdict(set)
         subject_usage = defaultdict(float)
         for record in subject_records:
