@@ -49,8 +49,57 @@ function GranularitySelect({ value, onChange, language }: { value: HistoryGranul
   return <label className="compact-select">{tr(language, "มุมมอง", "View")}<select value={value} onChange={event => onChange(event.target.value as HistoryGranularity)}>{Object.entries(granularityLabels).map(([key, label]) => <option value={key} key={key}>{tr(language, label.th, label.en)}</option>)}</select></label>;
 }
 
+type CostEvidence = Pick<HistoryItem, "net_cost" | "provisional_days" | "provisional_cost_available">;
+
+// API รวมราคาที่ทราบไว้แม้บางวันยังคำนวณไม่ได้ ต้องดูหลักฐานก่อนแสดงยอดรวม
+export function reportCost(item: CostEvidence, currency = true) {
+  if (!Number.isFinite(item.net_cost) || (item.provisional_days && !item.provisional_cost_available)) return "—";
+  return (item.provisional_days ? "~" : "") + (currency ? "฿" : "") + money(item.net_cost);
+}
+
+function HistoryRow({ item, language }: { item: HistoryItem; language: Language }) {
+  const mixedSlots = item.mixed_identity_slots ?? [];
+  const cost = reportCost(item);
+  const review = Boolean(item.held_days || item.incomplete_days || mixedSlots.length || cost === "—");
+  const prefix = item.provisional_days ? "~" : "";
+  return <tr>
+    <td><strong>{formatDate(item.period_start, language)}</strong><small>{tr(language, "ถึง", "to")} {formatDate(item.period_end, language)}</small></td>
+    <td>{prefix}{num(item.color)}</td><td>{prefix}{num(item.bw)}</td>
+    <td>{prefix}{num(item.scan)}</td><td>{prefix}{num(item.usage)}</td>
+    <td>{cost}</td>
+    <td>
+      {review ? <span className="status review">{tr(language, "ตรวจสอบ", "Review")}</span>
+        : item.provisional_days ? <span className="status provisional">{tr(language, "รอตรวจ", "Provisional")}</span>
+        : <span className="status online">{tr(language, "ยืนยันแล้ว", "Confirmed")}</span>}
+      {cost === "—" && <small>{tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")}</small>}
+      {mixedSlots.length > 0 && <small>{tr(language, "เปลี่ยนเครื่องใน Slot", "Printer changed in slot")} {mixedSlots.map(slot => slot + 1).join(", ")}</small>}
+    </td>
+  </tr>;
+}
+
 export function UsageView({ history, granularity, onGranularity, language, loading }: { history: HistoryItem[]; granularity: HistoryGranularity; onGranularity: (value: HistoryGranularity) => void; language: Language; loading: boolean }) {
-  return <section className="view-stack"><div className="section-intro"><div><h2>{tr(language, "ยอดใช้งานและค่าใช้จ่าย", "Usage and cost history")}</h2><p>{tr(language, "แสดงประวัติทั้งหมด ไม่ผูกกับช่วงวันที่ของ Overview", "Shows all history independently from the Overview date range")}</p></div><GranularitySelect value={granularity} onChange={onGranularity} language={language}/></div><article className="panel"><div className="table-wrap roomy"><table><thead><tr><th>{tr(language, "ช่วงเวลา", "Period")}</th><th>Color</th><th>B&W</th><th>Scan</th><th>{tr(language, "รวม", "Total")}</th><th>{tr(language, "ค่าใช้จ่ายสุทธิ", "Net cost")}</th><th>{tr(language, "คุณภาพข้อมูล", "Data quality")}</th></tr></thead><tbody>{loading ? <tr><td colSpan={7} className="empty-cell">{tr(language, "กำลังโหลดประวัติ…", "Loading history…")}</td></tr> : history.length ? [...history].reverse().map(item => { const mixedSlots = item.mixed_identity_slots ?? []; const needsReview = Boolean(item.held_days || item.incomplete_days || mixedSlots.length); const live = Boolean(item.provisional_days); const prefix = live ? "~" : ""; return <tr key={`${item.period_start}-${item.period_end}`}><td><strong>{formatDate(item.period_start, language)}</strong><small>{tr(language, "ถึง", "to")} {formatDate(item.period_end, language)}</small></td><td>{prefix}{num(item.color)}</td><td>{prefix}{num(item.bw)}</td><td>{prefix}{num(item.scan)}</td><td>{prefix}{num(item.usage)}</td><td>{live && !item.provisional_cost_available ? "—" : `${prefix}฿${money(item.net_cost)}`}</td><td>{needsReview ? <><span className="status review">{tr(language, "ตรวจสอบ", "Review")}</span>{mixedSlots.length > 0 && <small>{tr(language, "เปลี่ยนเครื่องใน Slot", "Printer changed in slot")} {mixedSlots.map(slot => slot + 1).join(", ")}</small>}</> : live ? <span className="status provisional">{tr(language, "ระหว่างวัน", "In progress")}</span> : <span className="status online">{tr(language, "ยืนยันแล้ว", "Confirmed")}</span>}</td></tr>; }) : <tr><td colSpan={7} className="empty-cell">{tr(language, "ยังไม่มีประวัติการใช้งาน", "No usage history yet")}</td></tr>}</tbody></table></div></article><p className="page-note">{tr(language, "เครื่องหมาย ~ คือข้อมูลวันนี้จาก Daily Cache ซึ่งยังไม่ปิด Billing Ledger", "The ~ symbol marks today’s Daily Cache data before the Billing Ledger is closed")}</p></section>;
+  return <section className="view-stack">
+    <div className="section-intro">
+      <div><h2>{tr(language, "ยอดใช้งานและค่าใช้จ่าย", "Usage and cost history")}</h2>
+        <p>{tr(language, "แสดงประวัติทั้งหมด ไม่ผูกกับช่วงวันที่ของ Overview", "Shows all history independently from the Overview date range")}</p>
+      </div>
+      <GranularitySelect value={granularity} onChange={onGranularity} language={language}/>
+    </div>
+    <article className="panel"><div className="table-wrap roomy"><table>
+      <thead><tr>
+        <th>{tr(language, "ช่วงเวลา", "Period")}</th><th>Color</th><th>B&W</th><th>Scan</th>
+        <th>{tr(language, "รวม", "Total")}</th><th>{tr(language, "ค่าใช้จ่ายสุทธิ", "Net cost")}</th>
+        <th>{tr(language, "คุณภาพข้อมูล", "Data quality")}</th>
+      </tr></thead>
+      <tbody>{loading
+        ? <tr><td colSpan={7} className="empty-cell">{tr(language, "กำลังโหลดประวัติ…", "Loading history…")}</td></tr>
+        : history.length
+          ? [...history].reverse().map(item => <HistoryRow key={item.period_start + "-" + item.period_end} item={item} language={language}/>)
+          : <tr><td colSpan={7} className="empty-cell">{tr(language, "ยังไม่มีประวัติการใช้งาน", "No usage history yet")}</td></tr>}
+      </tbody>
+    </table></div></article>
+    <p className="page-note">{tr(language, "เครื่องหมาย ~ หมายถึงยอดรวมที่มีข้อมูลรอตรวจ ส่วนขีด — หมายถึงยังคำนวณค่าใช้จ่ายไม่ได้", "A ~ marks totals that include provisional readings. A dash means the cost is unavailable.")}</p>
+  </section>;
 }
 
 function SettingsSummary({ settings, language }: { settings: SettingsData; language: Language }) {

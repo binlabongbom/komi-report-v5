@@ -3,7 +3,7 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Device, DeviceUsage, HistoryItem, Overview, UserItem } from "./dashboard-types";
 import { type Language, tr } from "./i18n";
-import { money, num, Sparkline, StatusBadge, WebReadWarning } from "./report-views";
+import { money, num, reportCost, Sparkline, StatusBadge, WebReadWarning } from "./report-views";
 import { buildUserRows } from "../lib/report-user-rows";
 
 function activateRow(event: KeyboardEvent, action: () => void) {
@@ -21,8 +21,59 @@ function usageTotal(device: DeviceUsage) {
   return device.usage.total;
 }
 
+// ช่องเดิมอาจมีเครื่องใหม่ จึงต้องจับคู่กับตัวตนเดียวกับแถวที่ผู้ใช้เลือก
+export function currentPrinterMeter(row: DeviceUsage | null, devices: Device[]) {
+  if (!row?.is_current_identity) return null;
+  const live = devices.find(device => device.slot === row.slot && (
+    row.serial ? device.serial === row.serial : !device.serial && row.host && device.host === row.host
+  ));
+  return live?.last_total ?? null;
+}
+
+function noReadings({ usage }: DeviceUsage) {
+  return usage.day_count === 0 && !usage.provisional_days && Boolean(usage.held_days || usage.incomplete_days);
+}
+
+function EmptyReadings({ loading, language, review }: { loading: boolean; language: Language; review: boolean }) {
+  return <div className="empty-state" role="status">
+    <strong>{loading ? tr(language, "กำลังโหลดข้อมูล…", "Loading readings…")
+      : review ? tr(language, "รอตรวจสอบ", "Needs review")
+      : tr(language, "ไม่มีข้อมูลการอ่านในช่วงนี้", "No readings in this period")}</strong>
+    {!loading && <p>{tr(language, "ยังยืนยันยอดใช้งานและค่าใช้จ่ายไม่ได้", "Usage and cost are not yet available.")}</p>}
+  </div>;
+}
+
+function CostNotice({ overview, language }: { overview: Overview; language: Language }) {
+  const { totals, data_quality: quality } = overview;
+  const partial = Boolean(totals.held_days || totals.incomplete_days);
+  const review = partial || quality?.status === "needs_review" || Boolean(quality?.mixed_identity_slots?.length);
+  const pending = totals.provisional_days > 0;
+  if (!review && !pending) return null;
+  const pages = tr(language, "หน้า", "pages");
+  const unit = tr(language, "บาท", "THB");
+  return <aside className="report-evidence" role="status">
+    {review && <strong>{tr(language, "รอตรวจสอบ", "Needs review")}{partial && tr(language, " · ยอดไม่ครบ", " · Partial total")}</strong>}
+    {pending && <>
+      <span><b>{tr(language, "ยืนยันแล้ว", "Confirmed")}</b> {num(totals.confirmed_usage)} {pages} · {money(totals.confirmed_net_cost)} {unit}</span>
+      <span><b>{tr(language, "รอตรวจ", "Provisional")}</b> {num(totals.provisional_usage)} {pages} · {totals.provisional_cost_available
+        ? money(totals.provisional_net_cost) + " " + unit
+        : tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")}</span>
+    </>}
+  </aside>;
+}
+
+function costCard(totals: Overview["totals"], label: string, language: Language) {
+  const value = reportCost(totals, false);
+  const unit = tr(language, "บาท", "THB");
+  const note = value === "—" ? tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")
+    : totals.held_days || totals.incomplete_days ? tr(language, "บาท · ยอดไม่ครบ", "THB · Partial total")
+    : totals.provisional_days ? tr(language, "บาท · รวมยอดรอตรวจ", "THB · Includes provisional cost") : unit;
+  return { label, value, unit, tone: "green", note };
+}
+
 function CloudKpis({ items }: { items: { label: string; value: string; unit: string; tone: string; note?: string }[] }) {
-  return <section className={`cloud-kpi-grid count-${items.length}`}>
+  const wide = items.some(item => item.value.length > 9);
+  return <section className={`cloud-kpi-grid count-${items.length}${wide ? " wide-values" : ""}`}>
     {items.map(item => <article className="cloud-kpi" key={item.label}>
       <i className={`cloud-kpi-mark ${item.tone}`}/>
       <span>{item.label}</span>
@@ -61,33 +112,36 @@ function ReportStatus({ row, language }: { row: DeviceUsage; language: Language 
   const status = row.usage.held_days || row.usage.incomplete_days
     ? <span className="status review">{tr(language, "ควรตรวจสอบ", "Review")}</span>
     : row.usage.provisional_days
-      ? <span className="status provisional">{tr(language, "ระหว่างวัน", "In progress")}</span>
+      ? <span className="status provisional">{tr(language, "รอตรวจ", "Provisional")}</span>
       : <StatusBadge status={row.status} language={language}/>;
   return <>{status}{row.is_current_identity && <WebReadWarning device={row} language={language}/>}</>;
 }
 
 export function CloudOverview({ overview, history, users, loading, language }: { overview: Overview | null; history: HistoryItem[]; users: UserItem[]; loading: boolean; language: Language }) {
   const rows = useMemo(() => buildUserRows(users), [users]);
-  const totals = overview?.totals;
-  const unavailable = "—";
+  if (loading || !overview || overview.empty || overview.devices.every(noReadings)) {
+    return <EmptyReadings loading={loading} language={language} review={Boolean(overview && !overview.empty)}/>;
+  }
+  const { totals } = overview;
   return <div className="cloud-view">
+    <CostNotice overview={overview} language={language}/>
     <CloudKpis items={[
-      { label: tr(language, "พิมพ์สี", "Color print"), value: loading ? unavailable : totals?.print_available ? num(totals.print_color) : unavailable, unit: tr(language, "หน้า", "pages"), tone: "blue" },
-      { label: tr(language, "พิมพ์ขาวดำ", "B&W print"), value: loading ? unavailable : totals?.print_available ? num(totals.print_bw) : unavailable, unit: tr(language, "หน้า", "pages"), tone: "slate" },
-      { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: loading ? unavailable : num(totals?.usage), unit: tr(language, "หน้า", "pages"), tone: "navy" },
-      { label: tr(language, "สำเนาสี", "Color copy"), value: loading ? unavailable : totals?.copy_available ? num(totals.copy_color) : unavailable, unit: tr(language, "หน้า", "pages"), tone: "orange" },
-      { label: tr(language, "สำเนาขาวดำ", "B&W copy"), value: loading ? unavailable : totals?.copy_available ? num(totals.copy_bw) : unavailable, unit: tr(language, "หน้า", "pages"), tone: "slate" },
-      { label: tr(language, "ค่าใช้จ่ายรวม", "Total cost"), value: loading ? unavailable : money(totals?.net_cost), unit: tr(language, "บาท", "THB"), tone: "green" },
+      { label: tr(language, "พิมพ์สี", "Color print"), value: totals.print_available ? num(totals.print_color) : "—", unit: tr(language, "หน้า", "pages"), tone: "blue" },
+      { label: tr(language, "พิมพ์ขาวดำ", "B&W print"), value: totals.print_available ? num(totals.print_bw) : "—", unit: tr(language, "หน้า", "pages"), tone: "slate" },
+      { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: num(totals.usage), unit: tr(language, "หน้า", "pages"), tone: "navy" },
+      { label: tr(language, "สำเนาสี", "Color copy"), value: totals.copy_available ? num(totals.copy_color) : "—", unit: tr(language, "หน้า", "pages"), tone: "orange" },
+      { label: tr(language, "สำเนาขาวดำ", "B&W copy"), value: totals.copy_available ? num(totals.copy_bw) : "—", unit: tr(language, "หน้า", "pages"), tone: "slate" },
+      costCard(totals, tr(language, "ค่าใช้จ่ายรวม", "Total cost"), language),
     ]}/>
     <section className="cloud-two-col">
       <Panel title={tr(language, "แนวโน้ม Print / Copy", "Print / Copy timeline")} subtitle={tr(language, "ยอดรวมทุกเครื่องในช่วงวันที่เลือก", "All printers in the selected date range")}><Sparkline values={history} language={language}/><div className="cloud-chart-foot">{tr(language, "Device Meter จาก Web Connection", "Device Meter from Web Connection")}</div></Panel>
       <Panel title={tr(language, "สัดส่วน Color, B&W และ Scan", "Color, B&W and Scan mix")} subtitle={tr(language, "ไม่บวก Scan เข้ากับยอดพิมพ์", "Scan is not added to print usage")}><MixBars values={[
-        { label: "Color", value: totals?.color ?? 0, tone: "orange" },
-        { label: "B&W", value: totals?.bw ?? 0, tone: "slate" },
-        { label: "Scan", value: totals?.scan ?? 0, tone: "cyan" },
+        { label: "Color", value: totals.color, tone: "orange" },
+        { label: "B&W", value: totals.bw, tone: "slate" },
+        { label: "Scan", value: totals.scan, tone: "cyan" },
       ]}/></Panel>
       <Panel title={tr(language, "ผู้ใช้งานสูงสุด", "Top users")} subtitle="User Authentication / Account Track"><BarList rows={rows.slice(0, 8).map(row => ({ label: row.name, value: row.usage, meta: row.type === "user" ? "User" : "Account Track" }))} empty={tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")}/></Panel>
-      <Panel title={tr(language, "เครื่องพิมพ์ที่ใช้งานสูงสุด", "Top printers")} subtitle={tr(language, "เรียงตามยอดพิมพ์และถ่ายเอกสาร", "Sorted by print and copy usage")}><BarList rows={(overview?.devices ?? []).slice().sort((a, b) => usageTotal(b) - usageTotal(a)).slice(0, 8).map(device => ({ label: device.name, value: usageTotal(device), meta: device.serial || device.host }))} empty={tr(language, "ยังไม่มีข้อมูลเครื่องพิมพ์ในช่วงนี้", "No printer data in this range")}/></Panel>
+      <Panel title={tr(language, "เครื่องพิมพ์ที่ใช้งานสูงสุด", "Top printers")} subtitle={tr(language, "เรียงตามยอดพิมพ์และถ่ายเอกสาร", "Sorted by print and copy usage")}><BarList rows={overview.devices.filter(row => !noReadings(row)).sort((a, b) => usageTotal(b) - usageTotal(a)).slice(0, 8).map(device => ({ label: device.name, value: usageTotal(device), meta: device.serial || device.host }))} empty={tr(language, "ยังไม่มีข้อมูลเครื่องพิมพ์ในช่วงนี้", "No printer data in this range")}/></Panel>
     </section>
   </div>;
 }
@@ -100,6 +154,9 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
   const filteredRows = useMemo(() => normalizedQuery
     ? rows.filter(row => row.name.toLocaleLowerCase(language === "th" ? "th-TH" : "en-US").includes(normalizedQuery))
     : rows, [language, normalizedQuery, rows]);
+  if (!rows.length) return <div className="empty-state" role="status"><strong>{overview
+    ? tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")
+    : tr(language, "กำลังโหลดข้อมูล…", "Loading readings…")}</strong></div>;
   const active = filteredRows.find(row => row.key === selected) ?? null;
   const total = rows.reduce((sum, row) => sum + row.usage, 0);
   const noMatch = tr(language, `ไม่พบผู้ใช้หรือ Account Track ที่ตรงกับ “${query.trim()}”`, `No user or Account Track matches “${query.trim()}”`);
@@ -113,8 +170,8 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
     <CloudKpis items={[
       { label: tr(language, "ผู้ใช้ที่มีข้อมูล", "Users with data"), value: num(rows.length), unit: tr(language, "คน", "users"), tone: "navy" },
       { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: num(total), unit: tr(language, "หน้า", "pages"), tone: "blue" },
-      { label: tr(language, "เฉลี่ยต่อผู้ใช้", "Average per user"), value: num(rows.length ? total / rows.length : 0), unit: tr(language, "หน้า", "pages"), tone: "orange" },
-      { label: tr(language, "ผู้ใช้สูงสุด", "Highest usage"), value: num(rows[0]?.usage), unit: tr(language, "หน้า", "pages"), tone: "green" },
+      { label: tr(language, "เฉลี่ยต่อผู้ใช้", "Average per user"), value: num(total / rows.length), unit: tr(language, "หน้า", "pages"), tone: "orange" },
+      { label: tr(language, "ผู้ใช้สูงสุด", "Highest usage"), value: num(rows[0].usage), unit: tr(language, "หน้า", "pages"), tone: "green" },
     ]}/>
     <section className="cloud-user-search" role="search" aria-label={tr(language, "ค้นหาผู้ใช้งาน", "Search users")}>
       <div className="cloud-user-search-copy">
@@ -166,28 +223,37 @@ export function CloudPrinters({ overview, history, devices, language }: { overvi
   const rows = (overview?.devices ?? []).slice().sort((a, b) => usageTotal(b) - usageTotal(a));
   const [selected, setSelected] = useState<string | null>(null);
   const active = rows.find(row => row.device_identity === selected) ?? null;
-  const liveDevice = active ? devices.find(device => device.slot === active.slot) : null;
+  if (!overview || overview.empty) return <EmptyReadings loading={!overview} language={language} review={false}/>;
+  const meter = currentPrinterMeter(active, devices);
   const color = rows.reduce((sum, row) => sum + row.usage.color, 0);
   const bw = rows.reduce((sum, row) => sum + row.usage.bw, 0);
   return <div className="cloud-view">
-    <CloudKpis items={[
-      { label: tr(language, "เครื่องที่มีการใช้งาน", "Printers used"), value: num(rows.filter(row => usageTotal(row) > 0).length), unit: tr(language, "เครื่อง", "printers"), tone: "navy" },
-      { label: tr(language, "พิมพ์ / ถ่ายเอกสาร", "Print / copy"), value: num(overview?.totals.usage), unit: tr(language, "หน้า", "pages"), tone: "blue" },
-      { label: "Color", value: num(overview?.totals.color), unit: tr(language, "หน้า", "pages"), tone: "orange" },
-      { label: "B&W", value: num(overview?.totals.bw), unit: tr(language, "หน้า", "pages"), tone: "slate" },
-      { label: tr(language, "ค่าใช้จ่ายสุทธิ", "Net cost"), value: money(overview?.totals.net_cost), unit: tr(language, "บาท", "THB"), tone: "green" },
-    ]}/>
-    <div className="cloud-filter-line"><span>{active ? tr(language, `กำลังแสดงรายละเอียดของ ${active.name} · กราฟยังเปรียบเทียบทุกเครื่อง`, `Showing ${active.name} details · charts still compare all printers`) : tr(language, "เลือกเครื่องจากตารางเพื่อดู Meter detail · กราฟแสดงทุกเครื่องพร้อมกัน", "Select a printer for meter details · charts compare all printers")}</span><button onClick={() => setSelected(null)} disabled={!active}>{tr(language, "ล้างการเลือก", "Clear selection")}</button></div>
-    <section className="cloud-printer-charts">
-      <Panel title={tr(language, "แนวโน้มการใช้งาน", "Usage timeline")} subtitle={tr(language, "ทุกเครื่องพิมพ์ในช่วงวันที่เลือก", "All printers in the selected date range")}><Sparkline values={history} language={language}/><div className="cloud-chart-foot">{tr(language, "การเลือกแถวไม่เปลี่ยนกราฟ", "Row selection does not change the chart")}</div></Panel>
-      <Panel title="Color vs B&W" subtitle={tr(language, "ทุกเครื่องพร้อมกัน · ไม่รวม Scan", "All printers · Scan excluded")}><MixBars values={[{ label: "Color", value: color, tone: "orange" }, { label: "B&W", value: bw, tone: "slate" }]}/></Panel>
-    </section>
+    {rows.every(noReadings) ? <EmptyReadings loading={false} language={language} review/> : <>
+      <CostNotice overview={overview} language={language}/>
+      <CloudKpis items={[
+        { label: tr(language, "เครื่องที่มีการใช้งาน", "Printers used"), value: num(rows.filter(row => usageTotal(row) > 0).length), unit: tr(language, "เครื่อง", "printers"), tone: "navy" },
+        { label: tr(language, "พิมพ์ / ถ่ายเอกสาร", "Print / copy"), value: num(overview.totals.usage), unit: tr(language, "หน้า", "pages"), tone: "blue" },
+        { label: "Color", value: num(overview.totals.color), unit: tr(language, "หน้า", "pages"), tone: "orange" },
+        { label: "B&W", value: num(overview.totals.bw), unit: tr(language, "หน้า", "pages"), tone: "slate" },
+        costCard(overview.totals, tr(language, "ค่าใช้จ่ายสุทธิ", "Net cost"), language),
+      ]}/>
+      <div className="cloud-filter-line"><span>{active ? tr(language, `กำลังแสดงรายละเอียดของ ${active.name} · กราฟยังเปรียบเทียบทุกเครื่อง`, `Showing ${active.name} details · charts still compare all printers`) : tr(language, "เลือกเครื่องจากตารางเพื่อดู Meter detail · กราฟแสดงทุกเครื่องพร้อมกัน", "Select a printer for meter details · charts compare all printers")}</span><button onClick={() => setSelected(null)} disabled={!active}>{tr(language, "ล้างการเลือก", "Clear selection")}</button></div>
+      <section className="cloud-printer-charts">
+        <Panel title={tr(language, "แนวโน้มการใช้งาน", "Usage timeline")} subtitle={tr(language, "ทุกเครื่องพิมพ์ในช่วงวันที่เลือก", "All printers in the selected date range")}><Sparkline values={history} language={language}/><div className="cloud-chart-foot">{tr(language, "การเลือกแถวไม่เปลี่ยนกราฟ", "Row selection does not change the chart")}</div></Panel>
+        <Panel title="Color vs B&W" subtitle={tr(language, "ทุกเครื่องพร้อมกัน · ไม่รวม Scan", "All printers · Scan excluded")}><MixBars values={[{ label: "Color", value: color, tone: "orange" }, { label: "B&W", value: bw, tone: "slate" }]}/></Panel>
+      </section>
+    </>}
     <section className="cloud-printer-bottom">
       <Panel title={tr(language, "เครื่องพิมพ์", "Printers")} subtitle={tr(language, "เลือกแถวเพื่อเปลี่ยน Meter detail เท่านั้น", "Select a row to change meter details only")} className="cloud-table-panel"><div className="table-wrap"><table className="cloud-table"><thead><tr><th>{tr(language, "เครื่องพิมพ์", "Printer")}</th><th>{tr(language, "สถานะข้อมูล", "Data status")}</th><th>Color</th><th>B&W</th><th>Scan</th><th>{tr(language, "รวม", "Total")}</th><th>{tr(language, "ค่าใช้จ่าย", "Cost")}</th></tr></thead><tbody>{rows.length ? rows.map(row => {
         const toggle = () => setSelected(current => current === row.device_identity ? null : row.device_identity);
-        return <tr key={row.device_identity} className={selected === row.device_identity ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.device_identity} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong><small>{row.serial || row.host}</small></td><td><ReportStatus row={row} language={language}/></td><td>{num(row.usage.color)}</td><td>{num(row.usage.bw)}</td><td>{num(row.usage.scan)}</td><td>{num(usageTotal(row))}</td><td>฿{money(row.usage.net_cost)}</td></tr>;
+        const missing = noReadings(row);
+        return <tr key={row.device_identity} className={selected === row.device_identity ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.device_identity} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong><small>{row.serial || row.host}</small></td><td><ReportStatus row={row} language={language}/></td>
+          {[row.usage.color, row.usage.bw, row.usage.scan, usageTotal(row)].map((value, i) =>
+            <td key={i}>{missing ? "—" : num(value)}</td>)}
+          <td>{missing ? "—" : reportCost(row.usage)}</td>
+        </tr>;
       }) : <tr><td colSpan={7} className="empty-cell">{tr(language, "ยังไม่มีข้อมูลเครื่องพิมพ์ในช่วงนี้", "No printer data in this range")}</td></tr>}</tbody></table></div></Panel>
-      <Panel title="Meter detail" subtitle={tr(language, "ค่าล่าสุดสำหรับเครื่องที่เลือก", "Latest values for the selected printer")}><dl className="cloud-meter-detail"><div><dt>{tr(language, "เครื่องพิมพ์", "Printer")}</dt><dd>{active?.name ?? tr(language, "เลือกเครื่องจากตาราง", "Select a printer")}</dd></div><div><dt>IP address</dt><dd>{active?.host ?? "—"}</dd></div><div><dt>Serial</dt><dd>{active?.serial ?? "—"}</dd></div><div><dt>{tr(language, "Total Meter ล่าสุด", "Latest total meter")}</dt><dd>{liveDevice?.last_total == null ? "—" : num(liveDevice.last_total)}</dd></div><div><dt>{tr(language, "ยอดในช่วงนี้", "Usage in range")}</dt><dd>{active ? `${num(usageTotal(active))} ${tr(language, "หน้า", "pages")}` : "—"}</dd></div></dl></Panel>
+      <Panel title="Meter detail" subtitle={tr(language, "ค่าล่าสุดสำหรับเครื่องที่เลือก", "Latest values for the selected printer")}><dl className="cloud-meter-detail"><div><dt>{tr(language, "เครื่องพิมพ์", "Printer")}</dt><dd>{active?.name ?? tr(language, "เลือกเครื่องจากตาราง", "Select a printer")}</dd></div><div><dt>IP address</dt><dd>{active?.host || "—"}</dd></div><div><dt>Serial</dt><dd>{active?.serial || "—"}</dd></div><div><dt>{tr(language, "Total Meter ล่าสุด", "Latest total meter")}</dt><dd>{meter == null ? "—" : num(meter)}</dd></div><div><dt>{tr(language, "ยอดในช่วงนี้", "Usage in range")}</dt><dd>{active && !noReadings(active) ? `${num(usageTotal(active))} ${tr(language, "หน้า", "pages")}` : "—"}</dd></div></dl></Panel>
     </section>
   </div>;
 }

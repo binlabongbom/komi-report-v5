@@ -15,6 +15,7 @@ export type Device = {
 
 export type Usage = {
   remarks?: string[];
+  day_count: number;
   total: number;
   color: number;
   bw: number;
