@@ -5,8 +5,9 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 from fractions import Fraction
 from itertools import pairwise
+from time import monotonic, sleep
 
-from database import _open, report_read_checkpoint
+from database import _open, report_read_checkpoint, report_read_components
 
 
 class ReportSourceAmbiguity(ValueError):
@@ -23,6 +24,51 @@ class ReportSourceAmbiguity(ValueError):
                 "Ask an administrator to review the dates and sources before exporting."
             )
         return "ยังยืนยันยอดรวมไม่ได้\nข้อมูลมิเตอร์ยังเทียบกันไม่ได้ โปรดให้ผู้ดูแลตรวจช่วงวันที่และแหล่งข้อมูลก่อนส่งออก"
+
+
+class _PendingLocalSample(ReportSourceAmbiguity):
+    """พบเหตุการณ์ Web ใหม่หนึ่งครั้งระหว่างบันทึกยอดรายวันของเครื่องนี้"""
+
+    def __init__(self, key, count, stamp):
+        super().__init__()
+        self.key, self.count, self.stamp = key, count, stamp
+
+    def committed(self):
+        # ออกจากธุรกรรมที่พบความต่างก่อนรอ อ่านเฉพาะแถวเดิมและไม่ขออ่าน MFP ซ้ำ
+        deadline = monotonic() + 2
+        with _open(commit=False) as conn:
+            while True:
+                report_read_checkpoint()
+                rows = conn.execute(
+                    """SELECT sample_count,last_success FROM daily_raw_counter_records
+                       WHERE device_slot=? AND device_serial_snapshot=? AND record_date=?
+                       AND canonical_field=? AND subject_type=? AND subject_id=? LIMIT 2""",
+                    self.key,
+                ).fetchall()
+                if len(rows) != 1:
+                    return False
+                count, last = rows[0]
+                if count == self.count:
+                    try:
+                        return _stamp(last) == self.stamp
+                    except (ValueError, AttributeError, OverflowError):
+                        return False
+                if count != self.count - 1 or monotonic() >= deadline:
+                    return False
+                sleep(.05)
+
+
+def read_with_projection_retry(read, *, retry=None):
+    """ลองใหม่ครั้งเดียวเมื่อข้อมูลรายวันตามทันรอบที่ขาด แล้วตรวจทุกเงื่อนไขใหม่"""
+    try:
+        return read()
+    except _PendingLocalSample as pending:
+        components = report_read_components()
+        if components is None or not pending.committed():
+            raise
+        # ห้ามนำผลคำนวณบางส่วนก่อนบันทึกเสร็จมาปนกับการอ่านครั้งใหม่
+        components.clear()
+    return (read if retry is None else retry)()
 
 
 def _stamp(value):
@@ -90,6 +136,10 @@ class _CalendarProof:
         midnight = datetime.combine(local_day, time.min, first.tzinfo)
         a = bisect_left(self.local_times, midnight)
         b = bisect_left(self.local_times, midnight + timedelta(days=1))
+        serial = self.epoch["document"]["baseline_event"]["payload"]["serial"]
+        if (samples >= 1 and b - a == samples + 1 and self.local_times[a] == first
+                and self.local_times[b - 2] == last < self.local_times[b - 1]):
+            raise _PendingLocalSample((slot, serial, day, *key), b - a, self.local_times[b - 1])
         if (samples < (1 if early_only else 2) or b - a != samples or self.local_times[a] != first
                 or self.local_times[b - 1] != last):
             raise ReportSourceAmbiguity()
@@ -100,7 +150,6 @@ class _CalendarProof:
                 self.extra[left, right] = _shared_index(load_shared_counter_days(
                     self.conn, [slot], start=left, end=right, report_only=True))
             shared = self.extra[left, right]
-        serial = self.epoch["document"]["baseline_event"]["payload"]["serial"]
         points = self.proof.points.get(key, {})
         opening, closing, delta = _number(opening), _number(closing), _number(delta)
         # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
@@ -108,13 +157,16 @@ class _CalendarProof:
         # บัญชีที่ติดการทบทวนตั้งแต่วันก่อนอาจพัก delta ไว้ที่ศูนย์
         # ต้องผ่านเงื่อนไขการคงคำเตือนทั้งสองวันด้านล่างเสมอ
         increase = closing - opening
-        held = kind == "account" and hold is not None and key in self.proof.drops
+        dropped_account = kind == "account" and key in self.proof.drops
+        held = dropped_account and hold is not None
         if early_only and (increase or delta):
             raise ReportSourceAmbiguity()
         if (increase < 0 or (delta != increase and not (held and delta == 0))
                 or points.get(first) != opening or points.get(last) != closing):
             raise ReportSourceAmbiguity()
         chosen = None
+        peer_hold = False
+        all_days_flagged = True
         for date_key in ((left,) if early_only else (left, right)):
             candidates = shared.get((serial, date_key.isoformat(), *key), ())
             times = self.by_day[date_key]
@@ -127,11 +179,15 @@ class _CalendarProof:
             if date_key < local_day and times[0] < midnight:
                 low = witness.opening
             high = opening if date_key < local_day else closing
-            # รายการย่อยของบัญชีที่ยังไม่พ้นยอดสูงสุดก่อนรีเซ็ตอาจพักยอด
-            # ไว้ทั้งสองแหล่ง ยอมรับได้เฉพาะศูนย์เดิมและห้ามนำส่วนต่างไปคิดเพิ่ม
-            withheld = (held and high > low and witness.delta == 0
-                        and (date_key < local_day or delta == 0)
+            # เครื่องที่ไม่เคยอ่านช่วงรีเซ็ตอาจบันทึกส่วนต่างเต็มจำนวน
+            # ยอมรับเฉพาะศูนย์ที่กลุ่มพักไว้เมื่อมียอดสูงเดิมและคำเตือนครบทุกวัน
+            all_days_flagged = all_days_flagged and DROP in witness.issues
+            withheld = (dropped_account and high > low and witness.delta == 0
+                        and (date_key < local_day or delta == 0
+                             or (hold is None and date_key == local_day and delta == high - low))
                         and any(t < self.by_day[left][0] and n >= high for t, n in points.items()))
+            if withheld and hold is None:
+                peer_hold = True
             # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
             if (witness.epoch_id != self.epoch["id"] or not witness.billing_safe
                     or witness.estimated or witness.gaps or witness.account_window
@@ -163,6 +219,8 @@ class _CalendarProof:
                 raise ReportSourceAmbiguity()
             if date_key == local_day:
                 chosen = witness
+        if peer_hold and not all_days_flagged:
+            raise ReportSourceAmbiguity()
         # None หมายถึงจุดของวันก่อนที่มีในประวัติกลุ่มแล้ว ไม่มีแถวของวันนี้
         return chosen
 

@@ -35,8 +35,9 @@ def export_report_selection(target, start, end, *, database_path, devices=(), mo
     with report_read_database(database_path, cancelled=cancelled):
         step(5, 'Reading printer usage…' if language == 'en' else 'กำลังอ่านยอดรายเครื่อง…')
         slots = report_slots()
-        from services.report_source_consistency import require_comparable_report_sources
-        require_comparable_report_sources(slots, start, end)
+        from services.report_source_consistency import read_with_projection_retry, require_comparable_report_sources
+        # ให้จบการตรวจรอบที่กำลังบันทึกก่อนสร้างตารางหรือเริ่มเขียนไฟล์
+        read_with_projection_retry(lambda: require_comparable_report_sources(slots, start, end))
         needs_daily = any(key in sections for key in ('printers', 'users', 'daily'))
         daily = tuple(row for row in load_usage_history(slots, granularity='daily', cache=DailyCacheStore())
                       if row.period_start <= end and row.period_end >= start) if needs_daily else ()

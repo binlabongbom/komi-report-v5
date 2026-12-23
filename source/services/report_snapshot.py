@@ -133,9 +133,14 @@ def load_report_snapshot(
     selected = selected or current_preview_period()
     validate_preview_period(selected)
     path = database_path or get_db_path()
-    with report_read_database(path, cancelled=cancelled):
+    from services.report_source_consistency import read_with_projection_retry
+
+    def preview(components=None):
         return _load_report_snapshot(index, selected, cache=cache, subject_cache=subject_cache,
-                                     repository=repository, cancelled=cancelled, shared=shared)
+                                     repository=repository, cancelled=cancelled, shared=components)
+
+    with report_read_database(path, cancelled=cancelled):
+        return read_with_projection_retry(lambda: preview(shared), retry=preview)
 
 
 def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, cancelled, shared):

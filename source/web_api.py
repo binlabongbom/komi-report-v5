@@ -37,6 +37,7 @@ from services.polling import PollingPolicy
 from services.pricing import PricingRepository
 from services.report_scope import report_slots
 from services.report_snapshot import report_last_sync
+from services.report_source_consistency import ReportSourceAmbiguity, read_with_projection_retry
 from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
@@ -1189,9 +1190,8 @@ def report_users(
             "snapshot_token": token,
             **_page(payload, limit=limit, offset=offset),
         }
-    # All rows, source checks and names for this response use one read-only
-    # snapshot. Reuse expensive projections only within this request.
-    with report_read_database(get_db_path()):
+
+    def current_rows():
         reports = _report_service()
         if period_start is not None and period_end is not None:
             selected = (period_start, period_end)
@@ -1239,6 +1239,14 @@ def report_users(
                 }
                 for item in items
             ]
+        return selected, payload
+
+    # สร้างทั้งหน้าใหม่เมื่อแคชรายวันตามทัน ไม่เก็บหน้าที่อ่านได้เพียงบางส่วน
+    try:
+        with report_read_database(get_db_path()):
+            selected, payload = read_with_projection_retry(current_rows)
+    except ReportSourceAmbiguity as exc:
+        raise HTTPException(status_code=409, detail=exc.diagnostic_code) from exc
     token, selected, payload = _user_page_snapshot(None, selected, payload)
     return {
         "period_start": selected[0].isoformat() if selected else None,

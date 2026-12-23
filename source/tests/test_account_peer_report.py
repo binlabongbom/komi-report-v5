@@ -2,7 +2,7 @@
 
 import json
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from threading import Event
 
 from fastapi.testclient import TestClient
@@ -15,6 +15,7 @@ import web_api
 from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
 from services.daily_cache import DailyCacheStore
 from services.device_config import DeviceConfig, DeviceConfigRepository
+from services.raw_counter_history import RawCounterHistoryStore
 from services.report_export_job import export_report_selection
 from services.report_snapshot import load_report_snapshot
 from services.slot_epoch_exchange import SlotEpochExchange
@@ -28,7 +29,7 @@ START = datetime(2026, 9, 16, 5, tzinfo=UTC)
 HOST, SERIAL = "192.0.2.42", "SYNTHETIC-42"
 
 
-def _observe(store, hour, account, epoch=None, *, meter=None, name="Blue Team"):
+def _observe(store, hour, account, epoch=None, *, meter=None, name="Blue Team", cache_zone=None):
     at = START + timedelta(hours=hour)
     total = meter if meter is not None else 100 + (account if account is not None else 1)
     fields = {"total.total": total, "print.total": total, "copy.total": 0,
@@ -39,7 +40,10 @@ def _observe(store, hour, account, epoch=None, *, meter=None, name="Blue Team"):
                         subject_type="account", subject_id="42", subject_name=name)
                         for k in ("total.total", "print.full_color"))
     reading = MeterReading(HOST, at.isoformat(), tuple(counters), "fixture", WebAuthState.ADMIN)
-    return store.record(0, reading, at=at, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+    event = store.record(0, reading, at=at, serial=SERIAL, printer_name="Office", epoch_id=epoch)
+    if cache_zone is not None:
+        RawCounterHistoryStore().update_reading(0, reading, at=at.astimezone(cache_zone))
+    return event
 
 
 def _check_reports(path, usage=2, latest=3):
@@ -79,7 +83,7 @@ def _check_reports(path, usage=2, latest=3):
     return user
 
 
-def _paired_stores(tmp_path, *, initial=1, name="Blue Team"):
+def _paired_stores(tmp_path, *, initial=1, name="Blue Team", baseline_hour=-24):
     # แต่ละเครื่องสร้างฐานและต้นทางของตนเอง ใช้จุดเริ่มรอบเดียวกันผ่านการรับส่งของโปรแกรม
     paths = {peer: tmp_path / f"{peer}.sqlite3" for peer in "AB"}
     for path in paths.values():
@@ -87,7 +91,7 @@ def _paired_stores(tmp_path, *, initial=1, name="Blue Team"):
         database.init_db()
         DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", HOST, serial=SERIAL)])
     a, b = (WebObservationStore(path=p) for p in paths.values())
-    first = _observe(a, -24, initial, meter=101, name=name)
+    first = _observe(a, baseline_hour, initial, meter=101, name=name)
     epochs = SlotEpochStore(paths["A"])
     epoch = epochs.confirm(epochs.preview(0, first["id"], operation="initial", actor="setup_wizard", reason="Fixture"))
     exchanges = [SlotEpochExchange(path=p, authorize=lambda member, e: member in ("A", "B") and e["id"] == epoch)
@@ -120,6 +124,36 @@ def _receive_on_both(paths, a, b, epoch, first, events):
         with database._open(commit=False) as conn:
             assert conn.execute("SELECT count(*) FROM web_observations").fetchone()[0] == 1 + len(events)
             assert conn.execute("SELECT count(*) FROM billing_ledger").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("prior_use", [0, 1])
+def test_group_hold_survives_reader_change_across_local_midnight(tmp_path, prior_use):
+    paths, a, b, epoch, first = _paired_stores(tmp_path, initial=0, baseline_hour=-48)
+    # เฉพาะ A เห็นยอดสูงก่อนรีเซ็ต ทั้งสองอ่านข้ามวันกลุ่มหลังเที่ยงคืนไทย
+    # B เห็นยอดเพิ่มจริงในวันนี้ แต่การจัดสรรของบัญชียังต้องพักเหมือน A
+    thai = timezone(timedelta(hours=7))
+    events = []
+    for peer, hour, count, total in (
+        ("A", -47, 2, 103), ("A", -46, 0, 103), ("B", -45, 0, 103),
+        ("A", -19, 0, 103), ("B", -18, 0, 103),
+        ("A", -16, prior_use, 103 + prior_use), ("B", -15, prior_use, 103 + prior_use),
+        ("B", -5.5, prior_use, 103 + prior_use), ("A", -5.25, prior_use, 103 + prior_use),
+        ("B", -4.5, prior_use, 103 + prior_use), ("A", 0, 1 + prior_use, 104 + prior_use),
+        ("B", 1, 1 + prior_use, 104 + prior_use), ("A", 2, 1 + prior_use, 104 + prior_use),
+    ):
+        database.set_db_path(paths[peer])
+        events.append(_observe(a if peer == "A" else b, hour, count, epoch, meter=total, cache_zone=thai))
+    reports = []
+    for path in _receive_on_both(paths, a, b, epoch, first, events):
+        with database._open(commit=False) as conn:
+            delta, hold = conn.execute(
+                """SELECT delta_value,counter_review_json FROM daily_raw_counter_records
+                   WHERE record_date=? AND canonical_field='counter.account.total.total'""",
+                (START.date().isoformat(),),
+            ).fetchone()
+            assert (delta, json.loads(hold) is not None) == ((0, True) if path == paths["A"] else (1, False))
+        reports.append(_check_reports(path, usage=1, latest=1 + prior_use))
+    assert reports[0] == reports[1]
 
 
 @pytest.mark.parametrize("opening,latest,allocated", [(0, 1, 0), (0, 2, 1), (4, 5, 0)])

@@ -54,7 +54,7 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
     raw = RawCounterHistoryStore()
     midnight = datetime.combine(day, time.min, THAI)
     baseline = datetime.combine(day - timedelta(days=2), time(8), UTC)
-    initial = _reading(baseline, account=4 if prior_hold == "recovered" else 8 if prior_hold else 5)
+    initial = _reading(baseline, account=4 if prior_hold == "recovered" else 8 if prior_hold is True else 5)
     anchor = web.record(0, initial, at=baseline, serial=SERIAL, printer_name="Office")
     store = SlotEpochStore()
     epoch = store.confirm(
@@ -81,6 +81,13 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
 
     # แคชไทยมี 4 รอบ ส่วนกลุ่มเห็น 4 และ 11 รอบในสองวัน UTC ที่ติดกัน
     others = []
+    if prior_hold == "peer":
+        # เครื่องรับไม่เคยอ่านค่าสูงก่อนรีเซ็ตด้วยตนเอง เห็นค่านั้นในประวัติกลุ่มเท่านั้น
+        at = baseline + timedelta(hours=1)
+        payload = dict(anchor["payload"], format="komi.web.observation.v2", meter_epoch_id=epoch,
+                       origin="peer", read_id="prior-peak", observed_at=at.isoformat(),
+                       reading=json.loads(_json(_reading(at, account=8).to_dict())))
+        others.append({"id": hashlib.sha256(_json(payload).encode()).hexdigest(), "payload": payload})
     hours = [1, 2, 3, 4] if early else [1, 2, 3, 4, *range(7, 18)]
     if prior_use:
         hours[:0] = [-6, -5]
@@ -144,6 +151,7 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
                 f"UPDATE daily_raw_counter_records SET {column}=? WHERE canonical_field=? AND record_date=?",
                 (value, ACCOUNT, day.isoformat()),
             )
+    return web, epoch
 
 
 @pytest.mark.parametrize("day", [date(2026, 9, 17), date(2026, 10, 1)])
@@ -302,6 +310,95 @@ def test_prior_growth_below_old_high_keeps_review_and_is_not_rebilled(early):
     assert sum(row.delta_value for row in rows if row.canonical_field == TOTAL) == 1
 
 
+@pytest.mark.parametrize("early", ["one", False])
+def test_peer_only_reset_keeps_previous_hold_on_a_flat_local_day(early):
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, early=early, prior_hold="peer", prior_use=True)
+    with database._open(commit=False) as conn:
+        cached = conn.execute(
+            """SELECT opening_value,closing_value,delta_value,counter_review_json
+               FROM daily_raw_counter_records WHERE canonical_field=? AND record_date=?""",
+            (ACCOUNT, day.isoformat()),
+        ).fetchone()
+        assert cached[:3] == (6, 6, 0) and json.loads(cached[3]) is None
+        shared = load_shared_counter_days(conn, [0], start=previous, end=previous, report_only=True)
+        prior, = (r for r in shared if r.field == ACCOUNT)
+        assert (prior.opening, prior.closing, prior.delta) == (5, 6, 0)
+        assert "lower_counter_or_clock_conflict" in prior.issues
+    for start, end in ((day, day), (previous, previous), (previous, day)):
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        account = [r for r in rows if r.canonical_field == ACCOUNT]
+        assert [r.record_date for r in account] == [
+            d for d in (previous, day) if start <= d <= end and (d != day or not early)
+        ]
+        assert all(r.needs_review and r.pending_review and r.delta_value == 0 for r in account)
+        assert sum(r.delta_value for r in rows if r.canonical_field == TOTAL) == int(start == previous)
+
+
+@pytest.mark.parametrize("prior_use", [False, True])
+def test_local_growth_cannot_release_a_group_hold_after_a_peer_reset(prior_use):
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, prior_hold="peer", prior_use=prior_use, increase_at=15)
+    with database._open(commit=False) as conn:
+        delta, review = conn.execute(
+            """SELECT delta_value,counter_review_json FROM daily_raw_counter_records
+               WHERE record_date=? AND canonical_field=?""",
+            (day.isoformat(), ACCOUNT),
+        ).fetchone()
+        assert delta == 1 and json.loads(review) is None
+    for start, end in ((day, day), (previous, previous), (previous, day)):
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        account = [r for r in rows if r.canonical_field == ACCOUNT]
+        assert [r.record_date for r in account] == sorted({start, end})
+        assert all(r.needs_review and r.pending_review and r.delta_value == 0 for r in account)
+        assert sum(r.delta_value for r in rows if r.canonical_field == TOTAL) == (
+            int(end == day) + int(start == previous and prior_use)
+        )
+
+
+@pytest.mark.parametrize("fault", [
+    "gap", "rename", "reset", "delta", "wrong-count", "pending-empty", "pending-false",
+    "missing-first", "missing-last", "identity", "local-reset", "stale", "invalid-resolutions",
+])
+def test_earlier_peer_reset_never_excuses_inconsistent_local_evidence(fault):
+    day = date(2026, 10, 1)
+    _group(day, prior_hold="peer", prior_use=True, fault=fault)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+@pytest.mark.parametrize("fault", ["no-drop-previous", "no-drop-today", "estimated", "wrong-epoch", "unsafe"])
+def test_group_only_hold_needs_matching_safe_evidence_on_both_days(fault, monkeypatch):
+    from dataclasses import replace
+
+    from services import shared_report_history
+    from services.roaming_report import DROP
+
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, prior_hold="peer", prior_use=True, increase_at=15)
+
+    def changed_evidence(*args, **kwargs):
+        for row in load_shared_counter_days(*args, **kwargs):
+            if row.field == ACCOUNT and row.day == (previous if fault == "no-drop-previous" else day):
+                if fault.startswith("no-drop"):
+                    assert DROP in row.issues
+                    row = replace(row, issues=tuple(i for i in row.issues if i != DROP))
+                elif fault == "estimated":
+                    row = replace(row, estimated=True)
+                elif fault == "wrong-epoch":
+                    row = replace(row, epoch_id="another")
+                else:
+                    row = replace(row, billing_safe=False)
+            yield row
+
+    monkeypatch.setattr(shared_report_history, "load_shared_counter_days", changed_evidence)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], previous, day)
+
+
 @pytest.mark.parametrize("frozen", [date(2026, 9, 30), date(2026, 10, 1)])
 def test_early_observation_cannot_override_archived_day(frozen):
     day = date(2026, 10, 1)
@@ -310,3 +407,103 @@ def test_early_observation_cannot_override_archived_day(frozen):
         conn.execute("INSERT INTO report_archive_days VALUES('raw',0,?)", (frozen.isoformat(),))
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], day, day)
+
+
+def _receipt_before_local_projection(day):
+    web, epoch = _group(day)
+    at = datetime.combine(day, time(18), THAI)
+    reading = _reading(at, total=101, account=6)
+    web.record(0, reading, at=at.astimezone(UTC), serial=SERIAL, printer_name="Office", epoch_id=epoch)
+    return at, reading
+
+
+@pytest.mark.parametrize("entry", ["api", "preview", "excel"])
+def test_inflight_local_projection_is_rechecked_once_before_returning(entry, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from threading import Event
+
+    from fastapi.testclient import TestClient
+    from openpyxl import load_workbook
+
+    import web_api
+    from services.daily_cache import DailyCacheStore
+    from services.report_export_job import export_report_selection
+    from services.report_snapshot import load_report_snapshot
+    from services.report_source_consistency import _CalendarProof
+    from services.subject_history import SubjectDailyCacheStore
+
+    day = date(2026, 10, 1)
+    at, reading = _receipt_before_local_projection(day)
+    reconcile = _CalendarProof.reconcile_day
+    pending = []
+
+    def simulate_reader_finishing(*args, **kwargs):
+        try:
+            return reconcile(*args, **kwargs)
+        except ReportSourceAmbiguity:
+            # ขั้น Web บันทึกเหตุการณ์แล้ว แต่ตัวเขียนรายวันยังไม่ได้ปิดงาน
+            if not pending:
+                pending.append(writer.submit(RawCounterHistoryStore().update_reading, 0, reading, at=at))
+            raise
+
+    monkeypatch.setattr(_CalendarProof, "reconcile_day", simulate_reader_finishing)
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        if entry == "api":
+            with closing(TestClient(web_api.app, raise_server_exceptions=False)) as client:
+                result = client.get(f"/api/v1/reports/users?period_start={day}&period_end={day}")
+                assert result.status_code == 200
+                row, = result.json()["items"]
+                assert (row["subject_name"], row["usage"], row["latest_total"]) == ("Team", 1, 6)
+        elif entry == "preview":
+            view = load_report_snapshot(
+                1, (str(day), str(day)), cache=DailyCacheStore(), subject_cache=SubjectDailyCacheStore(),
+                repository=DeviceConfigRepository(), cancelled=Event(), database_path=database.get_db_path(),
+            )
+            row, = view.data["prepared_models"]["users"]
+            assert (row["name"], row["usage"], row["latest"]) == ("Team", 1, 6)
+        else:
+            path = tmp_path / "projected.xlsx"
+            export_report_selection(path, day, day, database_path=database.get_db_path(),
+                                    cancelled=Event(), progress=lambda *_: None)
+            with closing(load_workbook(path, data_only=True)) as book:
+                row, = [r for r in book["มุมมองผู้ใช้"].values if r[0] == "Team"]
+                assert row[-2] == 1
+        assert len(pending) == 1 and pending[0].result() > 0
+
+
+@pytest.mark.parametrize("fault", ["rename", "missing-last", "unfinished"])
+def test_users_http_does_not_publish_an_ambiguous_report(fault):
+    from contextlib import closing
+
+    from fastapi.testclient import TestClient
+
+    import web_api
+
+    day = date(2026, 10, 1)
+    if fault == "unfinished":
+        _receipt_before_local_projection(day)
+    else:
+        _group(day, fault=fault)
+    with closing(TestClient(web_api.app, raise_server_exceptions=False)) as client:
+        result = client.get(f"/api/v1/reports/users?period_start={day}&period_end={day}")
+        assert result.status_code == 409
+        assert result.json() == {"detail": "report_source_ambiguous"}
+
+
+def test_cancel_while_waiting_for_local_sample_keeps_export_unwritten(tmp_path, monkeypatch):
+    from concurrent.futures import CancelledError
+    from threading import Event
+
+    from services import report_source_consistency
+    from services.report_export_job import export_report_selection
+
+    day = date(2026, 10, 1)
+    _receipt_before_local_projection(day)
+    cancelled = Event()
+    monkeypatch.setattr(report_source_consistency, "sleep", lambda _: cancelled.set())
+    target = tmp_path / "not-ready.xlsx"
+    with pytest.raises(CancelledError):
+        export_report_selection(target, day, day, database_path=database.get_db_path(),
+                                cancelled=cancelled, progress=lambda *_: None)
+    assert cancelled.is_set() and not target.exists()
