@@ -74,6 +74,7 @@ class _WindowDouble:
     def __init__(self) -> None:
         self._quitting = False
         self._background_started = False
+        self._deferred_pages = {}
         self.polling = _Polling()
         self.polling.peer_history = _Registration()
         self.registration = _Registration()
@@ -87,6 +88,9 @@ class _WindowDouble:
 
     def hide(self) -> None:
         self.hidden += 1
+
+    def isHidden(self) -> bool:
+        return self.hidden > self.maximized
 
     def showMaximized(self) -> None:
         self.maximized += 1
@@ -120,7 +124,8 @@ def test_shutdown_discards_late_refresh_requests_and_queued_page_callback(monkey
     window._page_widgets = [SimpleNamespace(refresh_visible_cached=lambda: refreshed.append("page"))]
     monkeypatch.setattr(app, "apply_language", lambda page: None)
     monkeypatch.setattr(app.QTimer, "singleShot", lambda delay, callback: callbacks.append(callback))
-    app.MainWindow._refresh_visible_page(window)
+    # คิวที่มาถึงหลังปิดต่างจากการวาดหน้าที่กำลังเปิดซึ่งเกิดทันที
+    app.QTimer.singleShot(0, lambda: app.MainWindow._refresh_visible_page(window))
     window._quitting = True
     window._stop_ui_work()
     window._stop_ui_work()
@@ -161,7 +166,13 @@ def test_close_really_exits_when_tray_is_unavailable(monkeypatch):
     assert event.accepted is True
 
 
-def test_source_close_waits_for_agent_without_hiding_or_stopping(monkeypatch):
+@pytest.mark.parametrize("agent_available", [False, True])
+def test_source_close_waits_for_agent_without_hiding_or_stopping(monkeypatch, agent_available):
+    from services import collector_activation
+    assert not collector_activation.collection_permitted()
+    if agent_available:
+        # จำลองเฉพาะเส้นทางรับส่งของหน้าต่างจำลอง ไม่มีการเรียก agent หรือเปิดอ่านจริง
+        monkeypatch.setattr(collector_activation, "collection_permitted", lambda: True)
     window = _WindowDouble()
     window._background_started = True
     handoffs = []
@@ -170,8 +181,9 @@ def test_source_close_waits_for_agent_without_hiding_or_stopping(monkeypatch):
     monkeypatch.setattr(app.QSystemTrayIcon, "isSystemTrayAvailable", lambda: True)
     monkeypatch.setattr(app.sys, "frozen", False, raising=False)
     app.MainWindow.closeEvent(window, event)
-    assert handoffs == [True]
-    assert window.hidden == window.polling.stopped == window.registration.stopped == 0
+    assert handoffs == ([True] if agent_available else [])
+    assert window.hidden == (0 if agent_available else 1)
+    assert window.polling.stopped == window.registration.stopped == 0
     assert event.ignored and not event.accepted
 
 
@@ -225,14 +237,20 @@ def test_background_start_is_idempotent_and_activation_restores_maximized_window
 
     assert window.polling.started == 1
     assert window.registration.started == 1
-    assert window.registration.configuration_changes == 1
+    assert window.registration.configuration_changes == 0
+    assert app.MainWindow._registration_usage_eligibility(window) == (False, "status_check_pending")
     assert window.web_service.started == 1
     assert (window.maximized, window.raised, window.activated) == (1, 1, 1)
 
 
 def test_os_network_recovery_only_wakes_runtime_on_disconnected_to_connected_transition():
     window = _WindowDouble()
-    window._last_network_reachability = app.QNetworkInformation.Reachability.Unknown
+    states = app.QNetworkInformation.Reachability
+    window._last_network_reachability = states.Unknown
+    app.MainWindow._network_reachability_changed(window, states.Online)
+    assert window.registration.network_recoveries == window.polling.network_recoveries == 0
+    window._background_started = True
+    app.MainWindow._network_reachability_changed(window, states.Disconnected)
 
     app.MainWindow._network_reachability_changed(
         window, app.QNetworkInformation.Reachability.Online

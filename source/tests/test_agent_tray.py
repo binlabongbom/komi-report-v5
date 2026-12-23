@@ -73,7 +73,7 @@ def test_desktop_launch_preserves_database_and_uses_no_shell(monkeypatch, tmp_pa
     agent_tray.launch_desktop()
     args, kwargs = calls[0]
     assert args[0][-1].endswith("app.py")
-    assert kwargs["env"]["KOMI_DB_PATH"] == str(database.resolve())
+    assert kwargs["env"]["KOMI_V53_DB_PATH"] == str(database.resolve())
     assert not kwargs.get("shell", False)
     if os.name == "nt":
         assert kwargs["creationflags"] == agent_tray.subprocess.CREATE_NO_WINDOW

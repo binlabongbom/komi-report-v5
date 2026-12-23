@@ -121,6 +121,13 @@ def test_installer_shortcuts_use_the_running_app_identity():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    installer = (root / "packaging/windows/KOMI_Report_V5.iss").read_text(encoding="utf-8")
-    assert f'#define AppUserModelId "{WINDOWS_APP_USER_MODEL_ID}"' in installer
-    assert 'IconFilename: "{app}\\source\\Logo.ico"' in installer
+    installer = (root / "packaging/windows/KOMI_Report_V53.iss").read_text(encoding="utf-8")
+    icons = installer.split("[Icons]", 1)[1].split("\n[", 1)[0]
+    shortcuts = [line for line in icons.splitlines() if line.startswith("Name:")]
+    assert len(shortcuts) >= 2
+    assert any("{group}" in line for line in shortcuts)
+    assert any("{autodesktop}" in line for line in shortcuts)
+    for shortcut in shortcuts:
+        assert f"AppUserModelID: {WINDOWS_APP_USER_MODEL_ID};" in shortcut
+        assert 'Filename: "{app}\\{#Executable}"' in shortcut
+        assert 'IconFilename: "{app}\\source' not in shortcut

@@ -15,19 +15,53 @@ from services import agent_handoff
 from services.background_agent import desktop_lock_path
 
 
+# โปรเซสลูกนี้ทดสอบเฉพาะลำดับการรับส่งสัญญาณกับไฟล์ล็อกในพื้นที่จำลอง
+# ตัวอ่านแยกของ 5.3 ยังคงถูกปฏิเสธตามนโยบายจริงและตรวจแยกด้านล่าง
 CHILD = r'''
-import os
+import os, sys, time
 from pathlib import Path
-from PyQt6.QtCore import QCoreApplication, QTimer
-from PyQt6.QtWidgets import QSystemTrayIcon
-from services import background_agent
-QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
-def start(self):
-    Path(os.environ['TEST_STARTED']).write_text('started')
-    QTimer.singleShot(100, QCoreApplication.instance().quit)
-background_agent.BackgroundAgent.start = start
-raise SystemExit(background_agent.main())
+from PyQt6.QtCore import QCoreApplication, QLockFile
+from services.agent_handoff import clean_rendezvous
+from services.background_agent import desktop_lock_path
+application = QCoreApplication(sys.argv)
+directory = Path(sys.argv[sys.argv.index("--handoff") + 1])
+db = Path(os.environ["KOMI_V53_DB_PATH"])
+started = Path(os.environ['TEST_STARTED'])
+assert db.parent == started.parent
+lock = QLockFile(str(desktop_lock_path(db)))
+lock.setStaleLockTime(0)
+deadline = time.monotonic() + 12
+(directory / "ready").touch()
+try:
+    while not (directory / "cancel").exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit(4)
+        if (directory / "commit").exists() and lock.tryLock(0):
+            started.touch()
+            lock.unlock()
+            break
+        time.sleep(0.025)
+finally:
+    clean_rendezvous(directory)
 '''
+
+
+def test_actual_separate_agent_is_blocked_before_starting_a_reader(tmp_path):
+    import subprocess
+
+    directory = tmp_path / "handoff"
+    directory.mkdir()
+    db = tmp_path / "unused.sqlite3"
+    child = subprocess.run(
+        [sys.executable, "-c", "from services import background_agent; raise SystemExit(background_agent.main())",
+         "--tray", "--handoff", str(directory)],
+        cwd=Path(__file__).resolve().parents[1],
+        env=dict(os.environ, KOMI_V53_DB_PATH=str(db)),
+        capture_output=True, text=True, timeout=15,
+    )
+    assert child.returncode == 3
+    assert "collector_cutover_authority_unavailable" in child.stderr
+    assert not db.exists() and not (directory / "ready").exists()
 
 
 def wait_until(condition, seconds=15):
