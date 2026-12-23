@@ -737,6 +737,38 @@ def test_settings_routes_local_enqueue_failure_back_to_setup(tmp_path):
         database.set_db_path(original)
 
 
+def test_no_registration_actions_flash_before_first_status(tmp_path, monkeypatch):
+    # จำลองเครื่องที่อ่านสถานะช้าเพื่อดูหน้าจอก่อนและหลังผลแรก โดยไม่พึ่งความเร็วของเครื่อง
+    app = QApplication.instance() or QApplication([])
+    original = _database(tmp_path)
+    runtime = _RegistrationRuntimeDouble(mode="online", status="waiting_for_internet")
+    try:
+        page = PageFleetSettings(registration_runtime=runtime)
+        waiting = []
+        monkeypatch.setattr(page._registration_reader, "request", waiting.append)
+        page.show()
+        app.processEvents()
+        assert waiting
+        assert not page.registration_summary.isEnabled()
+        for button in (page.registration_retry_button, page.registration_notice_accept,
+                       page.registration_privacy_button, page.registration_section.emergency_button,
+                       page.offline_request_button,
+                       page.offline_import_button, page.offline_license_summary):
+            assert not button.isVisible()
+        page._registration_reader.ready.emit(waiting[0]())
+        app.processEvents()
+        assert page.registration_summary.isEnabled()
+        assert page.registration_retry_button.isVisible()
+        assert page.registration_privacy_button.isVisible()
+        assert page.registration_notice_accept.isVisible()
+        assert not page.offline_import_button.isVisible()
+        assert runtime.license_imports == [] and runtime.request_paths == []
+    finally:
+        page.close()
+        app.processEvents()
+        database.set_db_path(original)
+
+
 def test_offline_license_settings_are_hidden_while_activation_is_disabled(
     tmp_path, monkeypatch
 ):

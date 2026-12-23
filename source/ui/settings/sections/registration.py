@@ -107,3 +107,11 @@ class RegistrationSection:
         offline_actions.addWidget(self.offline_import_button)
         offline_actions.addStretch()
         registration_card.layout().addLayout(offline_actions)
+        # ระหว่างรอผลครั้งแรกยังไม่ทราบโหมดและสิทธิ์ ให้ _display_registration
+        # แสดงเฉพาะปุ่มที่ใช้ได้จริงเมื่ออ่านสถานะแล้ว รวมถึงกรณีเปิดหน้าบนเครื่องที่ช้า
+        for control in (
+            self.registration_retry_button, self.registration_privacy_button,
+            self.registration_notice_accept, self.emergency_button,
+            self.offline_license_summary, self.offline_request_button, self.offline_import_button,
+        ):
+            control.hide()
