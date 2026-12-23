@@ -1665,6 +1665,9 @@ class CloudReportsWidget(QWidget):
         self.period_changed.emit(selected)
 
     def show_unverified_total(self, message: str) -> None:
+        # เมื่อโหลดครั้งแรกไม่ผ่าน ให้แสดงช่วงที่ขอแทนวันที่เริ่มต้นของ Qt
+        if self._period is None:
+            self.set_periods((), current_preview_period())
         self._total_unverified = True
         self._context_pending.update(range(5))
         self._context_rendering.clear()

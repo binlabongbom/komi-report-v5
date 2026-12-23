@@ -76,27 +76,30 @@ class _CalendarProof:
         key = field, kind, identity
         local_day = first.date()
         left, right = first.astimezone(self.zone).date(), last.astimezone(self.zone).date()
-        # รองรับเฉพาะวันเดียวตามเวลาที่บันทึก ซึ่งคร่อมเที่ยงคืนของกลุ่มจริง
+        # ก่อนเที่ยงคืนของกลุ่ม แคชวันใหม่อาจมีเพียงจุดเดิมของวันก่อน
+        # ใช้เป็นหลักฐานเท่านั้น ห้ามสร้างยอดหรือวันใหม่จากข้อมูลชุดเดียวกัน
+        early_only = left == right == local_day - timedelta(days=1)
         if (not self.proof or not self.local_times or first > last
                 or first.utcoffset() != last.utcoffset() or last.date() != local_day
-                or local_day.isoformat() != day or local_day not in (left, right)
-                or right != left + timedelta(days=1)
-                or {left.isoformat(), right.isoformat()} & self.frozen
+                or local_day.isoformat() != day
+                or (not early_only and (local_day not in (left, right)
+                                       or right != left + timedelta(days=1)))
+                or {day, left.isoformat(), right.isoformat()} & self.frozen
                 or incomplete or resets or json.loads(resolutions) != []):
             raise ReportSourceAmbiguity()
         midnight = datetime.combine(local_day, time.min, first.tzinfo)
         a = bisect_left(self.local_times, midnight)
         b = bisect_left(self.local_times, midnight + timedelta(days=1))
-        if (samples < 2 or b - a != samples or self.local_times[a] != first
+        if (samples < (1 if early_only else 2) or b - a != samples or self.local_times[a] != first
                 or self.local_times[b - 1] != last):
             raise ReportSourceAmbiguity()
 
         # วันข้างเคียงนอกตัวกรองใช้พิสูจน์เท่านั้น ไม่เพิ่มช่วงส่งออกหรือคิดยอดซ้ำ
         if (start and left < start) or (end and right > end):
-            if left not in self.extra:
-                self.extra[left] = _shared_index(load_shared_counter_days(
+            if (left, right) not in self.extra:
+                self.extra[left, right] = _shared_index(load_shared_counter_days(
                     self.conn, [slot], start=left, end=right, report_only=True))
-            shared = self.extra[left]
+            shared = self.extra[left, right]
         serial = self.epoch["document"]["baseline_event"]["payload"]["serial"]
         points = self.proof.points.get(key, {})
         opening, closing, delta = _number(opening), _number(closing), _number(delta)
@@ -106,24 +109,28 @@ class _CalendarProof:
         # ต้องผ่านเงื่อนไขการคงคำเตือนทั้งสองวันด้านล่างเสมอ
         increase = closing - opening
         held = kind == "account" and hold is not None and key in self.proof.drops
+        if early_only and (increase or delta):
+            raise ReportSourceAmbiguity()
         if (increase < 0 or (delta != increase and not (held and delta == 0))
                 or points.get(first) != opening or points.get(last) != closing):
             raise ReportSourceAmbiguity()
         chosen = None
-        for date_key in (left, right):
+        for date_key in ((left,) if early_only else (left, right)):
             candidates = shared.get((serial, date_key.isoformat(), *key), ())
             times = self.by_day[date_key]
             if len(candidates) != 1 or not times:
                 raise ReportSourceAmbiguity()
             witness = candidates[0]
-            # วันข้างเคียงต้องคงเดิม การเพิ่มต้องมีจุดก่อนและหลังอยู่ใน
-            # วันเดียวกันของทั้งสองปฏิทิน ห้ามยกยอดที่พาดขอบวันเข้ามา
+            # วันก่อนอาจมียอดของตัวเองได้เมื่อทั้งสองจุดอยู่ก่อนเที่ยงคืนท้องถิ่น
+            # ช่วงเช้าที่เหลือต้องคงที่จนถึงเที่ยงคืนของกลุ่ม
             low = closing if date_key > local_day else opening
+            if date_key < local_day and times[0] < midnight:
+                low = witness.opening
             high = opening if date_key < local_day else closing
             # รายการย่อยของบัญชีที่ยังไม่พ้นยอดสูงสุดก่อนรีเซ็ตอาจพักยอด
             # ไว้ทั้งสองแหล่ง ยอมรับได้เฉพาะศูนย์เดิมและห้ามนำส่วนต่างไปคิดเพิ่ม
-            withheld = (held and date_key == local_day and high > low
-                        and delta == witness.delta == 0
+            withheld = (held and high > low and witness.delta == 0
+                        and (date_key < local_day or delta == 0)
                         and any(t < self.by_day[left][0] and n >= high for t, n in points.items()))
             # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
             if (witness.epoch_id != self.epoch["id"] or not witness.billing_safe
@@ -136,8 +143,10 @@ class _CalendarProof:
                 raise ReportSourceAmbiguity()
             for t0, t1 in pairwise(times):
                 v0, v1 = points.get(t0), points.get(t1)
+                previous_use = date_key < local_day and t1 < midnight
+                local_use = date_key == local_day and first <= t0 < t1 <= last
                 if (v0 is None or v1 is None or v1 < v0
-                        or (v1 > v0 and not (date_key == local_day and first <= t0 < t1 <= last))):
+                        or (v1 > v0 and not (previous_use or local_use))):
                     raise ReportSourceAmbiguity()
             if kind:
                 if (kind != "account" or not identity or not (name or "").strip()
@@ -154,6 +163,7 @@ class _CalendarProof:
                 raise ReportSourceAmbiguity()
             if date_key == local_day:
                 chosen = witness
+        # None หมายถึงจุดของวันก่อนที่มีในประวัติกลุ่มแล้ว ไม่มีแถวของวันนี้
         return chosen
 
 

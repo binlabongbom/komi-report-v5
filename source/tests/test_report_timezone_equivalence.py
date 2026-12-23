@@ -48,7 +48,7 @@ def _reading(at, *, total=100, account=5, name="Team", account_path="fixture"):
     return MeterReading(HOST, at.isoformat(), tuple(counters), "fixture", WebAuthState.ADMIN)
 
 
-def _group(day, *, fault=None, prior_hold=False, increase_at=None):
+def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, prior_use=False):
     DeviceConfigRepository().replace_all([DeviceConfig(0, "Office", HOST, serial=SERIAL)])
     web = WebObservationStore()
     raw = RawCounterHistoryStore()
@@ -81,7 +81,11 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None):
 
     # แคชไทยมี 4 รอบ ส่วนกลุ่มเห็น 4 และ 11 รอบในสองวัน UTC ที่ติดกัน
     others = []
-    hours = [1, 2, 3, 4, *range(7, 18)]
+    hours = [1, 2, 3, 4] if early else [1, 2, 3, 4, *range(7, 18)]
+    if prior_use:
+        hours[:0] = [-6, -5]
+    if early == "one":
+        hours.remove(4)
     # ค่าที่เปลี่ยนในวันเดียวกันตาม UTC แต่อยู่นอกช่วงแคชไทย ห้ามถือว่าเป็นวันที่ยอดคงที่
     if fault == "before":
         hours.insert(0, 0)
@@ -91,8 +95,9 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None):
         at = midnight + timedelta(hours=hour)
         utc = at.astimezone(UTC)
         step = int(increase_at is not None and hour >= increase_at)
+        step += int(prior_use and hour >= -5)
         counts = {"total": 100 + step, "account": 5 + step}
-        if hour in (1, 4, 8, 17):
+        if hour in (-6, -5, 1, 4, 8, 17):
             raw.update_reading(0, _reading(at, **counts), at=at)
             if fault == "duplicate":
                 raw.update_reading(0, _reading(at, account_path="other"), at=at)
@@ -101,7 +106,7 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None):
             web.record(0, _reading(utc, **counts), at=utc, serial=SERIAL, printer_name="Office", epoch_id=epoch)
             continue
         changes = {"gap": {"account": None}, "reset": {"account": 1}, "rename": {"name": "TEAM"}}
-        if hour == 9:
+        if hour == (2 if early else 9):
             counts.update(changes.get(fault, {}))
         counts["total"] = {0: 99, 18: 101 + step}.get(hour, counts["total"])
         reading = _reading(utc, **counts)
@@ -248,5 +253,60 @@ def test_increase_before_or_across_group_midnight_remains_ambiguous(hour):
 def test_increase_does_not_hide_a_gap_or_unconfirmed_identity(fault):
     day = date(2026, 10, 1)
     _group(day, fault=fault, increase_at=15)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+@pytest.mark.parametrize("early", ["one", True, False])
+@pytest.mark.parametrize("prior_use", [False, True])
+def test_flat_early_cache_is_not_a_second_group_day(early, prior_use):
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, early=early, prior_use=prior_use)
+    for start, end in ((day, day), (previous, previous), (previous, day)):
+        records = load_raw_counter_history([0], period_start=start, period_end=end)
+        for field in (TOTAL, ACCOUNT):
+            rows = [r for r in records if r.canonical_field == field]
+            expected = [d for d in (previous, day) if start <= d <= end and (d != day or not early)]
+            assert [r.record_date for r in rows] == expected
+            assert sum(r.delta_value for r in rows) == int(start == previous and prior_use)
+
+
+@pytest.mark.parametrize("fault", [
+    "gap", "reset", "rename", "local-reset", "incomplete", "wrong-count", "name",
+    "pending-empty", "missing-first", "delta", "closing", "identity", "duplicate", "before",
+])
+def test_flat_early_cache_does_not_excuse_invalid_evidence(fault):
+    day = date(2026, 10, 1)
+    _group(day, early=True, fault=fault)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+def test_increase_within_early_cache_is_not_shifted_to_yesterday():
+    day = date(2026, 10, 1)
+    _group(day, early=True, increase_at=3)
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+
+
+@pytest.mark.parametrize("early", ["one", False])
+def test_prior_growth_below_old_high_keeps_review_and_is_not_rebilled(early):
+    day = date(2026, 10, 1)
+    previous = day - timedelta(days=1)
+    _group(day, early=early, prior_hold=True, prior_use=True)
+    rows = load_raw_counter_history([0], period_start=previous, period_end=day)
+    account = [row for row in rows if row.canonical_field == ACCOUNT]
+    assert len(account) == (1 if early else 2)
+    assert all(row.needs_review and row.pending_review and row.delta_value == 0 for row in account)
+    assert sum(row.delta_value for row in rows if row.canonical_field == TOTAL) == 1
+
+
+@pytest.mark.parametrize("frozen", [date(2026, 9, 30), date(2026, 10, 1)])
+def test_early_observation_cannot_override_archived_day(frozen):
+    day = date(2026, 10, 1)
+    _group(day, early="one")
+    with database._open() as conn:
+        conn.execute("INSERT INTO report_archive_days VALUES('raw',0,?)", (frozen.isoformat(),))
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], day, day)

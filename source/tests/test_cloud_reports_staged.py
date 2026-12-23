@@ -233,3 +233,15 @@ def test_users_per_printer_columns_load_before_the_printers_tab(staged):
         start, _count = table.printer_columns[f"slot:{slot}"]
         assert table.groupedHeaderItem(0, start).text() == f"Slot {slot + 1} · Fixture {slot + 1}"
         assert table.item(0, start).text() == "4"
+
+
+def test_initial_ambiguity_keeps_request_dates_and_hides_totals(staged, monkeypatch):
+    period = ("2026-10-01", "2026-10-31")
+    monkeypatch.setattr("ui.cloud_reports.current_preview_period", lambda: period)
+    staged.show_unverified_total("review")
+    staged.ensure_tab(1)
+    assert staged.current_period() == period
+    assert all((a.date().toString("yyyy-MM-dd"), b.date().toString("yyyy-MM-dd")) == period
+               for a, b in staged.period_edit_pairs)
+    assert staged._total_unverified and not staged.has_data
+    assert all(card._full_value == "—" for card in staged.overview_kpis.values())

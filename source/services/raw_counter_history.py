@@ -555,7 +555,8 @@ def load_raw_counter_history(
         )
     if replacements:
         from services.roaming_report import project_record
-        original = tuple(project_record(r, replacements) for r in original)
+        original = tuple(projected for r in original
+                         if (projected := project_record(r, replacements)) is not None)
     from services.shared_report_history import raw_records
     with _open(commit=False) as connection:
         selected_slots = list(slots) if slots is not None else [r[0] for r in connection.execute('SELECT slot FROM devices')]

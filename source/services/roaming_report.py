@@ -281,9 +281,12 @@ def project_record(row, replacements):
         row.subject_type,
         row.subject_id,
     )
-    r = replacements.get(key)
-    if r is None:
+    if key not in replacements:
         return row
+    r = replacements[key]
+    if r is None:
+        # กลุ่มบันทึกจุดช่วงเช้าในวันก่อนแล้ว ไม่ทำสำเนาไปยังวันใหม่
+        return None
     pending = bool(r.issues or r.account_window)
     return replace(
         row,
