@@ -210,7 +210,7 @@ def test_setup_wizard_exposes_history_import_once_on_company_step(tmp_path):
     assert wizard.stack.count() == 5
     assert wizard.stack.currentIndex() == 0
     assert not wizard.legacy_import_button.isHidden()
-    assert wizard.legacy_import_button.text() == "Import"
+    assert wizard.legacy_import_button.text() == "นำเข้าประวัติ V4.6…"
     assert wizard.legacy_import_button.parent() is wizard.database_path_container
     assert wizard.database_path_status.isHidden()
     assert not hasattr(wizard, "legacy_card")
@@ -257,18 +257,15 @@ def test_cloud_reports_exposes_imported_v46_history_without_cost(tmp_path):
     )
     widget.tabs.setCurrentIndex(4)
 
-    assert widget.tabs.indexOf(widget.legacy_history_page) == -1
-    assert widget.legacy_history_table.rowCount() == 2
-    assert widget.legacy_history_table.item(0, 4).text() == "390"
-    assert widget.legacy_history_table.columnCount() == 8
-    assert all(
-        "Cost" not in widget.legacy_history_table.horizontalHeaderItem(column).text()
-        and "ค่าใช้จ่าย" not in widget.legacy_history_table.horizontalHeaderItem(column).text()
-        for column in range(widget.legacy_history_table.columnCount())
-    )
+    # V5.3 แสดงค่าเริ่มต้นและผลต่างในแท็บการใช้งาน เก็บหลักฐาน V4 แยกจากค่าใช้จ่าย
+    assert widget.tabs.count() == 5
+    assert [row.total for row in widget._legacy_history] == [390, 300]
     widget.tabs.setCurrentIndex(3)
     assert widget.usage_monthly_table.rowCount() == 2
-    assert widget.usage_monthly_table.item(1, 0).text().startswith("Meter เริ่มต้น\n")
+    opening = widget.usage_monthly_table.item(1, 0)
+    assert opening.text() == "มิเตอร์เริ่มต้น"
+    assert opening.toolTip().endswith("มิเตอร์เริ่มต้น\n10/01/2025")
+    assert "ค่าใช้จ่ายไม่นับรวมแถวนี้" in opening.toolTip()
     headers = [
         widget.usage_monthly_table.horizontalHeaderItem(column).text()
         for column in range(widget.usage_monthly_table.columnCount())
@@ -421,7 +418,10 @@ def test_usage_timeline_keeps_one_slot_across_v46_and_v5_serials():
     assert matrix.columnCount() == 5
     assert matrix.groupedHeaderItem(1, 1).text() == "Print"
     assert widget.usage_monthly_table.rowCount() == 2
-    assert widget.usage_monthly_table.item(1, 0).text().startswith("Meter เริ่มต้น\n")
+    opening = widget.usage_monthly_table.item(1, 0)
+    assert opening.text() == "มิเตอร์เริ่มต้น"
+    assert opening.toolTip().endswith("มิเตอร์เริ่มต้น\n10/01/2025")
+    assert "ค่าใช้จ่ายไม่นับรวมแถวนี้" in opening.toolTip()
     assert widget.usage_monthly_table.item(1, 12).text() == "300"
     assert widget.usage_monthly_table.item(1, 13).text() == "—"
     assert widget.usage_monthly_table.item(0, 12).text() == "40"

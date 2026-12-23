@@ -7,13 +7,13 @@ from komi_snmp_profiler.models import WebCounterValue
 
 class _FakeExportReader:
     def read(self, host: str, kind: str) -> MeterExportTable:
-        assert host == "10.244.116.8"
+        assert host == "192.0.2.10"
         assert kind == "User"
         return MeterExportTable(
             kind="User",
             columns=("User Name", "Total"),
             rows=(("Alice Example", "100"), ("Bob Example", "50")),
-            raw_text="",
+            raw_text="Serial Number\tFixture-01\nUser Name\tTotal",
             encoding="utf-16",
             delimiter="\t",
         )
@@ -61,11 +61,22 @@ def test_numeric_aliases_do_not_guess_between_ambiguous_ids():
 def test_exported_user_name_replaces_numeric_device_placeholder():
     reader = MeterReader(_NoopCredentialStore(), export_reader=_FakeExportReader())
     counters, warnings = reader._enrich_subject_names(
-        "10.244.116.8",
+        "192.0.2.10",
         [_counter("1", "1"), _counter("2", "Bob Example")],
         TlsPolicy(),
+        scope=("192.0.2.10", "fixture-01"),
     )
 
     assert warnings == []
     assert counters[0].subject_name == "Alice Example"
     assert counters[1].subject_name == "Bob Example"
+
+def test_export_name_stays_unconfirmed_without_matching_printer_serial():
+    reader = MeterReader(_NoopCredentialStore(), export_reader=_FakeExportReader())
+    for scope in (None, ("192.0.2.10", "different-serial")):
+        original = _counter("1", "1")
+        counters, warnings = reader._enrich_subject_names(
+            "192.0.2.10", [original], TlsPolicy(), scope=scope,
+        )
+        assert counters == [original]
+        assert counters[0].subject_name == "1" and warnings

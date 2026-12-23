@@ -1120,7 +1120,7 @@ def test_report_center_replaces_legacy_reports_with_cloud_overview_users_and_pri
         assert [
             page.report_center_tabs.tabText(index)
             for index in range(page.report_center_tabs.count())
-        ] == ["Overview", "Users", "Printers", "Usage", "Legacy"]
+        ] == ["ภาพรวม", "ผู้ใช้", "เครื่องพิมพ์", "การใช้งาน", "ค่าที่อ่านจากเครื่อง"]
         report = page.report_center
         content_pages = (
             report.overview_page, report.users_page, report.printers_page,

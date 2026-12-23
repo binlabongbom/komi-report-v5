@@ -53,16 +53,18 @@ def test_users_overview_and_printer_views_keep_selection_and_independent_detail(
         category_costs=report.category_costs, prepared_models=models)
     widget.tabs.setCurrentIndex(1)
     table = widget.users_table
-    assert table.columnCount() == 14
-    assert table.item(0, 1).text() == '12'  # Print A3 color across all three slots
-    assert table.item(0, 12).text() == '96'
-    assert table.item(0, 13).text() == '256.00'
+    assert table.columnCount() == 15
+    assert table.horizontalHeaderItem(1).text() == "User ID"
+    assert table.item(0, 1).text() == "0"
+    assert table.item(0, 2).text() == '12'  # Print A3 color across all three slots
+    assert table.item(0, 13).text() == '96'
+    assert table.item(0, 14).text() == '256.00'
     table._left.setCurrentCell(1, 0)
     selected = table.item(1, 0).data(Qt.ItemDataRole.UserRole)
     widget.user_printers_button.click()
     assert widget._selected_user == selected
-    assert table.columnCount() == 16  # five summary columns per printer
-    assert [table.item(0, col).text() for col in (5, 10, 15)] == ['64.00', '128.00', '64.00']
+    assert table.columnCount() == 17  # five summary columns per printer
+    assert [table.item(0, col).text() for col in (6, 11, 16)] == ['64.00', '128.00', '64.00']
     table.toggle_buttons['slot:1'].click()
     assert table.printer_columns['slot:0'][1] == 5
     assert table.printer_columns['slot:1'][1] == 13
@@ -71,9 +73,9 @@ def test_users_overview_and_printer_views_keep_selection_and_independent_detail(
     assert widget._selected_user == selected
     assert table._left.currentRow() == 1
     table.toggle_buttons['all'].click()
-    assert table.columnCount() == 6
-    assert table.item(0, 1).text() == '48'
-    assert table.item(0, 5).text() == '256.00'
+    assert table.columnCount() == 7
+    assert table.item(0, 2).text() == '48'
+    assert table.item(0, 6).text() == '256.00'
     widget.close()
     app.processEvents()
 
@@ -87,8 +89,8 @@ def test_users_aggregate_cost_does_not_show_partial_total():
         raw_counter_records=report.raw_counter_records,
         category_costs=tuple(cost for cost in report.category_costs if cost.device_slot != 1))
     widget.tabs.setCurrentIndex(1)
-    assert widget.users_table.item(0, 13).text() == '—'
-    assert widget.users_table.item(0, 13).toolTip()
+    assert widget.users_table.item(0, 14).text() == '—'
+    assert widget.users_table.item(0, 14).toolTip()
     widget.close()
     app.processEvents()
 
@@ -110,14 +112,14 @@ def test_users_table_retains_zero_and_incomplete_readings(language, incomplete):
     try:
         table = widget.users_table
         assert table.rowCount() == 2
-        assert table.item(0, 12).text() == ('6' if incomplete else '0')
-        assert table.item(0, 13).text() == ('—' if incomplete else '0.00')
+        assert table.item(0, 13).text() == ('6' if incomplete else '0')
+        assert table.item(0, 14).text() == ('—' if incomplete else '0.00')
         assert widget.user_recovery_button.isHidden()
         # A following real reading must update the table without recreating its widget.
         widget.set_data(records=(), daily_records=(), subjects=report.subjects, devices=report.devices,
             period=report.period, last_sync_at=None, raw_counter_records=report.raw_counter_records)
         assert widget.users_table is table
-        assert table.item(0, 12).text() == '96'
+        assert table.item(0, 13).text() == '96'
     finally:
         widget.close()
         widget.deleteLater()
@@ -145,10 +147,22 @@ def test_users_table_fills_available_area_and_scrolls_inside_sticky_headers(lang
         table = widget.users_table
         scroll = widget.tab_scrolls[1]
         assert not widget.users_page.findChildren(QChartView)
+        # เมื่อพื้นที่แคบ การขึ้นบรรทัดใหม่อาจบังคับความสูงขั้นต่ำของหน้าต่าง
         small_height = table.height()
+        initial_height = widget.height()
+        initial_top = table.mapTo(widget, QPoint()).y()
+        initial_overflow = scroll.verticalScrollBar().maximum()
+
+        def assert_fills_available_height():
+            growth = widget.height() - initial_height - initial_overflow
+            top_shift = table.mapTo(widget, QPoint()).y() - initial_top
+            assert growth > 200
+            assert table.height() >= small_height + growth - top_shift - 10, (
+                widget.size(), table.size(), growth, top_shift, initial_overflow)
+
         widget.resize(width, 1050)
         QTest.qWait(100)
-        assert table.height() >= small_height + 390
+        assert_fills_available_height()
         assert table.height() > 620  # The former maximum must not leave unused space.
         assert scroll.verticalScrollBar().maximum() == 0
         assert table.mapTo(widget.users_page, QPoint()).y() < 100
@@ -165,7 +179,7 @@ def test_users_table_fills_available_area_and_scrolls_inside_sticky_headers(lang
         widget.user_printers_button.click()
         QTest.qWait(50)
         assert table.rowCount() == 40
-        assert table.height() >= small_height + 390
+        assert_fills_available_height()
         assert scroll.verticalScrollBar().maximum() == 0
     finally:
         widget.close()

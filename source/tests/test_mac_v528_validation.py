@@ -99,7 +99,7 @@ def test_rapid_report_tabs_coalesce_and_recover_after_error(window, monkeypatch)
 def test_numeric_placeholder_enriches_without_changing_counter(subject_id):
     class Export:
         def read(self, host, kind):
-            return MeterExportTable(kind, ("User Name", "Total"), (("Alice QA", "100"),), "", "utf-16", "\t")
+            return MeterExportTable(kind, ("User Name", "Total"), (("Alice QA", "100"),), "Serial Number\tFixture-01\nUser Name\tTotal", "utf-16", "\t")
 
     counter = WebCounterValue(
         canonical_field="user_total", label="User Total", count=100,
@@ -107,7 +107,7 @@ def test_numeric_placeholder_enriches_without_changing_counter(subject_id):
         subject_id=subject_id, subject_name="1",
     )
     reader = MeterReader(SessionCredentialStore(), export_reader=Export())
-    counters, warnings = reader._enrich_subject_names("192.0.2.10", [counter], TlsPolicy())
+    counters, warnings = reader._enrich_subject_names("192.0.2.10", [counter], TlsPolicy(), scope=("192.0.2.10", "fixture-01"))
     assert warnings == []
     assert counters[0].count == 100
     assert counters[0].subject_id == subject_id
@@ -222,6 +222,6 @@ def test_excel_export_reports_daily_history_read_failure(window, monkeypatch, tm
     page._export_report_center_excel()
     wait_until(lambda: not page._export_controller.busy)
     assert len(errors) == 1
-    assert errors[0][0] == "Export ไม่สำเร็จ"
+    assert errors[0][0] == "ส่งออกไม่สำเร็จ"
     assert "synthetic read failure" in errors[0][1]
     assert not output.exists()

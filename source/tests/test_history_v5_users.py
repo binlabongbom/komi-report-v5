@@ -122,13 +122,14 @@ def test_history_users_shows_exact_totals_without_cost_or_estimated_size(tmp_pat
         page._populate_month_dropdown_users(0)
 
         headers = [page.tbl_users.horizontalHeaderItem(index).text() for index in range(page.tbl_users.columnCount())]
-        assert headers == ["User / Account", "Office", "รวมทุกเครื่อง"]
+        assert headers == ["User / Account", "User ID / Account ID", "Office", "รวมทุกเครื่อง"]
         assert not any("ค่าใช้จ่าย" in header or "A3" in header or "A4" in header for header in headers)
         assert page.tbl_users.item(0, 0).text() == "alice"
-        assert page.tbl_users.item(0, 1).text() == "25"
+        assert page.tbl_users.item(0, 1).text() == "u-1"
+        assert page.tbl_users.item(0, 3).text() == "25"
         assert page.tbl_users.item(0, 2).text() == "25"
-        assert "Total Counter ล่าสุด: 125" in page.tbl_users.item(0, 1).toolTip()
-        assert "สถานะ: OK" in page.tbl_users.item(0, 1).toolTip()
+        assert "Total Counter ล่าสุด: 125" in page.tbl_users.item(0, 2).toolTip()
+        assert "สถานะ: OK" in page.tbl_users.item(0, 2).toolTip()
         assert "Coverage 25.0%" in page.users_reconciliation.text()
         page.close()
         app.processEvents()
@@ -181,7 +182,7 @@ def test_history_users_exposes_counter_reset_in_row_and_banner(tmp_path, monkeyp
 
         page._populate_month_dropdown_users(0)
 
-        assert "Needs Review · reset 1" in page.tbl_users.item(0, 1).toolTip()
+        assert "Needs Review · reset 1" in page.tbl_users.item(0, 2).toolTip()
         assert "alice: reset 1" in page.users_reconciliation.text()
         page.close()
         app.processEvents()
@@ -215,20 +216,23 @@ def test_history_users_pivots_one_user_across_three_machine_columns(tmp_path, mo
         headers = [page.tbl_users.horizontalHeaderItem(index).text() for index in range(page.tbl_users.columnCount())]
         assert headers == [
             "User / Account",
+            "User ID / Account ID",
             "DMS Printer",
             "Sales Printer",
             "HR Printer",
             "รวมทุกเครื่อง",
         ]
-        assert [page.tbl_users.item(0, column).text() for column in range(5)] == [
+        assert [page.tbl_users.item(0, column).text() for column in range(6)] == [
             "alice",
+            "u-1",
             "10",
             "20",
             "30",
             "60",
         ]
-        assert [page.tbl_users.item(1, column).text() for column in range(5)] == [
+        assert [page.tbl_users.item(1, column).text() for column in range(6)] == [
             "bob",
+            "u-2",
             "—",
             "5",
             "—",
@@ -295,17 +299,19 @@ def test_history_users_keeps_subject_usage_separate_by_frozen_device_identity(tm
         ]
         assert headers == [
             "User / Account",
+            "User ID / Account ID",
             "Printer A · SER-A",
             "Printer B · SER-B",
             "รวมทุกเครื่อง",
         ]
-        assert [page.tbl_users.item(0, column).text() for column in range(4)] == [
+        assert [page.tbl_users.item(0, column).text() for column in range(5)] == [
             "alice",
+            "u-1",
             "10",
             "20",
             "30",
         ]
-        assert "Serial: SER-A" in page.tbl_users.horizontalHeaderItem(1).toolTip()
+        assert "Serial: SER-A" in page.tbl_users.horizontalHeaderItem(2).toolTip()
         assert "Printer A · SER-A" in page.users_reconciliation.text()
         assert "Printer B · SER-B" in page.users_reconciliation.text()
         assert page.users_reconciliation.text().count("Coverage 10.0%") == 2
