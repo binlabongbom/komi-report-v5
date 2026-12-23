@@ -215,7 +215,7 @@ def test_shared_confirmation_shows_before_after_and_defaults_to_cancel(tmp_path)
         assert dialog.table.item(1, 2).text() == "3.5%"
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Cancel).isDefault()
         assert any("บนคอมพิวเตอร์นี้" in label.text() for label in dialog.findChildren(QLabel))
-        assert any("ส่งการตั้งค่าให้สมาชิกกลุ่มอัตโนมัติ" in label.text() for label in dialog.findChildren(QLabel))
+        assert not any("ส่งการตั้งค่าให้สมาชิกกลุ่มอัตโนมัติ" in label.text() for label in dialog.findChildren(QLabel))
         dialog.close()
     finally:
         database.set_db_path(original)
@@ -255,40 +255,41 @@ def test_fleet_settings_groups_fields_and_live_schedule(tmp_path, monkeypatch, f
         assert "SERIAL-1" not in page.device_summary.text()
         assert "192.0.2.10" not in page.device_summary.text()
         assert "SERIAL-1" in page.device_summary.toolTip()
-        assert "192.0.2.1:3000" in page.web_service_url.text()
-        assert "127.0.0.1:3000" not in page.web_service_url.text()
+        assert "192.0.2.1:3083" in page.web_service_url.text()
+        assert "127.0.0.1:3083" not in page.web_service_url.text()
         assert "ฐานข้อมูลที่กำลังใช้งาน:" in page.active_database_path.text()
         assert str(database.get_db_path()) in page.active_database_path.text()
         assert page.autostart.isChecked()
         assert page.web_service_enabled.isChecked()
-        assert "พบ OS registration" in page.autostart_status.text()
+        assert "เปิดการเริ่มเมื่อเข้าสู่ Windows แล้ว" in page.autostart_status.text()
         assert not page.billing_save_button.isEnabled()
         assert not page.schedule_save_button.isEnabled()
         assert page.web_save_button.isEnabled()
         assert "ต้องแก้ไข" in page.web_task_summary.text()
         assert all(editor.isHidden() for editor in page._task_editors.values())
         assert page.schedule_windows_table.rowCount() == 5
-        assert "ใช้ค่าแนะนำของระบบ" in page.schedule.text()
+        assert "แผนที่ใช้อยู่" in page.schedule.text()
         assert "รอการบันทึก" not in page.schedule.text()
         assert [controls[0].text() for controls in page._schedule_row_controls] == [
-            "นอกเวลางาน", "ช่วงเร่งด่วน", "เวลาทำงาน", "ช่วงเร่งด่วน", "นอกเวลางาน"
+            "ช่วงปกติ", "ช่วงเร่งด่วน", "ช่วงปกติ", "ช่วงเร่งด่วน", "ช่วงปกติ"
         ]
 
         page._set_active_editor("schedule")
-        _name, _clock_range, _weekdays, snmp_interval, web_interval = page._schedule_row_controls[2]
+        _name, _clock_range, _weekdays, snmp_interval, web_interval, change_only = page._schedule_row_controls[2]
+        assert change_only.isChecked()
         snmp_interval.setValue(20)
         web_interval.setValue(75)
 
         assert page.schedule_save_button.isEnabled()
         assert page._dirty_sections == {"schedule"}
-        assert "ตั้งเวลาอ่านข้อมูลไว้ 5 ช่วง" in page.schedule.text()
-        assert "ไม่จำเป็นต้องเปลี่ยนค่ารายละเอียด" in page.schedule.text()
+        assert "5 ช่วง · เวลาแรก 00:00 · เวลาสุดท้าย 23:59" in page.schedule.text()
+        assert "แผนที่ใช้อยู่" not in page.schedule.text()
 
         page._refresh_web_status(
             WebServiceStatus(
                 state="stopped",
-                local_url="http://127.0.0.1:3000",
-                lan_url="http://127.0.0.1:3000",
+                local_url="http://127.0.0.1:3083",
+                lan_url="http://127.0.0.1:3083",
                 detail="test web service",
                 log_path=tmp_path / "web-service.log",
             )
@@ -301,11 +302,12 @@ def test_fleet_settings_groups_fields_and_live_schedule(tmp_path, monkeypatch, f
         stored_windows = load_schedule_windows(database.get_cfg("sync_schedule_windows"))
         assert stored_windows is not None
         assert [item.label for item in stored_windows] == [
-            "นอกเวลางาน", "ช่วงเร่งด่วน", "เวลาทำงาน", "ช่วงเร่งด่วน", "นอกเวลางาน"
+            "ช่วงปกติ", "ช่วงเร่งด่วน", "ช่วงปกติ", "ช่วงเร่งด่วน", "ช่วงปกติ"
         ]
         assert int(stored_windows[2].snmp_interval.total_seconds() // 60) == 20
         assert int(stored_windows[2].web_interval.total_seconds() // 60) == 75
-        assert stored_windows[2].weekdays == frozenset(range(5))
+        assert stored_windows[2].weekdays == frozenset(range(7))
+        assert not stored_windows[2].periodic_web
 
         page._set_active_editor("billing")
         page.waste.setValue(2.5)
@@ -479,7 +481,7 @@ def test_desktop_changes_web_access_and_restarts_owned_service(tmp_path, monkeyp
         assert verify_web_access_code("Valid-LAN-Code-2026", stored[ACCESS_HASH_KEY])
         assert "Valid-LAN-Code-2026" not in (fake_web_service.runtime_root / ".env.local").read_text(encoding="utf-8")
         assert "ไม่ใช้รหัส" in page.web_access_status.text()
-        assert page.change_web_access_button.text() == "เปลี่ยนรหัสเจ้าหน้าที่"
+        assert page.change_web_access_button.text() == "เปลี่ยนรหัสเข้าดูรายงาน"
         page.close()
         app.processEvents()
     finally:
@@ -495,8 +497,17 @@ def test_fleet_settings_allows_adding_and_removing_custom_schedule_windows(tmp_p
         monkeypatch.setattr(fleet_page, "configure_autostart", lambda _enabled, *, apply=True: registration)
         page = PageFleetSettings()
 
+        # ค่าเดิมครอบคลุมทุกวัน จึงต้องเลือกตารางแนะนำวันทำงานก่อนเพิ่มรอบวันเสาร์
+        before = database.get_cfg("sync_schedule_windows")
+        assert all(w.weekdays == frozenset(range(7)) for w in page._schedule_windows_from_table())
         page._add_schedule_window()
-        name, clock_range, weekdays, snmp_interval, web_interval = page._schedule_row_controls[-1]
+        with pytest.raises(ValueError, match="ซ้อนกัน"):
+            page._schedule_windows_from_table()
+        assert database.get_cfg("sync_schedule_windows") == before
+        page._replace_schedule_windows(default_schedule_windows())
+        page._add_schedule_window()
+        name, clock_range, weekdays, snmp_interval, web_interval, change_only = page._schedule_row_controls[-1]
+        change_only.setChecked(False)
         name.setText("รอบเช็กเที่ยง")
         clock_range.start.setTime(QTime(12, 0))
         clock_range.end.setTime(QTime(12, 20))
@@ -505,12 +516,14 @@ def test_fleet_settings_allows_adding_and_removing_custom_schedule_windows(tmp_p
         weekdays.boxes[5].setChecked(True)
         snmp_interval.setValue(2)
         web_interval.setValue(12)
+        assert next(w for w in page._schedule_windows_from_table() if w.label == "รอบเช็กเที่ยง").periodic_web
         page._save_schedule()
 
         stored = load_schedule_windows(database.get_cfg("sync_schedule_windows"))
         assert stored is not None
         assert [item for item in stored if item.label != "รอบเช็กเที่ยง"] == list(default_schedule_windows())
         added = next(item for item in stored if item.label == "รอบเช็กเที่ยง")
+        assert added.periodic_web
         assert added.start == time(12, 0)
         assert added.end == time(12, 20)
         assert added.weekdays == frozenset({5})
@@ -540,7 +553,7 @@ def test_fleet_autostart_reflects_missing_os_registration(tmp_path, monkeypatch)
         app.processEvents()
 
         assert not page.autostart.isChecked()
-        assert "ไม่พบ OS registration" in page.autostart_status.text()
+        assert "ปิดการเริ่มเมื่อเข้าสู่ Windows" in page.autostart_status.text()
         assert not page.schedule_save_button.isEnabled()
         assert not page.autostart_save_button.isEnabled()
 
@@ -552,7 +565,7 @@ def test_fleet_autostart_reflects_missing_os_registration(tmp_path, monkeypatch)
         database.set_cfg("autostart_enabled", "1")
         page.refresh_from_config()
         assert not page.autostart.isChecked()
-        assert "ไม่พบ OS registration" in page.autostart_status.text()
+        assert "ปิดการเริ่มเมื่อเข้าสู่ Windows" in page.autostart_status.text()
         assert len(planned) >= 2
         assert all(item == (True, False) for item in planned)
         page.close()
@@ -572,10 +585,13 @@ def test_v5_database_path_tools_are_available_without_replacing_active_database(
         page.show()
         app.processEvents()
 
+        page.show_advanced()
+        app.processEvents()
+        assert legacy.database_card.isVisible()
         active_path = str(database.get_db_path())
         assert not legacy._btn_change_db_path.isHidden()
         assert not legacy._v5_db_migration_note.isHidden()
-        assert "ฐานข้อมูลที่กำลังใช้จะไม่ถูกทับ" in legacy._v5_db_migration_note.text()
+        assert "เก็บฐานข้อมูลเดิมไว้" in legacy._v5_db_migration_note.text()
         assert active_path in legacy.db_lbl.text()
         assert str(stale_path) not in legacy.db_lbl.text()
         assert active_path in page.fleet_content.active_database_path.text()
@@ -618,9 +634,9 @@ def test_settings_tools_do_not_request_password(tmp_path):
     try:
         legacy = _LegacySettings()
         page = PageSettingsV5(legacy)
-        assert legacy.embed_mode
-
+        assert not legacy.embed_mode
         page.setCurrentWidget(page.legacy)
+        assert legacy.embed_mode
         assert legacy.unlock_calls == 0
         # Advanced settings uses the shared tab shell without a password gate.
         assert page.currentWidget() is page.fleet
@@ -802,6 +818,7 @@ def test_offline_license_settings_are_hidden_while_activation_is_disabled(
         page.show()
         app.processEvents()
 
+        _wait_for_registration_card(page)
         assert not page.offline_request_button.isVisible()
         assert not page.offline_import_button.isVisible()
         assert not page.offline_license_summary.isVisible()
@@ -864,13 +881,15 @@ def test_settings_v5_routes_support_details_through_section_tabs(tmp_path):
         legacy = _LegacySettings()
         page = PageSettingsV5(legacy)
 
+        assert page.fleet_content.schedule_section is None
+        page.section_tabs.setCurrentIndex(1)
         assert page.fleet_content.schedule_editor.isHidden()
-        assert page.fleet_content.support_details.isHidden()
+        assert not page.fleet_content.support_details.isVisibleTo(page)
         assert page.count() == 4
         assert page.section_tabs.count() == 6
 
-        assert page.fleet_content.support_toggle.isHidden()
-        assert page.fleet_content.support_details.isHidden()
+        assert not page.fleet_content.support_toggle.isVisibleTo(page)
+        assert not page.fleet_content.support_details.isVisibleTo(page)
 
         page.fleet_content.billing_audit_requested.emit()
         assert page.currentWidget() is page.audit
@@ -883,11 +902,11 @@ def test_settings_v5_routes_support_details_through_section_tabs(tmp_path):
         page.fleet_content.advanced_tools_requested.emit()
         assert page.currentWidget() is page.fleet
         assert legacy.unlock_calls == 0
-        assert not page.fleet_content.support_task_editor.isHidden()
+        assert page.advanced_tools.selector.currentData() == "database"
         assert page.section_tabs.currentIndex() == 4
         assert page.fleet_content.autostart_program_card.parent() is page.fleet_content
         assert page.fleet_content.web_program_card.parent() is page.network_page.widget()
-        assert page.legacy_content.parent() is page.fleet_content.support_task_editor
+        assert page.advanced_tools.isAncestorOf(page.legacy_content)
         page.close()
         app.processEvents()
     finally:
@@ -909,13 +928,13 @@ def test_advanced_and_network_tabs_stay_inline_without_horizontal_scroll(tmp_pat
 
         content = page.fleet_content
         assert page.currentWidget() is page.fleet
-        assert content.support_task_editor.isVisibleTo(page)
-        assert page.advanced_page.horizontalScrollBar().maximum() == 0
+        assert page.advanced_tools.isVisibleTo(page)
+        assert page.advanced_tools.details.currentWidget().horizontalScrollBar().maximum() == 0
 
         page.section_tabs.setCurrentIndex(3)
         app.processEvents()
         assert content._active_editor == "web"
-        assert not content.support_task_editor.isVisibleTo(page)
+        assert not page.advanced_tools.isVisibleTo(page)
         assert content.web_task_editor.isVisibleTo(page)
         assert page.network_page.horizontalScrollBar().maximum() == 0
 
@@ -929,7 +948,7 @@ def test_advanced_and_network_tabs_stay_inline_without_horizontal_scroll(tmp_pat
         page.show_advanced()
         app.processEvents()
         assert content._active_editor == "support"
-        assert content.support_task_editor.isVisibleTo(page)
+        assert page.advanced_tools.isVisibleTo(page)
         assert content.web_task_editor.isHidden()
         page.close()
         app.processEvents()
@@ -978,6 +997,7 @@ def test_v5_tools_hide_all_duplicate_device_and_billing_editors(tmp_path):
         legacy = PageSettings()
         page = PageSettingsV5(legacy)
 
+        page.show_advanced()
         assert len(legacy._v5_duplicate_cards) == 4
         assert all(card.isHidden() for card in legacy._v5_duplicate_cards)
         assert not any(card in legacy._protected_widgets for card in legacy._v5_duplicate_cards)
@@ -1076,7 +1096,7 @@ def test_web_occupied_port_is_rejected_before_any_settings_change(tmp_path, monk
             page.web_report_require_password.setChecked(True)
             page._save_web()
         assert warnings
-        assert fleet_page.read_web_port(fake_web_service.runtime_root / ".env.local") == 3000
+        assert fleet_page.read_web_port(fake_web_service.runtime_root / ".env.local") == 3083
         assert fleet_page.web_access_status(fake_web_service.runtime_root / ".env.local").report_passwordless
         assert fake_web_service.restarted == 0
         page.close()
@@ -1088,14 +1108,14 @@ def test_web_occupied_port_is_rejected_before_any_settings_change(tmp_path, monk
 def test_secondary_always_open_selector_restores_and_can_revoke(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     original = _database(tmp_path)
-    monkeypatch.setenv("KOMI_PEER_SYNC_STATE_FILE", str(tmp_path / "peer.json"))
+    monkeypatch.setenv("KOMI_V53_PEER_SYNC_STATE_FILE", str(tmp_path / "peer.json"))
     try:
         database.set_cfg("installation_id", "test-primary")
         page = PageFleetSettings()
         page.peer_sync_mode.setCurrentIndex(page.peer_sync_mode.findData("always"))
         page.peer_sync_authorize_button.click()
         assert fleet_page.pairing_window_status().always_open
-        assert "เปิดตลอด" in page.peer_sync_status.text()
+        assert "เปิดรับเครื่องใหม่ตลอด" in page.peer_sync_status.text()
         page.refresh_from_config(force=True)
         assert page.peer_sync_mode.currentData() == "always"
         page.peer_sync_mode.setCurrentIndex(0)

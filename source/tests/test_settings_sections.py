@@ -76,7 +76,8 @@ def test_billing_preserves_new_draft_when_confirmation_changes_controls(editor):
 def test_schedule_invalid_drafts_are_rejected_by_the_section(editor, invalid):
     section = ScheduleSection(editor, on_save=lambda: None, on_cancel=lambda: None, on_dirty=lambda: None)
     section.replace_windows((window(),))
-    _name, clock, weekdays, _snmp, _web = section.row_controls[0]
+    _name, clock, weekdays, _snmp, _web, change_only = section.row_controls[0]
+    assert change_only.isChecked() == (not window().periodic_web)
     if invalid == "end_before_start":
         clock.end.setTime(QTime(7, 0))
     else:
@@ -130,6 +131,13 @@ def test_network_controls_dispatch_explicit_callbacks_without_mutating_the_paren
         on_dirty=lambda: calls.append("dirty"),
     )
     assert not hasattr(editor, "web_port")
+    # ห้ามเปิดหรือคัดลอก URL ระหว่างที่ยังไม่ทราบว่าบริการพร้อม
+    assert not section.open_web_button.isEnabled() and not section.copy_web_button.isEnabled()
+    section.open_web_button.click()
+    section.copy_web_button.click()
+    assert not calls
+    section.open_web_button.setEnabled(True)
+    section.copy_web_button.setEnabled(True)
     section.open_web_button.click()
     section.copy_web_button.click()
     section.web_port.setValue(3012)
