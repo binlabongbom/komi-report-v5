@@ -1,4 +1,61 @@
+import socket
+import threading
+
+from pyasn1.codec.ber import decoder, encoder
+from pysnmp.proto.api import v2c
+
 from services.snmp_probe import PaperTrayStatus, SnmpTotalProbe
+
+
+def test_snmp_heartbeat_reads_meter_over_loopback_only():
+    """ใช้แพ็กเก็ตจริงบนเครื่องทดสอบเพื่อจับการเปลี่ยน API ของ PySNMP โดยไม่ติดต่อ MFP"""
+    values = {
+        SnmpTotalProbe.PRIMARY_TOTAL_OID: v2c.Counter32(12345),
+        SnmpTotalProbe.MODEL_OID: v2c.OctetString("KONICA MINOLTA Test Printer"),
+        SnmpTotalProbe.SERIAL_OID: v2c.OctetString("FIXTURE-01"),
+    }
+    received = set()
+    errors = []
+    done = threading.Event()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as printer:
+        printer.bind(("127.0.0.1", 0))
+        printer.settimeout(0.1)
+
+        def respond():
+            while not done.is_set():
+                try:
+                    data, peer = printer.recvfrom(8192)
+                except TimeoutError:
+                    continue
+                try:
+                    assert peer[0] == "127.0.0.1"
+                    request, tail = decoder.decode(data, asn1Spec=v2c.Message())
+                    pdu = v2c.apiMessage.get_pdu(request)
+                    assert not tail and isinstance(pdu, (v2c.GetRequestPDU, v2c.GetBulkRequestPDU))
+                    (oid, _), = v2c.apiPDU.get_varbinds(pdu)
+                    if isinstance(pdu, v2c.GetRequestPDU):
+                        received.add(str(oid))
+                        value = values.get(str(oid), v2c.NoSuchInstance(""))
+                    else:
+                        value = v2c.EndOfMibView("")
+                    reply = v2c.apiMessage.get_response(request)
+                    v2c.apiPDU.set_varbinds(v2c.apiMessage.get_pdu(reply), [(oid, value)])
+                    printer.sendto(encoder.encode(reply), peer)
+                except Exception as exc:
+                    errors.append(exc)
+                    return
+
+        worker = threading.Thread(target=respond, daemon=True)
+        worker.start()
+        try:
+            meter = SnmpTotalProbe(port=printer.getsockname()[1], community="test-loopback", timeout=2, retries=0)
+            reading = meter.read("127.0.0.1")
+        finally:
+            done.set()
+            worker.join(timeout=3)
+            assert not worker.is_alive() and not errors
+    assert values.keys() <= received
+    assert (reading.total, reading.model, reading.serial) == (12345, "KONICA MINOLTA Test Printer", "FIXTURE-01")
 
 
 def test_primary_total_oid_wins_when_device_exposes_multiple_markers():

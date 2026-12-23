@@ -15,7 +15,7 @@ Diagnostic cases each use a fresh process to expose cold-start timing.
 Failed batch tracebacks are also printed in the ordinary job log, so an artifact
 download is not required to identify a failing test.
 
-Python comes from `.python-version` (currently 3.14.10). Runtime and development
+Python comes from `.python-version` (currently 3.14.11). Runtime and development
 packages use the existing Windows and development lockfiles with hash checking
 and binary wheels. The job fails on the focused runtime import/unused-code lint
 rules already used for this repository; it does not suppress test failures.
@@ -90,6 +90,6 @@ The optional installer requires three successful jobs in the same workflow:
 Audit findings or audit service errors fail their jobs; they are not ignored.
 Each job uploads its available logs and JSON evidence even on failure. Native
 customer installation and printer UAT remain separate from these automated gates.
-The candidate verifies the pinned official Inno Setup 7.0.2 SHA-256 and a valid
+The candidate verifies the pinned official Inno Setup 7.1.1 SHA-256 and a valid
 Authenticode signature before preparing the compiler on its hosted runner.
 No new workflow triggers, custom secrets or write permissions are introduced.

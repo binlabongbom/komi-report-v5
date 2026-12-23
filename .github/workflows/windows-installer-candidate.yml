@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: .python-version
       - name: Install locked build dependencies
@@ -41,10 +41,10 @@ jobs:
       - name: Prepare isolated Inno Setup compiler
         if: inputs.stage_only == false
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.0.2-x64.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
           $root = Join-Path $env:RUNNER_TEMP 'komi-inno'
-          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_0_2/innosetup-7.0.2-x64.exe' -OutFile $setup
-          $expected = '5ad54ca3def786f8f4212552e54cc6d8d61329e2d24a1cfee0571d42c2684ff1'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
           $actual = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw 'Inno Setup official release checksum mismatch' }
           $signature = Get-AuthenticodeSignature -LiteralPath $setup
@@ -68,7 +68,7 @@ jobs:
           python -B -m pytest -p no:cacheprovider -q tests/test_private_channel.py tests/test_update_schedule.py tests/test_two_account_weekend.py tests/test_qa_recovery.py tests/test_fix6_peer_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'QA checks failed' }
           Write-Output 'Preflight only. No installer built. Sign locally in an approved Windows environment.'
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         if: inputs.stage_only
         with:
           node-version-file: .node-version

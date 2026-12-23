@@ -52,18 +52,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Bootstrap persistent CPython 3.14.10
+      - name: Bootstrap persistent CPython 3.14.11
         run: |
           $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $pythonRoot = 'C:\actions-runner\_komi_tools\python-3.14.10'
+          $pythonRoot = 'C:\actions-runner\_komi_tools\python-3.14.11'
           $pythonExe = Join-Path $pythonRoot 'python.exe'
           if (-not (Test-Path $pythonExe)) {
             Remove-Item $pythonRoot -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Path $pythonRoot -Force | Out-Null
-            $zip = Join-Path $env:RUNNER_TEMP 'python-3.14.10-embed-amd64.zip'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' -OutFile $zip
-            $expectedPythonHash = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
+            $zip = Join-Path $env:RUNNER_TEMP 'python-3.14.11-embed-amd64.zip'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip' -OutFile $zip
+            $expectedPythonHash = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
             if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedPythonHash) { throw 'Official Python archive checksum verification failed' }
             Expand-Archive -LiteralPath $zip -DestinationPath $pythonRoot -Force
             $pth = Join-Path $pythonRoot 'python314._pth'
@@ -72,30 +72,30 @@ jobs:
             $getPip = Join-Path $env:RUNNER_TEMP 'get-pip.py'
             Invoke-WebRequest -UseBasicParsing -Uri 'https://bootstrap.pypa.io/get-pip.py' -OutFile $getPip
             & $pythonExe $getPip --disable-pip-version-check
-            if ($LASTEXITCODE -ne 0) { throw 'get-pip failed for Python 3.14.10.' }
+            if ($LASTEXITCODE -ne 0) { throw 'get-pip failed for Python 3.14.11.' }
           }
           $pythonRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           (Join-Path $pythonRoot 'Scripts') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & $pythonExe --version
-          if ($LASTEXITCODE -ne 0) { throw 'Python 3.14.10 failed to start.' }
-          & $pythonExe -m pip install --disable-pip-version-check pytest
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.14.11 failed to start.' }
+          & $pythonExe -m pip install --disable-pip-version-check pytest==9.2.0
           if ($LASTEXITCODE -ne 0) { throw 'pytest install failed.' }
 
       - name: Verify V5.2.6 source contract
         run: |
           $ErrorActionPreference = 'Stop'
-          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
+          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
           & $pythonExe source/tools/version_gate.py
-          if ($LASTEXITCODE -ne 0) { throw 'version gate failed on Python 3.14.10.' }
+          if ($LASTEXITCODE -ne 0) { throw 'version gate failed on Python 3.14.11.' }
           & $pythonExe -m pytest -q source/tests/test_v526_performance_contract.py
-          if ($LASTEXITCODE -ne 0) { throw 'V5.2.6 performance contract tests failed on Python 3.14.10.' }
+          if ($LASTEXITCODE -ne 0) { throw 'V5.2.6 performance contract tests failed on Python 3.14.11.' }
           git status --short
           git rev-parse HEAD
 
       - name: Build native Windows x64 application payload
         run: |
           $ErrorActionPreference = 'Stop'
-          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
+          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
           $script = Join-Path $env:RUNNER_TEMP 'komi-native-build.py'
           $scriptLines = @(
             'import json',
@@ -114,7 +114,7 @@ jobs:
           & $pythonExe $script
           if ($LASTEXITCODE -ne 0) { throw 'native payload build failed.' }
 
-      - name: Smoke test bundled Python 3.14.10 runtime
+      - name: Smoke test bundled Python 3.14.11 runtime
         run: |
           $ErrorActionPreference = 'Stop'
           $evidence = Get-Content 'release/native-windows-x64/NATIVE_PAYLOAD_BUILD.json' -Raw | ConvertFrom-Json
@@ -125,18 +125,21 @@ jobs:
           $smokeCode = "import sys,numpy,cryptography,PyQt6.QtCore,PyQt6.QtWidgets,pydantic_core; print('.'.join(map(str,sys.version_info[:3])))"
           $runtimeVersion = (& $runtime -c $smokeCode).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Bundled dependency smoke test failed.' }
-          if ($runtimeVersion -ne '3.14.10') { throw "Expected Python 3.14.10, got $runtimeVersion" }
+          if ($runtimeVersion -ne '3.14.11') { throw "Expected Python 3.14.11, got $runtimeVersion" }
 
       - name: Bootstrap Inno Setup compiler
         run: |
           $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $innoRoot = 'C:\actions-runner\_komi_tools\inno-7.0.2'
+          $innoRoot = 'C:\actions-runner\_komi_tools\inno-7.1.1'
           $iscc = Join-Path $innoRoot 'ISCC.exe'
           if (-not (Test-Path $iscc)) {
             New-Item -ItemType Directory -Path $innoRoot -Force | Out-Null
-            $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.0.2-x64.exe'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_0_2/innosetup-7.0.2-x64.exe' -OutFile $setup
+            $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+            $expectedInnoHash = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+            if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedInnoHash) { throw 'Inno Setup checksum mismatch' }
+            if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'Valid') { throw 'Inno Setup Authenticode signature is not valid' }
             $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CURRENTUSER','/PORTABLE=1',"/DIR=$innoRoot")
             $process = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "Inno Setup bootstrap failed with exit code $($process.ExitCode)." }
@@ -151,7 +154,7 @@ jobs:
       - name: Compile V5.2.6 Windows installer from validated payload
         run: |
           $ErrorActionPreference = 'Stop'
-          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
+          $pythonExe = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
           $iscc = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'komi-iscc-path.txt') -Raw).Trim()
           $buildEvidence = Get-Content -LiteralPath 'release/native-windows-x64/NATIVE_PAYLOAD_BUILD.json' -Raw | ConvertFrom-Json
           $env:KOMI_PAYLOAD = [string]$buildEvidence.payload
@@ -181,7 +184,7 @@ jobs:
           $releaseInfo = [ordered]@{
             version = '5.2.6'
             source_commit = $env:KOMI_COMMIT
-            python_runtime = '3.14.10'
+            python_runtime = '3.14.11'
             target = 'Windows x64'
             installer = $installer.Name
             installer_bytes = $installer.Length
@@ -192,7 +195,7 @@ jobs:
           Get-ChildItem 'release/v5.2.6-installer' | Select-Object Name, Length
 
       - name: Upload V5.2.6 Windows installer
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: KOMI-Report-V5.2.6-Windows-x64-${{ github.sha }}
           retention-days: 30

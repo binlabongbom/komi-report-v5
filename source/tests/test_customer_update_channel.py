@@ -68,9 +68,9 @@ def test_installed_customer_uses_public_feed_and_signed_transaction(stable, monk
     # ใช้จุดเริ่มต้นจริงของโปรแกรมที่แพ็กแล้ว จำลอง HTTP, Windows และการเปิด Setup
     good = stable()
     feed = [
-        dict(good, tag_name="v5.3.16-qa.pilot", prerelease=True),
-        dict(good, tag_name="v5.3.18", draft=True),
-        dict(good, tag_name="v5.3.17", prerelease=True),
+        dict(good, tag_name="v5.3.17-qa.pilot", prerelease=True),
+        dict(good, tag_name="v5.3.19", draft=True),
+        dict(good, tag_name="v5.3.18", prerelease=True),
         dict(good, tag_name="v5.4.0"),
         good,
     ]

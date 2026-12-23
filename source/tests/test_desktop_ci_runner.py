@@ -246,7 +246,8 @@ def test_candidate_requires_desktop_web_and_release_validation():
 
 def test_inno_checksum_and_signature_checks_precede_compiler_setup():
     workflow = (ROOT / ".github/workflows/windows-installer-candidate.yml").read_text(encoding="utf8")
-    assert "5ad54ca3def786f8f4212552e54cc6d8d61329e2d24a1cfee0571d42c2684ff1" in workflow
+    assert "is-7_1_1/innosetup-7.1.1-x64.exe" in workflow
+    assert "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0" in workflow
     execute = workflow.index("Start-Process -FilePath $setup")
     assert workflow.index("if ($actual -ne $expected)") < execute
     assert workflow.index("if ($signature.Status -ne 'Valid')") < execute

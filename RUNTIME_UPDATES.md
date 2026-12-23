@@ -1,3 +1,50 @@
+# KOMI Report 5.3.16 QA · 23 ธันวาคม 2569
+
+รอบทดสอบ Windows x64 ใช้ CPython 3.14.11, Node.js 24.24.0, npm 12.2.3 และ uv 0.14.0
+ตรวจเวอร์ชันจากโปรเซสที่รันจริงและตรวจ SHA-256 ของไฟล์ Python ก่อนแตกไฟล์
+เก็บตัวแปลภาษาไว้นอกโฟลเดอร์ของ virtual environment อื่น เพื่อให้ตัวเปิด Python บน Windows ใช้ฐานที่ตั้งใจ
+
+| กลุ่ม | เวอร์ชันเดิม → เวอร์ชันทดสอบ |
+|---|---|
+| เดสก์ท็อป | PyQt6 6.12.1 → 6.12.2, PyQt6-sip 13.13.1 → 13.13.2 |
+| เครื่องพิมพ์ | pysnmp 7.1.36 → 7.1.38 |
+| API | FastAPI 0.168.0 → 0.168.4, Starlette 1.10.0 → 1.11.2, Uvicorn 0.56.0 → 0.58.0, opentelemetry-api 1.46.1 → 1.46.2 |
+| เว็บ | Next.js 16.5.1 → 16.5.3, TypeScript 7.0.2 → 7.1.2, @types/react 19.3.3 → 19.3.4 |
+| เครื่องมือ | uv 0.13.15 → 0.14.0, Ruff 0.17.7 → 0.17.8, CycloneDX BOM 7.4.0 → 9.0.2, Inno Setup ใน CI 7.0.2 → 7.1.1 |
+
+Qt และ Qt Charts ใช้ 6.12.1 ตามแพ็กเกจที่ผู้ผลิตเผยแพร่ แยกรุ่นออกจาก PyQt6
+ใช้ @types/node สาย 24 ให้ตรงกับ Node ของโปรแกรม ทำให้ undici-types อยู่ในช่วง 7.24.0 ถึง 7.24.6
+PostCSS ต้องใช้ nanoid สาย 3 และ Next.js ตรึง styled-jsx 5.1.6
+ไฟล์ล็อก Python สำหรับพัฒนาคง marker ของแพลตฟอร์มอื่นไว้ รวมถึง NumPy สำหรับ Python ก่อน 3.12
+
+## สร้างและตรวจล็อกซ้ำ
+
+รันจากรากโครงการในสำเนาสะอาดที่ใช้เวอร์ชันข้างต้น บันทึกผลลัพธ์ในสาขาทดสอบเท่านั้น
+เมื่อต้องการตรวจโดยไม่เปลี่ยนเวอร์ชัน ให้ใช้ `uv lock --project source --check` และ `npm --prefix web ci`
+การสร้างล็อกใหม่ใช้คำสั่งต่อไปนี้
+
+```powershell
+uv lock --project source --python 3.14.11 --upgrade
+uv export --project source --frozen --extra dev --group dev --no-emit-project --format requirements-txt --output-file source/requirements-dev.lock.txt
+foreach ($name in 'requirements.lock.txt','requirements-windows-x64.lock.txt') {
+    uv pip compile source/requirements.txt --python-platform x86_64-pc-windows-msvc --python-version 3.14 --generate-hashes --only-binary=:all: --upgrade --output-file "source/$name"
+}
+Push-Location tools/ci
+uv pip compile requirements-audit.in --python-platform x86_64-pc-windows-msvc --python-version 3.14 --generate-hashes --only-binary=:all: --upgrade --output-file requirements-audit.lock.txt
+Pop-Location
+npm --prefix web install --package-lock-only --ignore-scripts --no-audit --no-fund
+npm --prefix web update --package-lock-only --ignore-scripts --no-audit --no-fund
+```
+
+แยกเครื่องมือตรวจความปลอดภัยไว้ใน `tools/ci/requirements-audit.lock.txt` เพื่อให้ตรวจแฮชได้โดยไม่เพิ่มลงในโปรแกรม
+ตรวจการติดตั้งด้วย `pip check`, `pip-audit --disable-pip --require-hashes -r <lock>`, `npm audit` และ `npm audit signatures`
+หลังสร้างเว็บแล้วให้รัน `python packaging/windows/verify_runtime.py web <node.exe>` ในชุดพัฒนาก่อนแพ็กโปรแกรม
+
+ตรวจที่มาจาก [Python 3.14.11](https://www.python.org/downloads/release/python-31411/),
+[Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt),
+[PyPI](https://docs.pypi.org/api/json/), [npm](https://registry.npmjs.org/next/16.5.3)
+และ [Inno Setup 7.1.1](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1)
+
 # Runtime maintenance — 6 November 2026
 
 KOMI Report 5.2.17 keeps the existing Python 3.14 and Node 24 LTS lines and the

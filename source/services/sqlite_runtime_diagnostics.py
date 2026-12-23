@@ -27,7 +27,7 @@ SOURCES = {
     "wal_fix": "https://sqlite.org/wal.html#walreset",
     "3.51.3": "https://sqlite.org/releaselog/3_51_3.html",
     "3.53.1": "https://sqlite.org/releaselog/3_53_1.html",
-    "cpython_windows": "https://raw.githubusercontent.com/python/cpython/v3.14.10/PCbuild/get_externals.bat",
+    "cpython_windows": "https://raw.githubusercontent.com/python/cpython/v3.14.11/PCbuild/get_externals.bat",
 }
 
 

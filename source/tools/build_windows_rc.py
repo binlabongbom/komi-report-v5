@@ -172,7 +172,7 @@ exit /b %KOMI_EXIT_CODE%
 README = f"""KOMI Report V{VERSION} â€” Windows x64 Unsigned Pilot Candidate
 
 Target: Windows 10/11 x64
-Runtime: bundled CPython 3.14.10 x64 and Node.js {{node_version}} LTS x64
+Runtime: bundled CPython 3.14.11 x64 and Node.js {{node_version}} LTS x64
 
 This RC includes Desktop, local SQLite, OS-vault integration and LAN Web HTTPS.
 It does not include an Update client, updater, remote update command or Update telemetry.
@@ -193,7 +193,7 @@ CUSTOMER_README = f"""KOMI Report V{VERSION} â€” Windows Customer Release P
 
 Target runtime: Windows 10/11 x64
 Build evidence: {{build_evidence}}
-Runtime: bundled CPython 3.14.10 x64 and Node.js {{node_version}} LTS x64
+Runtime: bundled CPython 3.14.11 x64 and Node.js {{node_version}} LTS x64
 
 This package runs the production Desktop, local SQLite, OS-vault integration
 and LAN Web HTTPS behavior. It contains no Lab/test/demo/Virtual Printer auto-
@@ -218,7 +218,7 @@ OFFLINE_CUSTOMER_README = f"""KOMI Report V{VERSION} â€” Windows Offline In
 
 Target runtime: Windows 10/11 x64
 Build evidence: {{build_evidence}}
-Runtime: bundled CPython 3.14.10 x64 and Node.js {{node_version}} LTS x64
+Runtime: bundled CPython 3.14.11 x64 and Node.js {{node_version}} LTS x64
 
 This air-gapped package can be installed and configured without Internet
 access. It never contacts the KOMI Host and does not require an Online

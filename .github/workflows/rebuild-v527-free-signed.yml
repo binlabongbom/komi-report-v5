@@ -34,8 +34,8 @@ jobs:
       - name: Verify V5.2.7 source and regression
         run: |
           $ErrorActionPreference = 'Stop'
-          $py = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
-          if (-not (Test-Path $py)) { throw 'Python 3.14.10 runtime missing.' }
+          $py = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
+          if (-not (Test-Path $py)) { throw 'Python 3.14.11 runtime missing.' }
           & $py source/tools/version_gate.py
           if ($LASTEXITCODE -ne 0) { throw 'Version gate failed.' }
           & $py -m pytest -q source/tests/profiler/test_meter_reader_public_name_enrichment.py
@@ -46,7 +46,7 @@ jobs:
       - name: Build native Windows x64 payload
         run: |
           $ErrorActionPreference = 'Stop'
-          $py = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
+          $py = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
           $script = Join-Path $env:RUNNER_TEMP 'komi-v527-security-rebuild.py'
           @'
           import json, sys
@@ -70,12 +70,12 @@ jobs:
           $runtime = Join-Path ([string]$info.payload) 'runtime\python.exe'
           if (-not (Test-Path $runtime)) { throw 'Bundled Python missing.' }
           $v = (& $runtime -c "import sys,numpy,cryptography,PyQt6.QtCore,PyQt6.QtWidgets,pydantic_core; print('.'.join(map(str,sys.version_info[:3])))").Trim()
-          if ($LASTEXITCODE -ne 0 -or $v -ne '3.14.10') { throw "Bundled runtime smoke failed: $v" }
+          if ($LASTEXITCODE -ne 0 -or $v -ne '3.14.11') { throw "Bundled runtime smoke failed: $v" }
 
       - name: Locate Inno Setup
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = 'C:\actions-runner\_komi_tools\inno-7.0.2'
+          $root = 'C:\actions-runner\_komi_tools\inno-7.1.1'
           $iscc = Get-ChildItem -LiteralPath $root -Filter ISCC.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
           if (-not $iscc) { throw 'ISCC.exe not found.' }
           $iscc | Set-Content (Join-Path $env:RUNNER_TEMP 'komi-iscc-v527-security.txt') -Encoding ascii
@@ -83,7 +83,7 @@ jobs:
       - name: Compile V5.2.7 installer with personal publisher and EULA
         run: |
           $ErrorActionPreference = 'Stop'
-          $py = 'C:\actions-runner\_komi_tools\python-3.14.10\python.exe'
+          $py = 'C:\actions-runner\_komi_tools\python-3.14.11\python.exe'
           $info = Get-Content 'release/v5.2.7-security-native/NATIVE_PAYLOAD_BUILD.json' -Raw | ConvertFrom-Json
           $env:KOMI_PAYLOAD = [string]$info.payload
           $env:KOMI_ISCC = (Get-Content (Join-Path $env:RUNNER_TEMP 'komi-iscc-v527-security.txt') -Raw).Trim()
@@ -116,7 +116,7 @@ jobs:
           [ordered]@{
             version = '5.2.7'
             source_commit = $env:KOMI_COMMIT
-            python_runtime = '3.14.10'
+            python_runtime = '3.14.11'
             target = 'Windows x64'
             installer = $installer.Name
             installer_bytes = $installer.Length
@@ -318,7 +318,7 @@ jobs:
 
       - name: Upload rebuild evidence artifact
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: KOMI-Report-V5.2.7-Free-Signed-Rebuild-${{ github.sha }}
           retention-days: 30

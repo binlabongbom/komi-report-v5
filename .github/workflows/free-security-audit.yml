@@ -11,6 +11,7 @@ on:
       - 'source/pyproject.toml'
       - 'source/requirements*.txt'
       - 'source/uv.lock'
+      - 'tools/ci/requirements-audit.*'
       - 'web/package.json'
       - 'web/package-lock.json'
       - 'web/tests/security.test.ts'
@@ -35,7 +36,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $pythonVersion = '3.14.10'
+          $pythonVersion = '3.14.11'
           $pythonRoot = "C:\actions-runner\_komi_tools\security-python-$pythonVersion"
           $pythonExe = Join-Path $pythonRoot 'python.exe'
 
@@ -44,7 +45,7 @@ jobs:
             New-Item -ItemType Directory -Path $pythonRoot -Force | Out-Null
             $zip = Join-Path $env:RUNNER_TEMP "python-$pythonVersion-embed-amd64.zip"
             Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-embed-amd64.zip" -OutFile $zip
-            $expectedPythonHash = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
+            $expectedPythonHash = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
             if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedPythonHash) { throw 'Official Python archive checksum verification failed' }
             Expand-Archive -LiteralPath $zip -DestinationPath $pythonRoot -Force
 
@@ -68,7 +69,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $nodeVersion = '24.22.2'
+          $nodeVersion = '24.24.0'
           $nodeRoot = 'C:\actions-runner\_komi_tools\node-24-security'
           $nodeExe = Join-Path $nodeRoot 'node.exe'
           $npmCmd = Join-Path $nodeRoot 'npm.cmd'
@@ -114,7 +115,7 @@ jobs:
 
           $nodeRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $env:PATH = "$nodeRoot;$env:PATH"
-          & $npmCmd install --global npm@12.2.2 --prefix $nodeRoot
+          & $npmCmd install --global npm@12.2.3 --prefix $nodeRoot
           if ($LASTEXITCODE -ne 0) { throw 'npm 12 toolchain upgrade failed.' }
           & $nodeExe --version
           & $npmCmd --version
@@ -123,9 +124,7 @@ jobs:
       - name: Install free security tools
         run: |
           $ErrorActionPreference = 'Stop'
-          & $env:SECURITY_PYTHON -m pip install --disable-pip-version-check --upgrade pip
-          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed.' }
-          & $env:SECURITY_PYTHON -m pip install --disable-pip-version-check pip-audit==2.10.1 bandit==1.9.4 ruff==0.16.8 detect-secrets==1.5.0 cyclonedx-bom==7.4.0
+          & $env:SECURITY_PYTHON -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r tools/ci/requirements-audit.lock.txt
           if ($LASTEXITCODE -ne 0) { throw 'Security tool installation failed.' }
 
       - name: Audit Python dependencies and source
@@ -237,7 +236,7 @@ jobs:
 
       - name: Upload security evidence
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: KOMI-Report-Free-Security-Audit-${{ github.sha }}
           retention-days: 30

@@ -160,25 +160,28 @@ def test_grant_lost_on_crash_clock_or_restart_and_recovers(friday, network, monk
     assert not b.maintenance.departing
 
 
-@pytest.mark.parametrize("installed,target", [("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), (APP_VERSION, NEXT_VERSION)])
+@pytest.mark.parametrize("installed,target", [("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), (APP_VERSION, NEXT_VERSION)])
 def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, network, monkeypatch, installed, target):  # noqa: F811
     """ตรวจครบจากจุดตัดสินใจของแอปถึงการขอเปิด Setup โดยแทนที่เฉพาะตัวติดตั้ง"""
     _exercise_rolling(friday, network, monkeypatch, installed, target)
 
 
-def test_rolling_after_lost_publish_ack_preserves_one_read_and_install_order(friday, network, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("installed,target", [("5.3.14", "5.3.15"), ("5.3.15", "5.3.16")])
+def test_rolling_after_lost_publish_ack_preserves_one_read_and_install_order(
+    friday, network, monkeypatch, installed, target  # noqa: F811
+):
     """เครื่องรับบันทึกหลักฐานแล้ว แต่ใบตอบรับหายขณะส่งต่อหน้าที่หลังเปิดใหม่"""
-    _exercise_rolling(friday, network, monkeypatch, "5.3.14", "5.3.15", lose_ack=True)
+    _exercise_rolling(friday, network, monkeypatch, installed, target, lose_ack=True)
 
 
-def _exercise_rolling(friday, network, monkeypatch, installed, target, *, lose_ack=False):
+def _exercise_rolling(start_time, peers, monkeypatch, installed, target, *, lose_ack=False):
     from PyQt6.QtWidgets import QWidget
 
     from services.rolling_update import Maintenance
     from ui import update_panel
 
-    nodes, _, _, _ = network
-    observe(nodes, friday)
+    nodes, _, _, _ = peers
+    observe(nodes, start_time)
     a, b = nodes["A"], nodes["B"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     a.maintenance.version = b.maintenance.version = installed
@@ -187,7 +190,7 @@ def _exercise_rolling(friday, network, monkeypatch, installed, target, *, lose_a
     clock = [0.]
     def configure(node):
         node.maintenance.clock = lambda: clock[0]
-        node.maintenance.wall = lambda: friday + timedelta(seconds=15 + clock[0])
+        node.maintenance.wall = lambda: start_time + timedelta(seconds=15 + clock[0])
         node.maintenance.started_at = node.maintenance.wall()
         node.maintenance.request_read = lambda slot: pending.append((node.member_id, slot))
     for node in (a, b):
