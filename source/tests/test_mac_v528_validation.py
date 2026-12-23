@@ -99,7 +99,8 @@ def test_rapid_report_tabs_coalesce_and_recover_after_error(window, monkeypatch)
 def test_numeric_placeholder_enriches_without_changing_counter(subject_id):
     class Export:
         def read(self, host, kind):
-            return MeterExportTable(kind, ("User Name", "Total"), (("Alice QA", "100"),), "Serial Number\tFixture-01\nUser Name\tTotal", "utf-16", "\t")
+            return MeterExportTable(kind, ("User Name", "Total", "User ID"), (("Alice QA", "100", subject_id),),
+                                    "Serial Number\tFixture-01\nUser Name\tTotal\tUser ID", "utf-16", "\t")
 
     counter = WebCounterValue(
         canonical_field="user_total", label="User Total", count=100,

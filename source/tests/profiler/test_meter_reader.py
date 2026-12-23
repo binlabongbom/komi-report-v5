@@ -706,7 +706,7 @@ def test_parse_meter_export_tsv_keeps_all_rows_in_memory() -> None:
     assert table.delimiter == "\t"
 
 
-def test_subject_name_map_skips_meter_metadata_and_multiline_headers() -> None:
+def test_subject_name_map_requires_ids_after_metadata_and_multiline_headers() -> None:
     payload = (
         "Machine Name\t\tC450i\r\n"
         "Serial No.\t\tAA7R041000302\r\n"
@@ -719,7 +719,7 @@ def test_subject_name_map_skips_meter_metadata_and_multiline_headers() -> None:
 
     table = parse_meter_export(payload, "User")
 
-    assert subject_name_map(table) == {"1": "DMS", "2": "Public"}
+    assert subject_name_map(table) == {}
 
 
 class AdminConnectorWithUnnamedUser:
@@ -745,11 +745,11 @@ class UserNameExportReader:
         self.calls.append((host, kind))
         return MeterExportTable(
             kind="User",
-            columns=("Machine Name", "Column 2"),
+            columns=("Machine Name", "Column 2", "Column 3"),
             rows=(
-                ("User Name", "Total Counter"),
-                ("", ""),
-                ("DMS", "2"),
+                ("User Name", "Total Counter", "User ID"),
+                ("", "", ""),
+                ("DMS", "2", "1"),
             ),
             raw_text="",
             encoding="utf-16",

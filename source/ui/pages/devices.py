@@ -627,7 +627,8 @@ class PageImportV5(QWidget):
             "conflicting": tr("ค่าที่เครื่องส่งมาขัดแย้งกัน", "The reported counters disagree."),
         }
         for index, row in enumerate(rows):
-            name_unverified = bool(row.subject_id) and subject_name_is_placeholder(row.subject_id, row.subject_name)
+            name_unverified = bool(row.subject_id) and subject_name_is_placeholder(
+                row.subject_id, row.subject_name, confirmed=row.name_confirmed)
             subject_id = QTableWidgetItem(row.subject_id or "—")
             subject_id.setData(Qt.ItemDataRole.UserRole, (row.subject_type, row.subject_id, row.subject_name))
             subject_id.setToolTip(row.subject_id or no_id)

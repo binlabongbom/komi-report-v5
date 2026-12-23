@@ -11,9 +11,9 @@ class _FakeExportReader:
         assert kind == "User"
         return MeterExportTable(
             kind="User",
-            columns=("User Name", "Total"),
-            rows=(("Alice Example", "100"), ("Bob Example", "50")),
-            raw_text="Serial Number\tFixture-01\nUser Name\tTotal",
+            columns=("User Name", "Total", "User ID"),
+            rows=(("Bob Example", "50", "2"), ("Alice Example", "100", "1")),
+            raw_text="Serial Number\tFixture-01\nUser Name\tTotal\tUser ID",
             encoding="utf-16",
             delimiter="\t",
         )

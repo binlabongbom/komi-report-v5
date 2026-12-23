@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 
-from komi_snmp_profiler.subject_identity import prefer_subject_name
+from komi_snmp_profiler.subject_identity import counter_name_is_placeholder, prefer_subject_name
 from services.runtime_snapshots import RuntimeCounterRow
 
 
@@ -21,6 +21,7 @@ class SubjectPreviewRow:
     total: int | float | None
     total_state: str
     counters: tuple[RuntimeCounterRow, ...]
+    name_confirmed: bool = False
 
     def operation_total(self, operation: str) -> tuple[int | float | None, str]:
         kinds = (self.subject_type, "account") if self.subject_type == "track" else (self.subject_type,)
@@ -66,11 +67,20 @@ def build_subject_preview_rows(rows: tuple[RuntimeCounterRow, ...]) -> tuple[Sub
     for (kind, _identity), observations in grouped.items():
         sid = str(observations[0].subject_id or "").strip()
         name = ""
+        reported = set()
         unique: dict[RuntimeCounterRow, None] = {}
         for row in observations:
             name = prefer_subject_name(sid, name, row.subject_name)
+            if row.subject_name_source and not counter_name_is_placeholder(row):
+                reported.add(str(row.subject_name).strip())
             unique.setdefault(row, None)
+        if len(reported) == 1:
+            name = next(iter(reported))
+        elif reported:
+            # ข้อมูลขัดแย้งกันในรอบเดียวกัน อย่าเลือกชื่อตามลำดับแถว
+            name = sid
         counters = tuple(unique)
         total, state = _observed_total([row for row in counters if row.canonical_field == f"counter.{kind}.total.total"])
-        result.append(SubjectPreviewRow(kind, sid, name or sid or "Unknown", total, state, counters))
+        result.append(SubjectPreviewRow(kind, sid, name or sid or "Unknown", total, state, counters,
+                                        name_confirmed=len(reported) == 1))
     return tuple(result)

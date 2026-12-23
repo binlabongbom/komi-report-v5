@@ -48,11 +48,11 @@ class UserNameExportReader:
         self.calls.append((host, kind))
         return MeterExportTable(
             kind="User",
-            columns=("Machine Name", "Column 2"),
+            columns=("Machine Name", "Column 2", "Column 3"),
             rows=(
-                ("User Name", "Total Counter"),
-                ("", ""),
-                ("DMS", "2"),
+                ("User Name", "Total Counter", "User ID"),
+                ("", "", ""),
+                ("DMS", "2", "1"),
             ),
             raw_text="",
             encoding="utf-16",

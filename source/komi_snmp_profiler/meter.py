@@ -36,7 +36,7 @@ from .meter_export import (
 )
 from .models import MeterReading, WebAuthState
 from .mono_950i import is_950i_model
-from .subject_identity import numeric_name_aliases
+from .subject_identity import counter_name_is_placeholder
 from .subject_identity import subject_name_is_placeholder as _subject_name_is_placeholder
 
 
@@ -317,7 +317,7 @@ class MeterReader:
         for counter in counters:
             if not counter.subject_id:
                 continue
-            if not _subject_name_is_placeholder(counter.subject_id, counter.subject_name):
+            if not counter_name_is_placeholder(counter):
                 continue
             if counter.subject_type == "user":
                 kinds.add("User")
@@ -335,8 +335,7 @@ class MeterReader:
 
         names_by_type: dict[str, dict[str, str]] = {}
         warnings: list[str] = []
-        # The device's normal counter JSON contains AuthNo/TrackNo but may omit
-        # the visible names or echo the numeric ID as the visible name. Long-lived
+        # The device's normal counter JSON may omit visible names. Long-lived
         # polling callers may opt in to one bounded RAM Meter export per host/kind;
         # the result is cached so every polling cycle does not create a new job.
         export_reader = self.export_reader
@@ -360,24 +359,20 @@ class MeterReader:
                 warnings.append(f"อ่านชื่อ {kind} จาก RAM Meter export ไม่สำเร็จ; คง subject ID ไว้")
                 continue
             if not names:
-                warnings.append(f"RAM Meter export ไม่มีชื่อ {kind}; คง subject ID ไว้")
+                warnings.append(f"RAM Meter export ไม่มีคู่ชื่อและ ID ของ {kind} ที่ยืนยันได้ จึงคง ID เดิม")
                 continue
             if scope is not None:
                 self._subject_name_cache[cache_key] = (scope, names)
             names_by_type[subject_type] = names
 
         enriched = []
-        aliases = {kind: numeric_name_aliases(names) for kind, names in names_by_type.items()}
         for counter in counters:
             lookup_type = "account" if counter.subject_type == "track" else counter.subject_type
             name = names_by_type.get(lookup_type or "", {}).get(counter.subject_id or "")
-            if not name and str(counter.subject_id or "").isdecimal():
-                name = aliases.get(lookup_type or "", {}).get(str(int(counter.subject_id)))
-            should_replace = bool(name) and _subject_name_is_placeholder(
-                counter.subject_id,
-                counter.subject_name,
-            )
-            enriched.append(replace(counter, subject_name=name) if should_replace else counter)
+            # ห้ามทำเลข 001 และ 1 ให้เป็นบัญชีเดียวกัน หรือใช้ตำแหน่งแถวเป็น ID
+            if name and counter_name_is_placeholder(counter):
+                counter = replace(counter, subject_name=name, subject_name_source="export")
+            enriched.append(counter)
         return enriched, warnings
 
     @staticmethod

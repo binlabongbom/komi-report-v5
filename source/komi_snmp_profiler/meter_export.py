@@ -87,51 +87,30 @@ def parse_meter_export(payload: bytes, kind: MeterExportKind) -> MeterExportTabl
 
 
 def subject_name_map(table: MeterExportTable) -> dict[str, str]:
-    """Map firmware attribution indexes to names from a multi-row Meter export.
-
-    C450i exports start with Machine/Serial/Date metadata and two or more
-    heading rows.  ``AppReqGetAuthCounter`` identifies the same rows by a
-    one-based ``AuthNo`` but does not return the visible User Name.
-    """
+    """จับคู่ชื่อกับ ID ที่ระบุในแถวเดียวกันเท่านั้น ลำดับแถวอาจเปลี่ยนได้"""
 
     rows = (table.columns, *table.rows)
     expected_headings = {"user name", "user"} if table.kind == "User" else {"account name", "account track name", "account"}
-    header_index = next(
-        (
-            index
-            for index, row in enumerate(rows)
-            if row and row[0].strip().casefold() in expected_headings
-        ),
-        None,
-    )
-    if header_index is None:
-        return {}
-
     id_labels = {"user id", "auth no", "authno"} if table.kind == "User" else {"account id", "track id", "trackid"}
-    id_columns = [i for i, cell in enumerate(rows[header_index]) if cell.strip().casefold() in id_labels]
-    if len(id_columns) > 1:
+    for header_index, header in enumerate(rows):
+        name_columns = [i for i, cell in enumerate(header) if cell.strip().casefold() in expected_headings]
+        id_columns = [i for i, cell in enumerate(header) if cell.strip().casefold() in id_labels]
+        if name_columns and id_columns:
+            break
+    else:
         return {}
+    if len(name_columns) != 1 or len(id_columns) != 1:
+        return {}
+    name_column, id_column = name_columns[0], id_columns[0]
     names: dict[str, str] = {}
     for row in rows[header_index + 1 :]:
-        name = row[0].strip() if row else ""
-        if not name:
-            # Merged subheadings precede the accounts. A nameless data row
-            # makes a positional join unsafe for the remaining accounts.
-            if not id_columns and (names or any(re.fullmatch(r"[\d,]+", cell) for cell in row[1:])):
-                return {}
+        name = row[name_column].strip() if name_column < len(row) else ""
+        sid = row[id_column].strip() if id_column < len(row) else ""
+        if not name and not sid:
             continue
-        if id_columns:
-            sid = row[id_columns[0]].strip()
-            if not sid or sid in names:
-                return {}
-            names[sid] = name
-            continue
-        # Firmware without an ID column numbers its directory rows, including
-        # a named account whose total is unavailable.
-        total = row[1].strip() if len(row) > 1 else ""
-        if total.casefold() not in {"", "-", "—", "n/a"} and not re.fullmatch(r"[0-9]+(?:,[0-9]{3})*", total):
+        if not name or not sid or sid in names:
             return {}
-        names[str(len(names) + 1)] = name
+        names[sid] = name
     return names
 
 
@@ -235,7 +214,8 @@ def subject_export_counters(table: MeterExportTable, expected_serial: str) -> li
             if count > 2**63 - 1:
                 raise ValueError("Subject counter exceeds the supported range")
             counters.append(WebCounterValue(f"counter.{kind}.{field}", field, count, table.kind,
-                f"Meter Count export/{table.kind}/{field}", subject_type=kind, subject_id=sid, subject_name=name))
+                f"Meter Count export/{table.kind}/{field}", subject_type=kind, subject_id=sid,
+                subject_name=name, subject_name_source="export"))
     if not counters:
         raise ValueError("No measured subject counters in meter export")
     return counters

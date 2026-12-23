@@ -124,6 +124,8 @@ class WebCounterValue:
     subject_type: str | None = None
     subject_id: str | None = None
     subject_name: str | None = None
+    # ที่มาของชื่อเป็นข้อมูลประกอบการแสดงผลเฉพาะรอบอ่าน ไม่ใช่ส่วนหนึ่งของคีย์มิเตอร์
+    subject_name_source: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -155,7 +157,11 @@ class MeterReading:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        # คงรูปแบบหลักฐาน v1 และแฮชเดิมให้เครื่องที่ยังไม่อัปเดตรับได้
+        for counter in result["counters"]:
+            counter.pop("subject_name_source", None)
+        return result
 
 
 @dataclass(frozen=True)

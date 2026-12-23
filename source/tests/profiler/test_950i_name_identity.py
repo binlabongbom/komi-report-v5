@@ -102,11 +102,10 @@ def test_950i_mixed_named_and_zero_padded_id_rows_remain_unmodified(kind):
 
 
 @pytest.mark.parametrize("model", ["bizhub C450i", "bizhub C250i", "C950i"])
-def test_existing_other_model_name_policy_is_not_changed_by_950i_guard(model):
+def test_other_models_reject_positional_names_when_export_has_no_ids(model):
     export = Export()
     reader = MeterReader(Store(), public_connector=Counters(rows()), export_reader=export)
     result = reader.read("192.0.2.10", model=model)
-    assert result.counters[0].subject_name == "Synthetic Alpha"
-    assert result.counters[1].subject_name == "7"
+    assert result.counters == rows()
     assert export.calls == 1
-    assert result.warnings == ()
+    assert any("ID" in warning for warning in result.warnings)

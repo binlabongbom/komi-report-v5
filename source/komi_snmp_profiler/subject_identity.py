@@ -1,10 +1,12 @@
 """Subject display-name checks shared by collection and reporting."""
 
 
-def subject_name_is_placeholder(subject_id, subject_name):
+def subject_name_is_placeholder(subject_id, subject_name, *, confirmed=False):
     sid, name = str(subject_id or "").strip(), str(subject_name or "").strip()
     if not name:
         return True
+    if confirmed:
+        return False
     if not sid:
         return False
     if name.casefold() == sid.casefold():
@@ -17,6 +19,14 @@ def subject_name_is_placeholder(subject_id, subject_name):
             # they are not decimal IDs and must not crash or be overwritten.
             return False
     return False
+
+
+def counter_name_is_placeholder(counter):
+    # ตรวจที่มาขณะรับข้อมูล ก่อนมีการใช้ ID แทนชื่อในแคชหรือรายงาน
+    return subject_name_is_placeholder(
+        counter.subject_id, counter.subject_name,
+        confirmed=getattr(counter, "subject_name_source", None) in {"counter", "registration", "export"},
+    )
 
 
 def prefer_subject_name(subject_id, current_name, candidate_name):

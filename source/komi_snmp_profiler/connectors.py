@@ -607,6 +607,7 @@ class WebConnectionCounterConnector:
                         subject_type=subject_type,
                         subject_id=subject_id,
                         subject_name=subject_name,
+                        subject_name_source="counter" if subject_type and subject_name else None,
                     )
                 )
 
@@ -1127,11 +1128,11 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
         self, session: ReadOnlyWebConnectionSession, counters: list[WebCounterValue],
         *, token: str, max_user: int, auth_type: str,
     ) -> tuple[list[WebCounterValue], list[str]]:
-        from .subject_identity import subject_name_is_placeholder
+        from .subject_identity import counter_name_is_placeholder
 
         needed = {str(item.subject_id) for item in counters
                   if item.subject_type == "user" and item.subject_id
-                  and subject_name_is_placeholder(item.subject_id, item.subject_name)}
+                  and counter_name_is_placeholder(item)}
         if not needed:
             return counters, []
         if auth_type != "Device":
@@ -1167,12 +1168,12 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
         conflicts = {str(item.subject_id) for item in counters
                      if item.subject_type == "user" and str(item.subject_id) in needed
                      and str(item.subject_id) in names
-                     and not subject_name_is_placeholder(item.subject_id, item.subject_name)
+                     and not counter_name_is_placeholder(item)
                      and str(item.subject_name).strip() != names[str(item.subject_id)]}
-        enriched = [replace(item, subject_name=names[str(item.subject_id)])
+        enriched = [replace(item, subject_name=names[str(item.subject_id)], subject_name_source="registration")
                     if item.subject_type == "user" and str(item.subject_id) in needed
                     and str(item.subject_id) in names and str(item.subject_id) not in conflicts
-                    and subject_name_is_placeholder(item.subject_id, item.subject_name)
+                    and counter_name_is_placeholder(item)
                     else item for item in counters]
         warnings = []
         if conflicts:
@@ -1230,10 +1231,13 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
         for item in items:
             if subject_type == "user":
                 subject_id = str(item.get("AuthNo", ""))
-                subject_name = str(item.get("UserName", item.get("AuthUserName", "")))
+                fields = ("UserName", "AuthUserName")
             else:
                 subject_id = str(item.get("TrackID", ""))
-                subject_name = str(item.get("TrackName", item.get("TrackInfo", "")))
+                fields = ("TrackName", "TrackInfo")
+            # รับชื่อจากช่องชื่อเท่านั้น ค่า null หรือโครงสร้างข้อมูลไม่ใช่ชื่อ
+            subject_name = next((str(item[k]).strip() for k in fields
+                                 if type(item.get(k)) in (str, int) and str(item[k]).strip()), "")
             counters.extend(
                 cls._parse_counter_info(
                     item,

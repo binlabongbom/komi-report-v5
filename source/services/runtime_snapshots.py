@@ -17,6 +17,7 @@ class RuntimeCounterRow:
     subject_type: str | None = None
     subject_id: str | None = None
     subject_name: str | None = None
+    subject_name_source: str | None = None
 
     @classmethod
     def from_counter(cls, counter: WebCounterValue) -> RuntimeCounterRow:
@@ -28,6 +29,7 @@ class RuntimeCounterRow:
             subject_type=counter.subject_type,
             subject_id=counter.subject_id,
             subject_name=counter.subject_name,
+            subject_name_source=getattr(counter, "subject_name_source", None),
         )
 
 

@@ -70,7 +70,7 @@ def test_reordered_export_preserves_explicit_identity_and_zero():
 
 
 @pytest.mark.parametrize(("header", "directory", "expected"), [
-    ("Account Name,Total Counter", "Alpha,20\nBeta,-\nGamma,12", "Beta"),
+    ("Account Name,Total Counter", "Alpha,20\nBeta,-\nGamma,12", None),
     ("Account Name,Total Counter,Account ID", "Gamma,12,3\nBeta,-,2\nAlpha,20,1", "Beta"),
     ("Account Name,Total Counter", "Alpha,20\n,9\nGamma,12", None),
     ("User Name,Total Counter", "Alpha,20\nOther,17", None),
@@ -118,7 +118,9 @@ def test_same_model_replacement_refreshes_names_and_rejects_old_export():
     unnamed = replace(MACHINE_TOTAL, canonical_field="counter.user.total.total", subject_type="user", subject_id="1")
     result = WebCounterCollection((MACHINE_TOTAL, unnamed), "fixture", WebAuthState.ADMIN)
     source = Mock()
-    source.read.side_effect = [export("A", name="Team A"), export("A", name="Team A"), export("B", name="Team B")]
+    def directory(serial):
+        return export(serial, name=f"Team {serial}", id_heading="User ID", sid="1")
+    source.read.side_effect = [directory("A"), directory("A"), directory("B")]
     meter = reader(result, source)
     def read_name(serial):
         return meter.read(HOST, model="C750i", serial=serial).counters[1].subject_name
