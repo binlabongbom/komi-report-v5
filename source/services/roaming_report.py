@@ -23,6 +23,7 @@ class EpochHistory(NamedTuple):
     timestamps: dict
     account_names: dict
     neighbors: dict
+    user_names: dict | None = None
 
 
 def read_neighbors(observed):
@@ -35,18 +36,18 @@ def _key(c):
     return (c["canonical_field"], c.get("subject_type") or "", c.get("subject_id") or "")
 
 
-def history(conn, epoch):
+def history(conn, epoch, *, calendar_only=False):
     cache = report_read_components()
-    key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2], epoch["id"])
+    key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2], epoch["id"], calendar_only)
     if cache is not None and key in cache:
         return cache[key]
-    result = _history(conn, epoch)
+    result = _history(conn, epoch, calendar_only=calendar_only)
     if cache is not None:
         cache[key] = result
     return result
 
 
-def _history(conn, epoch):
+def _history(conn, epoch, *, calendar_only=False):
     # Do not substitute unbound peers, archived points or other serials.
     group = conn.execute("SELECT document FROM lan_peer_group").fetchone()
     if not group:
@@ -56,10 +57,12 @@ def _history(conn, epoch):
     origin = conn.execute("SELECT value FROM web_observation_state WHERE key='origin'").fetchone()
     if local not in members or not origin or members[local] != origin[0]:
         return None
+    if calendar_only and len(set(members.values())) < 2:
+        return None
     base = epoch["document"]["baseline_event"]
     anchor = base["payload"]
     points = defaultdict(dict)
-    account_names, observed = {}, set()
+    account_names, user_names, observed = {}, {}, set()
     drops, sources, seen = set(), set(), set()
     for event_id, source, stamp, raw in conn.execute(
         """
@@ -91,17 +94,22 @@ def _history(conn, epoch):
         observed.add(at)
         for c in p["reading"]["counters"]:
             k = _key(c)
-            if k[1] == "account":
-                # ชื่อเล็กใหญ่ต่างกันอาจเป็นคนละบัญชี แม้เครื่องจะใช้รหัสเดิม
+            if k[1] in ("account", "user"):
+                # ผู้ใช้กับบัญชีอาจใช้เลขเดียวกัน แยกชื่อตามชนิดและรักษาตัวเล็กใหญ่
+                labels = account_names if k[1] == "account" else user_names
                 name = (c.get("subject_name") or "").strip()
                 entry = (k[2], at)
-                if account_names.setdefault(entry, name) != name:
-                    account_names[entry] = None
+                if labels.setdefault(entry, name) != name:
+                    labels[entry] = None
             value = Fraction(str(c["count"]))
             if value < 0 or (at in points[k] and points[k][at] != value):
                 return None  # A clock tie cannot prove which reading came last.
             points[k][at] = value
-    if len(sources) < 2 or origin[0] not in sources or epoch["document"]["baseline_event"]["id"] not in seen:
+    if base["id"] not in seen:
+        return None
+    # ผู้รับอาจยังไม่เคยเป็นผู้อ่าน ใช้ประวัติกลุ่มตรวจวันและชื่อได้ตั้งแต่มีผู้อ่านคนแรก
+    # สิทธิ์เทียบยอดจากหลายต้นทางและการจัดการยอดพักยังต้องผ่านเงื่อนไขเดิม
+    if not calendar_only and (len(sources) < 2 or origin[0] not in sources):
         return None
     timestamps = {}
     for k, values in points.items():
@@ -109,7 +117,7 @@ def _history(conn, epoch):
         times = timestamps[k] = sorted(values)
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
-    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed))
+    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names)
 
 
 @dataclass(frozen=True)
@@ -128,6 +136,15 @@ def report_usage(record):
     observed = getattr(record, "observed_usage", None)
     usage = float(record.period_usage) if observed is None else observed
     return max(0.0, usage - getattr(record, "allocated_gap_usage", 0.0))
+
+
+def usage_evidence(record):
+    """คงยอดตัวเลขของ API เดิม แต่แยกศูนย์ที่อ่านได้จากช่วงที่ยังระบุยอดไม่ได้"""
+    amount = report_usage(record)
+    windows = getattr(record, "account_windows", ())
+    available = bool(amount or not windows or verified_zero(windows))
+    interval = windows[0].increase if not available and len(windows) == 1 else None
+    return amount, available, interval or None
 
 
 def account_day_names(proof, zone):
@@ -249,8 +266,12 @@ def account_windows(proof, key, zone, *, day_names=None):
     return windows
 
 
+def verified_zero(windows):
+    return bool(windows) and all(w.reportable and w.increase == 0 for w in windows)
+
+
 def window_label(windows, *, english=False, numeric=False):
-    if windows and all(w.reportable and w.increase == 0 for w in windows):
+    if verified_zero(windows):
         return 0 if numeric else "0"
     # ค่าเป็นข้อความเพื่อไม่ให้ Excel รวมยอดช่วงนี้เป็นยอดรายวันโดยอัตโนมัติ
     if len(windows) == 1 and windows[0].increase:
@@ -343,7 +364,8 @@ def project_record(row, replacements):
     pending = bool(r.issues or r.account_window)
     return replace(
         row,
-        opening_value=float(r.opening if DROP in r.issues or r.account_window else r.closing - r.delta),
+        # เก็บจุดเปิดที่อ่านจริงให้ตรงกับฝั่งรับ แม้ผลต่างมีส่วนจากครั้งสุดท้ายของวันก่อน
+        opening_value=float(r.opening),
         subject_name=(r.account_window.name or r.subject_id) if r.account_window else row.subject_name,
         account_window=r.account_window,
         closing_value=float(r.closing),

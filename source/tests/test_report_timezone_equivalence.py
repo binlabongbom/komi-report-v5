@@ -93,10 +93,10 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
         hours[:0] = [-6, -5]
     if early == "one":
         hours.remove(4)
-    # ค่าที่เปลี่ยนในวันเดียวกันตาม UTC แต่อยู่นอกช่วงแคชไทย ห้ามถือว่าเป็นวันที่ยอดคงที่
+    # รอบนอกแคชต้องมีเหตุการณ์จริงและดัชนีครบก่อนใช้ยอดทั้งวันของกลุ่ม
     if fault == "before":
         hours.insert(0, 0)
-    if fault == "after":
+    if fault in ("after", "after-unindexed"):
         hours.append(18)
     for hour in hours:
         at = midnight + timedelta(hours=hour)
@@ -131,6 +131,8 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
         web.receive(others, expected_slot=0, expected_serial=SERIAL, expected_epoch=epoch)
 
     with database._open() as conn:
+        if fault == "after-unindexed":
+            conn.execute("DELETE FROM shared_report_events WHERE event_id=?", (others[-1]["id"],))
         mismatch = {
             "incomplete": ("incomplete", 1),
             "local-reset": ("reset_count", 1),
@@ -208,7 +210,7 @@ def test_constant_thai_day_preserves_account_review_from_an_earlier_reset():
         "name",
         "duplicate",
         "before",
-        "after",
+        "after-unindexed",
         "resolution",
     ],
 )
@@ -250,14 +252,35 @@ def test_below_previous_high_without_conserved_delta_must_not_be_promoted():
 
 
 @pytest.mark.parametrize("hour", [3, 7])
-def test_increase_before_or_across_group_midnight_remains_ambiguous(hour):
+def test_increase_uses_the_observed_group_day_once(hour):
     day = date(2026, 10, 1)
     _group(day, increase_at=hour)
+    previous = day - timedelta(days=1)
+    # รายงานต้องตรงกับกลุ่มทั้งกรณีจุดเพิ่มอยู่ก่อนและตรงเที่ยงคืน UTC
+    for start, end in ((previous, previous), (day, day), (previous, day)):
+        rows = load_raw_counter_history([0], period_start=start, period_end=end)
+        for field in (TOTAL, ACCOUNT):
+            expected = [(d, int(d == (previous if hour < 7 else day))) for d in (previous, day) if start <= d <= end]
+            assert [(r.record_date, r.delta_value) for r in rows if r.canonical_field == field] == expected
+    with database._open() as conn:
+        conn.execute("UPDATE daily_raw_counter_records SET delta_value=2 WHERE record_date=?", (day.isoformat(),))
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], day, day)
 
 
-@pytest.mark.parametrize("fault", ["gap", "reset", "rename", "stale", "incomplete", "duplicate", "after"])
+@pytest.mark.parametrize("increase", [None, 15])
+def test_indexed_peer_read_after_last_local_is_not_lost_or_added_to_the_account(increase):
+    day = date(2026, 10, 1)
+    _group(day, fault="after", increase_at=increase)
+    rows = load_raw_counter_history([0], period_start=day, period_end=day)
+    total, = (r for r in rows if r.canonical_field == TOTAL)
+    account, = (r for r in rows if r.canonical_field == ACCOUNT)
+    assert total.delta_value == 1 + int(increase is not None)
+    assert account.delta_value == int(increase is not None)
+    assert datetime.fromisoformat(total.last_success).astimezone(THAI).hour == 18
+
+
+@pytest.mark.parametrize("fault", ["gap", "reset", "rename", "stale", "incomplete", "duplicate", "after-unindexed"])
 def test_increase_does_not_hide_a_gap_or_unconfirmed_identity(fault):
     day = date(2026, 10, 1)
     _group(day, fault=fault, increase_at=15)
@@ -291,9 +314,16 @@ def test_flat_early_cache_does_not_excuse_invalid_evidence(fault):
         require_comparable_report_sources([0], day, day)
 
 
-def test_increase_within_early_cache_is_not_shifted_to_yesterday():
+def test_increase_within_early_cache_stays_on_its_original_group_day():
     day = date(2026, 10, 1)
     _group(day, early=True, increase_at=3)
+    assert not load_raw_counter_history([0], period_start=day, period_end=day)
+    previous = day - timedelta(days=1)
+    rows = load_raw_counter_history([0], period_start=previous, period_end=day)
+    for field in (TOTAL, ACCOUNT):
+        assert [(r.record_date, r.delta_value) for r in rows if r.canonical_field == field] == [(previous, 1)]
+    with database._open() as conn:
+        conn.execute("UPDATE daily_raw_counter_records SET incomplete=1 WHERE record_date=?", (day.isoformat(),))
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], day, day)
 

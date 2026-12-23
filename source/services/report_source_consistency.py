@@ -9,6 +9,8 @@ from time import monotonic, sleep
 
 from database import _open, report_read_checkpoint, report_read_components
 
+_PERIOD_HOLDS = frozenset({"interval_crosses_billing_period", "interval_crosses_price_change"})
+
 
 class ReportSourceAmbiguity(ValueError):
     diagnostic_code = "report_source_ambiguous"
@@ -111,27 +113,108 @@ class _CalendarProof:
                 (epoch["id"], origin),
             ))
 
+    def _setup_opening(self, resolutions, key, opening):
+        """ตรวจฐานของเครื่องที่เพิ่งรับช่วงครั้งแรกกับเหตุการณ์ในตัวช่วยตั้งค่า"""
+        doc = self.epoch["document"]
+        base = doc["baseline_event"]
+        at = base["payload"]["observed_at"]
+        return (
+            doc["operation"] == "initial" and doc["actor"] == "setup_wizard"
+            and self.proof.points.get(key, {}).get(_stamp(at)) == opening
+            and resolutions == [{
+                "epoch_id": self.epoch["id"], "baseline_event": base["id"], "baseline": opening,
+                "observed_at": at, "actor": doc["actor"], "reason": doc["reason"],
+            }]
+        )
+
+    def spans_other_date(self, first):
+        """วันกลุ่มนี้มีจุดอ่านที่ตกในแคชอีกวันของเครื่องนี้หรือไม่"""
+        times = self.by_day.get(first.date())
+        return bool(times) and any(
+            t.astimezone(first.tzinfo).date() != first.date() for t in (times[0], times[-1])
+        )
+
+    def _group_days(self, slot, left, right, shared, start, end):
+        # อ่านวันข้างเคียงเพื่อตรวจหลักฐานเท่านั้น ไม่ขยายช่วงที่ผู้ใช้เลือก
+        if not ((start and left < start) or (end and right > end)):
+            return shared
+        from services.shared_report_history import load_shared_counter_days
+        if (left, right) not in self.extra:
+            self.extra[left, right] = _shared_index(load_shared_counter_days(
+                self.conn, [slot], start=left, end=right, report_only=True))
+        return self.extra[left, right]
+
+    def _same_name(self, key, name, times):
+        _, kind, identity = key
+        labels = self.proof.user_names if kind == "user" else self.proof.account_names
+        return labels is not None and all(labels.get((identity, at)) == name for at in times)
+
+    def _account_suffix(self, key, times, name, witness):
+        """ต้นวันมีเฉพาะมิเตอร์รวม ใช้เฉพาะช่วงบัญชีที่มีชื่อตรงกันต่อเนื่องจนจบวัน"""
+        values = self.proof.points[key]
+        window = witness.account_window
+        if (key[1] != "account" or not name or key in self.proof.drops
+                or "selected_counter_missing_on_observed_days" not in witness.issues
+                or not window or window.name != name or not window.reportable or window.preserve_allocation):
+            raise ReportSourceAmbiguity()
+        index = next((i for i, at in enumerate(times) if at in values), len(times))
+        observed = times[index:]
+        if (len(observed) < 2 or any(at not in values for at in observed)
+                or any((key[2], at) in self.proof.account_names for at in times[:index])
+                or not self._same_name(key, name, observed)
+                or window.increase != values[observed[-1]] - values[observed[0]]):
+            raise ReportSourceAmbiguity()
+        return observed
+
+    def _day_delta(self, key, start, first, low, high, name, *, id_only):
+        """ตรวจส่วนเพิ่มที่จุดแรกกับจุดสุดท้ายของวันกลุ่มก่อนหน้าเท่านั้น"""
+        before = self.proof.neighbors[start][0]
+        if before is None or key in self.proof.drops:
+            return high - low
+        previous = self.proof.points[key].get(before)
+        if previous == low:
+            return high - low
+        prior_day = before.astimezone(self.zone).date()
+        if (previous is None or previous > low or prior_day.isoformat() in self.frozen
+                or first.astimezone(self.zone).date() != prior_day + timedelta(days=1)):
+            raise ReportSourceAmbiguity()
+        # ตัวเลขของรอบไร้ชื่อใช้ตรวจความต่อเนื่องได้เท่านั้น ห้ามยกเป็นยอดบัญชี
+        if key[1] and not self._same_name(key, "" if id_only else name, (before, first)):
+            raise ReportSourceAmbiguity()
+        return high - previous
+
+    def _id_only_day(self, key, name, times, window):
+        # แคชอาจเก็บ ID เป็นป้ายแทนชื่อเมื่อไม่เคยพบชื่อจริง ตรวจทุกเหตุการณ์
+        # ในกลุ่มก่อนรับเฉพาะยอดดิบ โดยยังบังคับให้ช่วงบัญชีนี้รอตรวจ
+        _, kind, identity = key
+        return (
+            kind == "account" and bool(identity) and name in ("", identity)
+            and window is not None and not window.name and window.increase is None
+            and not window.reportable and not window.preserve_allocation
+            and all(self.proof.account_names.get((identity, at)) == "" for at in times)
+        )
+
     def reconcile_day(self, slot, row, first, last, shared, start, end):
         from bisect import bisect_left
 
         from services.roaming_report import DROP, SUBJECT_HOLDS, verified_named_segments
-        from services.shared_report_history import load_shared_counter_days
 
         (day, field, kind, identity, opening, closing, delta, _, _, resets,
          review, incomplete, resolutions, samples, name) = row
         key = field, kind, identity
         local_day = first.date()
         left, right = first.astimezone(self.zone).date(), last.astimezone(self.zone).date()
-        # ก่อนเที่ยงคืนของกลุ่ม แคชวันใหม่อาจมีเพียงจุดเดิมของวันก่อน
-        # ใช้เป็นหลักฐานเท่านั้น ห้ามสร้างยอดหรือวันใหม่จากข้อมูลชุดเดียวกัน
-        early_only = left == right == local_day - timedelta(days=1)
+        # หนึ่งวันในเครื่องอาจคร่อมสองวันกลุ่ม หรืออยู่คนละวันทั้งแถว
+        # ขณะเดียวกันสมาชิกอีกเครื่องอาจอ่านต่อในวันกลุ่มที่ตรงกับวันที่เลือกแล้ว
+        dates = {left, right}
+        if (not start or local_day >= start) and (not end or local_day <= end) and self.by_day.get(local_day):
+            dates.add(local_day)
         if (not self.proof or not self.local_times or first > last
                 or first.utcoffset() != last.utcoffset() or last.date() != local_day
                 or local_day.isoformat() != day
-                or (not early_only and (local_day not in (left, right)
-                                       or right != left + timedelta(days=1)))
+                or max(left, right, local_day) - min(left, right, local_day) > timedelta(days=1)
                 or {day, left.isoformat(), right.isoformat()} & self.frozen
-                or incomplete or resets or json.loads(resolutions) != []):
+                or incomplete or resets):
             raise ReportSourceAmbiguity()
         midnight = datetime.combine(local_day, time.min, first.tzinfo)
         a = bisect_left(self.local_times, midnight)
@@ -140,18 +223,31 @@ class _CalendarProof:
         if (samples >= 1 and b - a == samples + 1 and self.local_times[a] == first
                 and self.local_times[b - 2] == last < self.local_times[b - 1]):
             raise _PendingLocalSample((slot, serial, day, *key), b - a, self.local_times[b - 1])
-        if (samples < (1 if early_only else 2) or b - a != samples or self.local_times[a] != first
+        if (samples < 1 or b - a != samples or self.local_times[a] != first
                 or self.local_times[b - 1] != last):
             raise ReportSourceAmbiguity()
 
-        # วันข้างเคียงนอกตัวกรองใช้พิสูจน์เท่านั้น ไม่เพิ่มช่วงส่งออกหรือคิดยอดซ้ำ
-        if (start and left < start) or (end and right > end):
-            if (left, right) not in self.extra:
-                self.extra[left, right] = _shared_index(load_shared_counter_days(
-                    self.conn, [slot], start=left, end=right, report_only=True))
-            shared = self.extra[left, right]
         points = self.proof.points.get(key, {})
         opening, closing, delta = _number(opening), _number(closing), _number(delta)
+        resolved = json.loads(resolutions)
+        # การส่งต่อทำให้ค่าเปิดจากครั้งก่อนของเครื่องนี้อาจต่างจากจุดแรกของกลุ่ม
+        # ยอมรับเฉพาะจุดอ่านของตัวเองที่อยู่ติดกัน หรือฐานตั้งต้นที่ตรงกันทุกช่อง
+        if resolved != []:
+            if a or not self._setup_opening(resolved, key, opening):
+                raise ReportSourceAmbiguity()
+            previous = _stamp(self.epoch["document"]["baseline_event"]["payload"]["observed_at"])
+        elif points.get(self.local_times[a - 1] if a else first) != opening:
+            raise ReportSourceAmbiguity()
+        else:
+            previous = self.local_times[a - 1] if a else first
+        # ระหว่างพักเครื่อง สมาชิกอื่นอาจมียอดวันก่อนที่รวมอยู่ในส่วนต่างของแคชนี้
+        # ตรวจวันนั้นด้วย โดยไม่คัดลอกยอดไปยังวันเริ่มอ่านใหม่
+        if points.get(first) != opening:
+            earlier = previous.astimezone(self.zone).date()
+            if left - earlier > timedelta(days=1) or earlier.isoformat() in self.frozen:
+                raise ReportSourceAmbiguity()
+            dates.add(earlier)
+        shared = self._group_days(slot, min(dates), max(dates), shared, start, end)
         # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
         hold = json.loads(review)
         # บัญชีที่ติดการทบทวนตั้งแต่วันก่อนอาจพัก delta ไว้ที่ศูนย์
@@ -162,28 +258,33 @@ class _CalendarProof:
         comparison_name = (name or "").strip()
         # หลังรีเซ็ต แคชใช้ชื่อจากรอบสุดท้ายแม้เครื่องให้เพียง ID ขณะที่ฝั่งรับยังมีชื่อเดิม
         # เทียบกับชื่อที่อ่านได้จริงตอนต้นช่วงเท่านั้น รอบไร้ชื่อต้องผ่านการตรวจทีละคู่ด้านล่าง
-        if held and name == "" and not early_only and self.proof.account_names.get((identity, last)) == "":
+        if held and name == "" and self.proof.account_names.get((identity, last)) == "":
             comparison_name = self.proof.account_names.get((identity, first))
-        if early_only and (increase or delta):
-            raise ReportSourceAmbiguity()
         if (increase < 0 or (delta != increase and not (held and delta == 0))
-                or points.get(first) != opening or points.get(last) != closing):
+                or points.get(first) is None or points[first] < opening or points.get(last) != closing):
             raise ReportSourceAmbiguity()
         chosen = None
         peer_hold = False
         all_days_flagged = True
-        for date_key in ((left,) if early_only else (left, right)):
+        for date_key in sorted(dates):
             candidates = shared.get((serial, date_key.isoformat(), *key), ())
             times = self.by_day[date_key]
             if len(candidates) != 1 or not times:
                 raise ReportSourceAmbiguity()
             witness = candidates[0]
-            # วันก่อนอาจมียอดของตัวเองได้เมื่อทั้งสองจุดอยู่ก่อนเที่ยงคืนท้องถิ่น
-            # ช่วงเช้าที่เหลือต้องคงที่จนถึงเที่ยงคืนของกลุ่ม
-            low = closing if date_key > local_day else opening
-            if date_key < local_day and times[0] < midnight:
-                low = witness.opening
-            high = opening if date_key < local_day else closing
+            start_of_day = times[0]
+            # ตรวจยอดดิบเทียบกับวันก่อนแยกจากช่วงที่แสดงในช่องบัญชี
+            # ไม่ให้หน้าที่เกิดก่อนทราบชื่อถูกคิดเป็นยอดของบัญชีนั้น
+            missing_at_start = start_of_day not in points
+            if missing_at_start:
+                times = self._account_suffix(key, times, comparison_name, witness)
+            # ใช้จุดแรกและสุดท้ายของวันกลุ่มตามบันทึกจริง ไม่แบ่งผลต่างของแคชตามเวลา
+            # วันที่ไม่มีจุดจริงไม่สร้างยอดศูนย์ ส่วนยอดข้ามเส้นแบ่งที่พิสูจน์ไม่ได้ยังถูกกันไว้
+            low, high = points.get(times[0]), points.get(times[-1])
+            if low is None or high is None:
+                raise ReportSourceAmbiguity()
+            id_only = self._id_only_day(key, comparison_name, times, witness.account_window)
+            expected = self._day_delta(key, start_of_day, times[0], low, high, comparison_name, id_only=id_only)
             # เครื่องที่ไม่เคยอ่านช่วงรีเซ็ตอาจบันทึกส่วนต่างเต็มจำนวน
             # ยอมรับเฉพาะศูนย์ที่กลุ่มพักไว้เมื่อมียอดสูงเดิมและคำเตือนครบทุกวัน
             all_days_flagged = all_days_flagged and DROP in witness.issues
@@ -196,7 +297,7 @@ class _CalendarProof:
             # การมีข้อมูลแค่จุดต้นและปลายพิสูจน์ไม่ได้ว่าระหว่างนั้นไม่มีการรีเซ็ต
             # ตรวจหลักฐานจากจุดดิบซ้ำก่อนใช้ยอดแสดงผล ไม่มีการเติมชื่อให้รอบที่ขาด
             partial = None
-            if witness.account_window is not None:
+            if witness.account_window is not None and not id_only and not missing_at_start:
                 partial = verified_named_segments(self.proof, key, times)
                 if (partial is None or partial != witness.account_window
                         or partial.name != comparison_name or (partial.increase or 0) != high - low):
@@ -205,22 +306,24 @@ class _CalendarProof:
                     or witness.estimated or witness.gaps
                     or witness.covered_days != (date_key,) or witness.count != len(times)
                     or _stamp(witness.first_at) != times[0] or _stamp(witness.last_at) != times[-1]
-                    or (witness.delta != high - low and not withheld)
-                    or witness.opening != low or witness.closing != high
-                    or points.get(times[0]) != low or points.get(times[-1]) != high):
+                    or (witness.delta != expected and not withheld)
+                    or witness.opening != low or witness.closing != high):
                 raise ReportSourceAmbiguity()
             for t0, t1 in pairwise(times):
                 v0, v1 = points.get(t0), points.get(t1)
-                previous_use = date_key < local_day and t1 < midnight
-                local_use = date_key == local_day and first <= t0 < t1 <= last
-                if (v0 is None or v1 is None or v1 < v0
-                        or (v1 > v0 and not (previous_use or local_use))):
+                if v0 is None or v1 is None or v1 < v0:
                     raise ReportSourceAmbiguity()
-            if kind:
-                if (kind != "account" or not identity or not comparison_name
-                        or set(witness.issues) - SUBJECT_HOLDS
-                        or (partial is None and any(
-                            self.proof.account_names.get((identity, at)) != comparison_name for at in times))):
+            # การยืนยันจำนวนหน้าไม่ใช่การอนุมัติราคา ส่งต่อธงพักรอบบิลและราคาทุกครั้ง
+            other_issues = set(witness.issues) - _PERIOD_HOLDS
+            if kind == "user":
+                # หลักฐานผู้ใช้ต้องครบทุกจุด ไม่มีการยืมชื่อหรือสถานะของบัญชีเลขเดียวกัน
+                if (not identity or not comparison_name or other_issues or hold is not None
+                        or key in self.proof.drops or not self._same_name(key, comparison_name, times)):
+                    raise ReportSourceAmbiguity()
+            elif kind:
+                if (kind != "account" or not identity or (not comparison_name and not id_only)
+                        or other_issues - SUBJECT_HOLDS
+                        or (not id_only and partial is None and not self._same_name(key, comparison_name, times))):
                     raise ReportSourceAmbiguity()
                 # คงคำเตือนเดิมของบัญชีไว้ ห้ามสรุปว่าได้รับการตรวจแล้ว
                 if hold is not None and (
@@ -228,7 +331,7 @@ class _CalendarProof:
                     or _stamp(hold["at"]) >= self.by_day[left][0]
                 ):
                     raise ReportSourceAmbiguity()
-            elif witness.issues or hold is not None or key in self.proof.drops:
+            elif other_issues or hold is not None or key in self.proof.drops:
                 raise ReportSourceAmbiguity()
             if date_key == local_day:
                 chosen = witness
@@ -274,7 +377,12 @@ def require_comparable_report_sources(slots, start=None, end=None):
                 (epoch["id"], serial),
             ).fetchall()
             mixed = any(row[0] != local_origin for row in origins) if local_origin else len(origins) > 1
-            if not mixed:
+            # กลุ่มอาจมีผู้ส่งเพียงคนเดียว ทั้งผู้ส่งและผู้รับต้องใช้ปฏิทินกลุ่ม
+            # เครื่องเดี่ยวที่ไม่มีสมาชิกอื่นยังอ่านประวัติท้องถิ่นตามเดิม
+            if not mixed and not conn.execute("""
+                SELECT 1 FROM lan_peer_group
+                WHERE (SELECT COUNT(DISTINCT origin) FROM lan_peer_members WHERE revoked=0) > 1
+            """).fetchone():
                 continue
             # This proves stored mixed sources, not membership, authority or trust.
             try:
@@ -298,7 +406,7 @@ def require_comparable_report_sources(slots, start=None, end=None):
                     parameters,
                 ).fetchall()
                 from services.roaming_report import accepts_local, history
-                proof = history(conn, epoch)
+                proof = history(conn, epoch, calendar_only=not mixed)
                 frozen = set()
                 if proof:
                     for table in ("billing_ledger", "daily_meter_records", "report_archive_days", "report_detail_revisions"):
@@ -332,22 +440,46 @@ def require_comparable_report_sources(slots, start=None, end=None):
                         # A second local path cannot consume the same shared delta.
                         raise ReportSourceAmbiguity()
                     seen.add(k)
-                    if any(t.astimezone(zone).date().isoformat() != day for t in (first, last)):
+                    candidates = shared.get(k, [])
+                    shifted = any(t.astimezone(zone).date().isoformat() != day for t in (first, last))
+                    split_day = False
+                    if not shifted and first.utcoffset() != zone.utcoffset(None):
+                        # แคชนี้อาจเริ่มหลังเที่ยงคืนทั้งสองฝั่ง แต่วันกลุ่มได้เริ่มนับจาก
+                        # อีกแคชแล้ว ต้องตรวจตั้งแต่จุดแรกของกลุ่มแม้เพิ่งรับหน้าที่อ่าน
+                        if calendar is None:
+                            calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
+                        split_day = calendar.spans_other_date(first)
+                    if not mixed and not shifted and not split_day:
+                        # เมื่อวันตรงกันอยู่แล้ว เก็บแคชเดิม ยกเว้นต้องส่งต่อสถานะรอตรวจ
+                        if not any(
+                            w.account_window or _PERIOD_HOLDS.intersection(w.issues) for w in candidates
+                        ):
+                            continue
+                    if shifted:
                         if calendar is None:
                             calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
                         witness = calendar.reconcile_day(slot, row, first, last, shared, start, end)
                         if stored_inside:
                             replacements[(slot, *k)] = witness
                         continue
-                    candidates = shared.get(k, [])
                     if len(candidates) == 1 and proof and day not in frozen and not incomplete:
                         w = candidates[0]
+                        # ถ้าแถวอยู่ในวันกลุ่มเดียว ให้ตรวจส่วนที่เครื่องนี้อ่านได้ก่อน
+                        # รอบที่อ่านเฉพาะมิเตอร์รวมไม่ถือเป็นตัวอย่างของทุกบัญชี
                         if accepts_local(
                             w, proof, epoch, (field, kind, identity), first, last, _number(opening),
                             _number(closing), _number(delta), json.loads(resolutions or "[]"),
                             held=bool(resets or json.loads(review or "null"))
                         ):
                             replacements[(slot, *k)] = w
+                            continue
+                        if (w.opening is not None and not resets
+                                and (split_day or _number(opening) < w.opening or _PERIOD_HOLDS.intersection(w.issues))):
+                            # รับช่วงหลังสมาชิกอื่นอ่านข้ามเที่ยงคืน แถวในแคชอาจเริ่ม
+                            # หลังเส้นแบ่ง แต่ค่าเปิดยังอยู่ก่อนยอดที่เกิดในวันก่อน
+                            if calendar is None:
+                                calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
+                            replacements[(slot, *k)] = calendar.reconcile_day(slot, row, first, last, shared, start, end)
                             continue
                     if len(candidates) != 1 or resets or json.loads(review or "null") or incomplete:
                         raise ReportSourceAmbiguity()

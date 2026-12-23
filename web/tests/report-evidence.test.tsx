@@ -52,6 +52,25 @@ const posted = sample(5, 4.6, 0);
 const pending = sample(17, 0, 1, false);
 
 for (const language of ["en", "th"] as const) {
+  test(language + " distinguishes an ID-only account from measured zero and an interval", () => {
+    const overview = report(posted);
+    const profile = {
+      device_slot: 1, device_identity: posted.device_identity, device_name_snapshot: posted.name,
+      device_serial_snapshot: posted.serial, subject_type: "account", subject_id: "1", subject_name: "Fixture",
+      usage: 0, latest_total: 8, needs_review: true, warnings: [],
+    };
+    const render = (available: boolean, interval: number | null) => renderToStaticMarkup(
+      <CloudUsers users={[{...profile, usage_available: available, interval_usage: interval}]}
+        overview={overview} language={language}/>);
+    const unknown = render(false, null);
+    assert.deepEqual(kpis(unknown), ["1", "—", "—", "—"]);
+    assert.ok(unknown.includes(language === "en" ? "<td>Review</td>" : "<td>รอตรวจ</td>"));
+    const partial = render(false, 3);
+    assert.ok(partial.includes(language === "en" ? "<td>Interval +3</td>" : "<td>ช่วง +3</td>"));
+    assert.deepEqual(kpis(partial), ["1", "—", "—", "—"]);
+    assert.deepEqual(kpis(render(true, null)), ["1", "0", "0", "0"]);
+  });
+
   test(language + " hides incomplete total without hiding the priced printer or known pages", () => {
     // วันแรกมีราคาครบ อีกวันมีราคาเพียงบางส่วน จึงแสดงยอดเฉพาะส่วนที่ยืนยันได้
     for (const partial of [pending, sample(17, 1.4, 2, false)]) {

@@ -84,6 +84,7 @@ export type Overview = {
     name: string;
     type: string;
     usage: number;
+    usage_available?: boolean;
     needs_review: boolean;
     device_identities: string[];
   }[];
@@ -132,6 +133,8 @@ export type UserItem = {
   report_user_key?: string;
   report_device_identity?: string;
   usage: number;
+  usage_available?: boolean;
+  interval_usage?: number | null;
   latest_total: number | null;
   gap_intervals?: UserGap[];
   needs_review: boolean;

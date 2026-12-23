@@ -41,7 +41,7 @@ from services.report_source_consistency import ReportSourceAmbiguity, read_with_
 from services.report_subject_names import build_subject_name_index
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
-from services.roaming_report import report_usage
+from services.roaming_report import usage_evidence
 from services.secondary_setup import (
     PEER_SYNC_TOKEN_HEADER,
     primary_discovery_payload,
@@ -360,6 +360,7 @@ class TopUserOut(ApiModel):
     name: str
     type: str
     usage: float
+    usage_available: bool = True
     needs_review: bool
     device_identities: list[str]
 
@@ -425,6 +426,8 @@ class UserOut(ApiModel):
     report_user_key: str = ""
     report_device_identity: str = ""
     usage: float
+    usage_available: bool = True
+    interval_usage: float | None = None
     latest_total: float | None
     needs_review: bool
     warnings: list[str]
@@ -1014,11 +1017,14 @@ def report_overview(
                 "name": item.subject_name,
                 "type": item.subject_type,
                 "usage": 0.0,
+                "usage_available": True,
                 "needs_review": False,
                 "device_identities": [item.device_identity],
             },
         )
-        entry["usage"] += report_usage(item)
+        amount, available, _ = usage_evidence(item)
+        entry["usage"] += amount
+        entry["usage_available"] = bool(entry["usage"] or (entry["usage_available"] and available))
         entry["needs_review"] = entry["needs_review"] or item.needs_review
 
     last_sync = report_last_sync(devices)
@@ -1220,7 +1226,10 @@ def report_users(
             period_start=selected[0], period_end=selected[1], incremental=True,
         ) if items else ()
         names = build_subject_name_index(items, counters)
-        payload = [
+        payload = []
+        for item in items:
+            amount, available, interval = usage_evidence(item)
+            payload.append(
                 {
                     "device_slot": item.device_slot,
                     "device_identity": item.device_identity,
@@ -1231,14 +1240,15 @@ def report_users(
                     "subject_name": names.name(item),
                     "report_user_key": names.group_key(item),
                     "report_device_identity": names.key(item)[1],
-                    "usage": report_usage(item),
+                    "usage": amount,
+                    "usage_available": available,
+                    "interval_usage": interval,
                     "gap_intervals": list(getattr(item, "gap_intervals", ())),
                     "latest_total": item.latest_total,
                     "needs_review": item.needs_review,
                     "warnings": list(item.warnings),
                 }
-                for item in items
-            ]
+            )
         return selected, payload
 
     # สร้างทั้งหน้าใหม่เมื่อแคชรายวันตามทัน ไม่เก็บหน้าที่อ่านได้เพียงบางส่วน

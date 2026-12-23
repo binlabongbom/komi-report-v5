@@ -2126,12 +2126,21 @@ class CloudReportsWidget(QWidget):
         self._schedule_render_tail(0, self._render_overview_tables, self._render_overview_charts)
 
     def _render_overview_tables(self) -> None:
+        from services.roaming_report import verified_zero, window_label
+
+        def usage_label(row):
+            windows = row.get("account_windows")
+            if not windows:
+                return _number(row["usage"])
+            if not row["usage"] and not verified_zero(windows):
+                return window_label(windows, english=get_language() == ENGLISH)
+            return _number(row["usage"]) + tr(" · รอตรวจ", " · Review")
+
         self._fill_table(
             self.overview_users,
             [
                 (row["name"], " / ".join(reported_subject_ids(s[3] for s in row.get("source_accounts", ()))) or "—",
-                 "User" if row["type"] == "user" else "Account Track",
-                 _number(row["usage"]) + (tr(" · รอตรวจ", " · Review") if row.get("account_windows") else ""))
+                 "User" if row["type"] == "user" else "Account Track", usage_label(row))
                 for row in self._user_rows[:10]
             ],
             empty="ยังไม่มีข้อมูล User / Account ในช่วงนี้",

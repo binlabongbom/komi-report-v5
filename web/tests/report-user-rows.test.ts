@@ -84,3 +84,23 @@ test("gap references deduplicate without inflating observed usage or inventing a
   assert.equal(unread.latest, null);
   assert.equal(unread.usage, 0);
 });
+
+test("unknown and interval-only rows keep review and never add an amount to a measured printer", () => {
+  const pending = item({ usage: 0, usage_available: false, interval_usage: 8 });
+  const [single] = buildUserRows([pending]);
+  assert.equal(single.usageAvailable, false);
+  assert.equal(single.intervalUsage, 8);
+  assert.equal(single.printers.get("serial:A"), null);
+  assert.equal(single.review, true);
+  const measured = item({ usage: 5, usage_available: true, device_identity: "serial:B", device_slot: 1 });
+  for (const input of [[pending, measured], [measured, pending]]) {
+    const [mixed] = buildUserRows(input);
+    assert.equal(mixed.usage, 5);
+    assert.equal(mixed.usageAvailable, true);
+    assert.equal(mixed.intervalUsage, null);
+    assert.equal(mixed.review, true);
+    assert.equal(mixed.printers.get("serial:A"), null);
+    assert.equal(mixed.printers.get("serial:B"), 5);
+  }
+  assert.equal(buildUserRows([pending, pending])[0].intervalUsage, null);
+});

@@ -169,7 +169,12 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 epoch_issues.remove(DROP)
         from services.shared_report_index import epoch_calendar
         zone = epoch_calendar(conn, epoch)
-        day_names = account_day_names(proof, zone)
+        # เมื่อมีผู้ส่งรายเดียว ให้ทั้งสองเครื่องตรวจชื่อจากเหตุการณ์ชุดเดียวกัน
+        # หลักฐานนี้ไม่ปลดสถานะพักยอดของเครื่องหรือยืนยันการเรียกเก็บ
+        names_proof = proof
+        if report_only and kind != 'device' and proof is None:
+            names_proof = history(conn, epoch, calendar_only=True)
+        day_names = account_day_names(names_proof, zone)
         offset = int(zone.utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
             FROM slot_meter_assignments a JOIN web_observations w ON w.event_id=a.event_id
@@ -206,7 +211,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             report_read_checkpoint()
             field, subject_type, subject_id = json.loads(key)
             by_time, details, issues = {}, {}, set(epoch_issues)
-            windows = account_windows(proof, (field, subject_type, subject_id), zone, day_names=day_names)
+            windows = account_windows(names_proof, (field, subject_type, subject_id), zone, day_names=day_names)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]

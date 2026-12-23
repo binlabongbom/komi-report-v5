@@ -140,7 +140,7 @@ export function CloudOverview({ overview, history, users, loading, language }: {
         { label: "B&W", value: totals.bw, tone: "slate" },
         { label: "Scan", value: totals.scan, tone: "cyan" },
       ]}/></Panel>
-      <Panel title={tr(language, "ผู้ใช้งานสูงสุด", "Top users")} subtitle="User Authentication / Account Track"><BarList rows={rows.slice(0, 8).map(row => ({ label: row.name, value: row.usage, meta: row.type === "user" ? "User" : "Account Track" }))} empty={tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")}/></Panel>
+      <Panel title={tr(language, "ผู้ใช้งานสูงสุด", "Top users")} subtitle="User Authentication / Account Track"><BarList rows={rows.filter(row => row.usageAvailable).slice(0, 8).map(row => ({ label: row.name, value: row.usage, meta: row.type === "user" ? "User" : "Account Track" }))} empty={tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")}/></Panel>
       <Panel title={tr(language, "เครื่องพิมพ์ที่ใช้งานสูงสุด", "Top printers")} subtitle={tr(language, "เรียงตามยอดพิมพ์และถ่ายเอกสาร", "Sorted by print and copy usage")}><BarList rows={overview.devices.filter(row => !noReadings(row)).sort((a, b) => usageTotal(b) - usageTotal(a)).slice(0, 8).map(device => ({ label: device.name, value: usageTotal(device), meta: device.serial || device.host }))} empty={tr(language, "ยังไม่มีข้อมูลเครื่องพิมพ์ในช่วงนี้", "No printer data in this range")}/></Panel>
     </section>
   </div>;
@@ -158,10 +158,13 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
     ? tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")
     : tr(language, "กำลังโหลดข้อมูล…", "Loading readings…")}</strong></div>;
   const active = filteredRows.find(row => row.key === selected) ?? null;
-  const total = rows.reduce((sum, row) => sum + row.usage, 0);
+  const measured = rows.filter(row => row.usageAvailable);
+  const total = measured.reduce((sum, row) => sum + row.usage, 0);
   const noMatch = tr(language, `ไม่พบผู้ใช้หรือ Account Track ที่ตรงกับ “${query.trim()}”`, `No user or Account Track matches “${query.trim()}”`);
   const printerTotals = new Map<string, number>();
-  for (const row of active ? [active] : filteredRows) for (const [identity, value] of row.printers) printerTotals.set(identity, (printerTotals.get(identity) ?? 0) + value);
+  for (const row of active ? [active] : filteredRows) for (const [identity, value] of row.printers) {
+    if (value !== null) printerTotals.set(identity, (printerTotals.get(identity) ?? 0) + value);
+  }
   const clearSearch = () => {
     setQuery("");
     setSelected(null);
@@ -169,9 +172,9 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
   return <div className="cloud-view">
     <CloudKpis items={[
       { label: tr(language, "ผู้ใช้ที่มีข้อมูล", "Users with data"), value: num(rows.length), unit: tr(language, "คน", "users"), tone: "navy" },
-      { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: num(total), unit: tr(language, "หน้า", "pages"), tone: "blue" },
-      { label: tr(language, "เฉลี่ยต่อผู้ใช้", "Average per user"), value: num(total / rows.length), unit: tr(language, "หน้า", "pages"), tone: "orange" },
-      { label: tr(language, "ผู้ใช้สูงสุด", "Highest usage"), value: num(rows[0].usage), unit: tr(language, "หน้า", "pages"), tone: "green" },
+      { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: measured.length ? num(total) : "—", unit: tr(language, "หน้า", "pages"), tone: "blue" },
+      { label: tr(language, "เฉลี่ยต่อผู้ใช้", "Average per user"), value: measured.length ? num(total / measured.length) : "—", unit: tr(language, "หน้า", "pages"), tone: "orange" },
+      { label: tr(language, "ผู้ใช้สูงสุด", "Highest usage"), value: measured.length ? num(measured[0].usage) : "—", unit: tr(language, "หน้า", "pages"), tone: "green" },
     ]}/>
     <section className="cloud-user-search" role="search" aria-label={tr(language, "ค้นหาผู้ใช้งาน", "Search users")}>
       <div className="cloud-user-search-copy">
@@ -204,13 +207,16 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
         ? tr(language, `กำลังแสดง ${num(filteredRows.length)} รายการที่ตรงคำค้น · เลือกแถวเพื่อดูรายคน`, `Showing ${num(filteredRows.length)} matching results · select a row for one user`)
         : tr(language, "เลือกผู้ใช้จากตารางเพื่อดูการกระจายตามเครื่อง", "Select a user to see printer distribution")}</span><button onClick={() => setSelected(null)} disabled={!active}>{tr(language, "ล้างการเลือก", "Clear selection")}</button></div>
     <section className="cloud-two-col">
-      <Panel title={normalizedQuery ? tr(language, "ผู้ใช้งานที่ตรงคำค้น", "Matching users") : tr(language, "ผู้ใช้งานสูงสุด", "Top users")} subtitle={tr(language, "เรียงตามยอดใช้งานในช่วงที่เลือก", "Sorted by usage in the selected range")}><BarList rows={filteredRows.slice(0, 8).map(row => ({ label: row.name, value: row.usage }))} empty={normalizedQuery ? noMatch : tr(language, "ยังไม่มีข้อมูลผู้ใช้", "No user data")}/></Panel>
+      <Panel title={normalizedQuery ? tr(language, "ผู้ใช้งานที่ตรงคำค้น", "Matching users") : tr(language, "ผู้ใช้งานสูงสุด", "Top users")} subtitle={tr(language, "เรียงตามยอดใช้งานในช่วงที่เลือก", "Sorted by usage in the selected range")}><BarList rows={filteredRows.filter(row => row.usageAvailable).slice(0, 8).map(row => ({ label: row.name, value: row.usage }))} empty={!filteredRows.length ? noMatch : tr(language, "ยังไม่มียอดที่ระบุวันได้", "No usage with a confirmed day")}/></Panel>
       <Panel title={tr(language, "เครื่องที่ใช้งาน", "Printers used")} subtitle={tr(language, "การกระจายยอดตามเครื่อง", "Usage distribution by printer")}><BarList rows={[...printerTotals].map(([identity, value]) => ({ label: identityName(identity, overview), value }))} empty={normalizedQuery && !filteredRows.length ? noMatch : tr(language, "ยังไม่มีข้อมูลการกระจาย", "No distribution data")}/></Panel>
     </section>
     <Panel title={tr(language, "ผู้ใช้และ Account Track", "Users and Account Track")} subtitle={tr(language, "ข้อมูล RAM ใช้วิเคราะห์การกระจาย ไม่ใช้คำนวณค่าใช้จ่าย", "RAM data is for usage distribution only and is not used for billing")} className="cloud-table-panel">
       <div className="table-wrap"><table className="cloud-table"><thead><tr><th>User / Account</th><th>{tr(language, "ประเภท", "Type")}</th><th>{tr(language, "ยอดที่ระบุวันได้", "Usage with a confirmed day")}</th><th>{tr(language, "Total Counter ล่าสุด", "Latest total counter")}</th><th>{tr(language, "เครื่องที่ใช้", "Printers")}</th><th>{tr(language, "สถานะ", "Status")}</th></tr></thead><tbody>{filteredRows.length ? filteredRows.map(row => {
         const toggle = () => setSelected(current => current === row.key ? null : row.key);
-        return <tr key={row.key} className={selected === row.key ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.key} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong></td><td>{row.type === "user" ? "User" : "Account Track"}</td><td>{num(row.usage)}{row.gaps.size > 0 && <div className="status review">{[...row.gaps.entries()].map(([key, [start, end, pages, serial]]) => {
+        const display = row.usageAvailable ? num(row.usage) : row.intervalUsage != null
+          ? tr(language, `ช่วง +${num(row.intervalUsage)}`, `Interval +${num(row.intervalUsage)}`)
+          : tr(language, "รอตรวจ", "Review");
+        return <tr key={row.key} className={selected === row.key ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.key} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong></td><td>{row.type === "user" ? "User" : "Account Track"}</td><td>{display}{row.gaps.size > 0 && <div className="status review">{[...row.gaps.entries()].map(([key, [start, end, pages, serial]]) => {
           const stamp = (value: string) => { const [day, clock] = value.split("T"); return day.split("-").reverse().join("/") + " " + clock.slice(0, 5); };
           return <div key={key}>{tr(language, "ยอดช่วงขาดการอ่าน", "Usage during reading gap")}: {num(pages)} {tr(language, "หน้า (ไม่รวมในยอดช่วงนี้)", "pages (excluded from range usage)")} · {stamp(start)}–{stamp(end)}{serial ? " · " + serial : ""}</div>;
         })}</div>}</td><td>{row.latest === null ? "—" : num(row.latest)}</td><td>{[...row.printers].map(([identity]) => identityName(identity, overview)).join(", ")}</td><td><span className={`status ${row.review ? "review" : "online"}`}>{row.review ? tr(language, "ควรตรวจสอบ", "Review") : tr(language, "พร้อมใช้", "Ready")}</span></td></tr>;
