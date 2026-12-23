@@ -49,6 +49,8 @@ class _Registration(QObject):
 
 class _Page(QWidget):
     sync_requested = pyqtSignal()
+    account_sync_requested = pyqtSignal(int)
+    account_history_requested = pyqtSignal(int)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -70,7 +72,15 @@ class _CapturingExecutor:
         self.requests = []
         self.futures = []
 
-    def submit(self, _operation, device, force_web):
+    def submit(self, operation, *args):
+        if operation.__name__ == "_post_verified_meter_gaps":
+            # งานลงบัญชีที่ตรวจแล้วไม่มีคำสั่งอ่านเครื่อง จึงต้องแยกจากคิวอ่าน
+            assert not args
+            maintenance = Future()
+            maintenance.set_result(None)
+            return maintenance
+        assert operation.__name__ == "_poll_device"
+        device, force_web = args
         self.requests.append((device.slot, force_web))
         future = Future()
         self.futures.append(future)
@@ -119,6 +129,8 @@ def startup_window(monkeypatch):
         window.stack = QStackedWidget(window)
         window.stack.addWidget(window.pg_overview)
         window._page_widgets = [window.pg_overview]
+        window._deferred_pages = {}
+        window._reports_index = -1  # หน้าจอจำลองมีเฉพาะภาพรวม
 
     monkeypatch.setattr(app, "V52RuntimeCoordinator", _Registration)
     monkeypatch.setattr(app, "BackgroundPollingCoordinator", make_polling)
@@ -222,7 +234,10 @@ def test_startup_reuses_active_slot_guard_and_preserves_later_sync(startup_windo
     window, executor = startup_window
     window.start_background_services()
     window.registration.status_changed.emit("registered")
-    window.polling.machine.policy = SimpleNamespace(snmp_interval_at=lambda *_args: timedelta(minutes=5))
+    window.polling.machine.policy = SimpleNamespace(
+        snmp_interval_at=lambda *_args: timedelta(minutes=5),
+        retry_interval=window.polling.machine.policy.retry_interval,
+    )
     if first_poll == "manual":
         window._request_manual_poll(0)
         assert executor.requests == [(0, True)]

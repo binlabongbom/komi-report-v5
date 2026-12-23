@@ -155,7 +155,7 @@ def test_mapping_revision_rebaselines_and_holds_same_day_billing(tmp_path):
     repository = ParserMappingRepository()
     cache = DailyCacheStore(tmp_path / "cache")
     first_at = datetime.fromisoformat("2026-08-26T08:00:00+07:00")
-    second_at = datetime.fromisoformat("2026-08-26T09:00:00+07:00")
+    second_at = datetime.fromisoformat("2026-08-26T09:00:00.123456+07:00")
     safe = ReconciliationReport(checked_count=1, issues=())
 
     repository.replace_all(
@@ -201,7 +201,7 @@ def test_mapping_revision_rebaselines_and_holds_same_day_billing(tmp_path):
 
     assert normalized_first.schema_version != normalized_second.schema_version
     assert state["normalization_rebaseline"] == {
-        "at": second_at.isoformat(timespec="seconds"),
+        "at": second_at.isoformat(timespec="microseconds"),
         "from_schema": normalized_first.schema_version,
         "to_schema": normalized_second.schema_version,
     }

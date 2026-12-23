@@ -95,7 +95,8 @@ class DatabaseTests(unittest.TestCase):
         )
 
     def test_init_db_refuses_future_schema_without_mutating_it(self):
-        future_path = Path(self.tmp.name) / "future.sqlite3"
+        # ทดสอบเวอร์ชันฐานหลังผ่านการสร้างข้อมูลเจ้าของของ 5.3 ตามปกติ
+        future_path = database.get_db_path()
         with closing(sqlite3.connect(future_path)) as connection:
             connection.execute("CREATE TABLE future_data(value TEXT)")
             connection.execute("INSERT INTO future_data VALUES ('keep-me')")
@@ -114,11 +115,8 @@ class DatabaseTests(unittest.TestCase):
             )
 
     def test_init_db_rolls_back_all_schema_edits_when_migration_fails(self):
-        old_path = Path(self.tmp.name) / "old.sqlite3"
-        with closing(sqlite3.connect(database.get_db_path())) as source, closing(
-            sqlite3.connect(old_path)
-        ) as connection:
-            source.backup(connection)
+        old_path = database.get_db_path()
+        with closing(sqlite3.connect(old_path)) as connection:
             connection.execute("DROP INDEX idx_readings_imported")
             connection.execute("PRAGMA user_version = 7")
             connection.commit()
@@ -136,9 +134,27 @@ class DatabaseTests(unittest.TestCase):
             self.assertIsNone(restored_index)
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
 
+    def test_first_run_rejects_legacy_destination_and_unowned_files(self):
+        from services.side_by_side import NamespaceBlocked, owner_path
+
+        legacy = Path(self.tmp.name) / "KOMI_Report_V5.db"
+        with self.assertRaisesRegex(NamespaceBlocked, "legacy_v5_location_forbidden"):
+            database.copy_database_for_first_run(legacy)
+        self.assertFalse(legacy.exists())
+        other = legacy.with_name("unknown.sqlite3")
+        with closing(sqlite3.connect(other)) as conn:
+            conn.execute("CREATE TABLE existing(value)")
+            conn.commit()
+        initial = other.read_bytes()
+        database.set_db_path(other)
+        with self.assertRaisesRegex(NamespaceBlocked, "existing_database_requires_verified_inactive_copy"):
+            database.init_db()
+        self.assertEqual(initial, other.read_bytes())
+        self.assertFalse(owner_path(other).exists())
+
     def test_first_run_database_copy_is_verified_and_never_overwrites(self):
         database.set_cfg("company_name", "Original Company")
-        destination = Path(self.tmp.name) / "customer-data" / "KOMI_Report_V5.db"
+        destination = Path(self.tmp.name) / "customer-data" / "KOMI_Report_V5_3.db"
 
         copied = database.copy_database_for_first_run(destination)
 

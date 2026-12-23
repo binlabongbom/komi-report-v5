@@ -46,6 +46,16 @@ def test_v5_2_has_no_legacy_built_in_production_bootstrap_policy():
     assert BUILT_IN_NOTICE_VERSION == "KOMI-REG-2026-08-25-V52"
 
 
+def test_legacy_override_cannot_select_a_registration_policy(tmp_path):
+    path = tmp_path / "ignored.json"
+    path.write_text(json.dumps(_artefact()), encoding="utf-8")
+    assert load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)}) is None
+    assert load_registration_policy({
+        "KOMI_REGISTRATION_DISABLED": "1",
+        "KOMI_V53_REGISTRATION_POLICY_FILE": str(path),
+    }) is None
+
+
 def test_diagnostic_environment_can_explicitly_disable_built_in_policy():
     assert load_registration_policy({"KOMI_REGISTRATION_DISABLED": "1"}) is None
 
@@ -54,7 +64,7 @@ def test_policy_loader_requires_complete_typed_artefact(tmp_path):
     path = tmp_path / "registration-policy.json"
     path.write_text(json.dumps(_artefact()), encoding="utf-8")
 
-    policy = load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+    policy = load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
     assert policy is not None
     assert policy.notice.complete is True
@@ -71,7 +81,7 @@ def test_production_policy_rejects_anonymous_bootstrap(tmp_path):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="Anonymous registration"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
 
 def test_unapproved_or_incomplete_notice_blocks_sending(tmp_path):
@@ -80,7 +90,7 @@ def test_unapproved_or_incomplete_notice_blocks_sending(tmp_path):
     payload["privacy_notice"]["approved"] = False
     path.write_text(json.dumps(payload), encoding="utf-8")
 
-    policy = load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+    policy = load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
     assert policy is not None
     assert policy.sending_blocker(
@@ -96,7 +106,7 @@ def test_policy_artefact_rejects_unexpected_bootstrap_value_field(tmp_path):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="bootstrap policy fields"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
 
 @pytest.mark.parametrize(
@@ -115,7 +125,7 @@ def test_policy_rejects_ambiguous_or_credential_bearing_url(tmp_path, base_url):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="Registration API URL"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
 
 @pytest.mark.parametrize("timeout", (0, 61, float("inf"), float("nan"), 10**1_000))
@@ -126,7 +136,7 @@ def test_policy_rejects_unsafe_timeout(tmp_path, timeout):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="timeout"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
 
 @pytest.mark.parametrize("timeout", (None, [], True))
@@ -137,7 +147,7 @@ def test_policy_rejects_non_numeric_timeout_as_policy_error(tmp_path, timeout):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="timeout"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
 
 def test_notice_with_extra_field_never_enables_sender(tmp_path):
@@ -146,7 +156,7 @@ def test_notice_with_extra_field_never_enables_sender(tmp_path):
     payload["privacy_notice"]["fields"].append("ip_address")
     path.write_text(json.dumps(payload), encoding="utf-8")
 
-    policy = load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+    policy = load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
 
     assert policy is not None
     assert policy.notice.complete is False
@@ -167,4 +177,4 @@ def test_policy_rejects_reserved_or_invalid_bootstrap_header(tmp_path, header):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError, match="header"):
-        load_registration_policy({"KOMI_REGISTRATION_POLICY_FILE": str(path)})
+        load_registration_policy({"KOMI_V53_REGISTRATION_POLICY_FILE": str(path)})
