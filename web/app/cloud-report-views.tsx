@@ -38,7 +38,7 @@ function EmptyReadings({ loading, language, review }: { loading: boolean; langua
   return <div className="empty-state" role="status">
     <strong>{loading ? tr(language, "กำลังโหลดข้อมูล…", "Loading readings…")
       : review ? tr(language, "รอตรวจสอบ", "Needs review")
-      : tr(language, "ไม่มีข้อมูลการอ่านในช่วงนี้", "No readings in this period")}</strong>
+      : tr(language, "ยังไม่มีรายการใช้งานในช่วงนี้", "No usage records in this period")}</strong>
     {!loading && <p>{tr(language, "ยังยืนยันยอดใช้งานและค่าใช้จ่ายไม่ได้", "Usage and cost are not yet available.")}</p>}
   </div>;
 }

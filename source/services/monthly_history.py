@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import calendar
 import json
+from collections import Counter
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from database import _open, get_billing_day, get_waste_paper_pct
@@ -387,6 +388,33 @@ def _closed_usage_days(slots):
     return closed
 
 
+def _observed_zero(rows, day: date) -> bool:
+    """แสดงศูนย์เฉพาะช่วงที่มีรอบอ่านจริงต่างเวลากันในวันเดียวของเครื่องเดิม"""
+    from services.shared_billing import _verified_shared_deltas
+
+    deltas = _verified_shared_deltas(rows, day)
+    if not deltas or "counter.total.total" not in deltas or any(deltas.values()):
+        return False
+    first = rows[0]
+    if not first.serial or not first.epoch_id or first.count < 2:
+        return False
+    if any(
+        row.gaps or row.opening is None or row.opening != row.closing
+        or len(set(row.evidence_ids)) < 2
+        or (row.slot, row.first_at, row.last_at, row.count)
+        != (first.slot, first.first_at, first.last_at, first.count)
+        for row in rows
+    ):
+        return False
+    try:
+        start = datetime.fromisoformat(first.first_at)
+        end = datetime.fromisoformat(first.last_at)
+    except (TypeError, ValueError):
+        return False
+    return (start.tzinfo is not None and end.tzinfo is not None
+            and start.date() == day == end.date() and start < end)
+
+
 def load_usage_history(
     slots: list[int],
     *,
@@ -627,6 +655,7 @@ def load_usage_history(
         shared = load_shared_counter_days(conn, slots, start=period_start, end=period_end,
                                           kind='device', graph=graph, report_only=True)
     shared_days = {}
+    shared_counts = Counter((row.slot, row.day) for row in shared)
     for row in shared:
         if any((row.slot, day) in finalized for day in row.covered_days):
             if row.delta and any((row.slot, day) in closed_days for day in row.covered_days) and (
@@ -637,17 +666,22 @@ def load_usage_history(
             continue
         shared_days.setdefault((row.slot, row.epoch_id, row.day), []).append(row)
     for (slot, _epoch, day), values in shared_days.items():
-        if not any(r.delta for r in values):
-            continue  # An absolute opening meter is a reference, not a usage row.
+        # หากมีการเปลี่ยนเครื่องหรือเริ่มนับใหม่ในวันเดียวกัน หรือกันบางแถวไว้ให้บัญชีที่ปิดแล้ว
+        # อย่าใช้ตัวนับที่เหลือเพียงบางส่วนสรุปว่าผลต่างเป็นศูนย์
+        has_delta = any(r.delta for r in values)
+        if not has_delta and (len(values) != shared_counts[slot, day] or not _observed_zero(values, day)):
+            continue
         first = values[0]
         deltas = {r.field: float(r.delta) for r in values}
-        state = cache_store.load(slot, day) or {}
-        charge = recorded_shared_meter_charge(state, values, day)
-        with _open(commit=False) as conn:
-            charge = resolve(conn, values, day, charge, state)
-        if charge is not None:
-            add_recorded(slot, day, deltas, (f"serial:{first.serial}", first.metadata["printer_name"], first.serial), charge)
-            continue
+        # ผลต่างศูนย์ที่ยังไม่ลงบัญชีเป็นเพียงข้อมูลการอ่าน ห้ามยืนยันค่าบริการจากแคช
+        if has_delta:
+            state = cache_store.load(slot, day) or {}
+            charge = recorded_shared_meter_charge(state, values, day)
+            with _open(commit=False) as conn:
+                charge = resolve(conn, values, day, charge, state)
+            if charge is not None:
+                add_recorded(slot, day, deltas, (f"serial:{first.serial}", first.metadata["printer_name"], first.serial), charge)
+                continue
         flags = {flag for r in values for flag in r.issues}
         if not all(r.billing_safe for r in values):
             flags.add('shared_evidence_not_reconciled')

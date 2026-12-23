@@ -72,7 +72,9 @@ for (const language of ["en", "th"] as const) {
   test(language + " distinguishes no evidence from an observed zero", () => {
     for (const html of views(report(), language)) {
       assert.equal(kpis(html).length, 0);
-      assert.ok(html.includes(language === "en" ? "No readings" : "ไม่มีข้อมูลการอ่าน"));
+      // ภาพรวมอาจว่างทั้งเมื่อไม่ได้อ่านและเมื่อมีเพียงมิเตอร์ตั้งต้น
+      assert.ok(html.includes(language === "en" ? "No usage records in this period" : "ยังไม่มีรายการใช้งานในช่วงนี้"));
+      assert.doesNotMatch(html, /No readings in this period|ไม่มีข้อมูลการอ่านในช่วงนี้/);
     }
     for (const html of views(report(sample(0, 0, 0)), language)) {
       assert.equal(kpis(html).at(-1), "0.00");
