@@ -81,3 +81,35 @@ def test_existing_or_incomplete_roster_never_invents_first_three(tmp_path, monke
         assert new["latest_total"] == 3 and new["usage"] == 0
         if fault != "preexisting":
             assert not new["usage_available"] and new["needs_review"]
+
+
+@pytest.mark.parametrize("missing", ["auth_state", "warnings"])
+def test_older_history_retains_meter_but_cannot_prove_new_opening(tmp_path, monkeypatch, missing):
+    import hashlib
+    import json
+    import sqlite3
+
+    from services.roaming_report import _history
+    from services.web_observations import _json
+
+    source, _ = _first_print(tmp_path, monkeypatch, "user")
+    # ปรับเฉพาะเหตุการณ์จำลองในหน่วยความจำ ไม่แตะไฟล์ของฝั่งส่งหรือรับ
+    with closing(sqlite3.connect(":memory:")) as db:
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
+            src.backup(db)
+        epoch = json.loads(db.execute("SELECT document_json FROM slot_meter_epochs").fetchone()[0])
+        assert ("user", "2") in _history(db, epoch).new_starts
+        event = json.loads(db.execute(
+            "SELECT document_json FROM web_observations ORDER BY julianday(observed_at) DESC LIMIT 1"
+        ).fetchone()[0])
+        old = event["id"]
+        assert old != epoch["document"]["baseline_event"]["id"]
+        payload = event["payload"]
+        del payload["reading"][missing]
+        event["id"] = hashlib.sha256(_json(payload).encode()).hexdigest()
+        db.execute("UPDATE slot_meter_assignments SET event_id=? WHERE event_id=?", (event["id"], old))
+        db.execute("UPDATE web_observations SET event_id=?, document_json=? WHERE event_id=?",
+                   (event["id"], _json(event), old))
+        proof = _history(db, epoch)
+        assert not proof.new_starts
+        assert max(proof.points["counter.total.total", "", ""].values()) == 103

@@ -153,10 +153,12 @@ def _history(conn, epoch, *, calendar_only=False):
         at = datetime.fromisoformat(stamp)
         if at.tzinfo is None or at < datetime.fromisoformat(anchor["observed_at"]):
             return None
-        if at in observed or p["reading"]["auth_state"] != "admin" or p["reading"]["warnings"]:
+        # รอบเก่าที่ไม่มีสถานะยังใช้ตรวจมิเตอร์ได้ แต่ยืนยันยอดตั้งต้นผู้ใช้ใหม่ไม่ได้
+        reading = p["reading"]
+        if at in observed or reading.get("auth_state") != "admin" or reading.get("warnings") != []:
             incomplete.add(at)
         observed.add(at)
-        for c in p["reading"]["counters"]:
+        for c in reading["counters"]:
             k = _key(c)
             if c.get("confidence") != "verified" or at in points[k]:
                 incomplete.add(at)
