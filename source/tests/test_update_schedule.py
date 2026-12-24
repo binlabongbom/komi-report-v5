@@ -47,7 +47,10 @@ def test_five_minute_clock_and_bounded_backoff():
     assert schedule.delay() == 600000
 
 
-def test_switch_stops_timer_and_survives_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("channel,minutes", [("qa", 5), ("stable", 30)])
+def test_switch_stops_timer_and_survives_restart(tmp_path, monkeypatch, channel, minutes):
+    from services import signed_channel
+    monkeypatch.setattr(signed_channel, "BUILD_CHANNEL", channel)
     app = QApplication.instance() or QApplication([])
     window = QWidget()
     path = tmp_path / "local.db"
@@ -62,6 +65,8 @@ def test_switch_stops_timer_and_survives_restart(tmp_path, monkeypatch):
     app.processEvents()
     submit.assert_called_once_with(automatic=True)
     assert window._approved_release_timer.isActive()
+    assert checks.schedule.period == minutes * 60
+    assert f"{minutes} นาที" in panel.note.text() and "เปิดโปรแกรม" in panel.note.text()
     checks._automatic = True
     panel.automatic.click()
     assert checks.cancel_github.is_set()

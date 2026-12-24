@@ -172,7 +172,9 @@ class ReleaseChecks(QObject):
             return not (self.cancel_github.is_set() or polling.active_slots()
                         or polling.is_paused or polling.peer_history.busy)
 
-        self._ticket = prepare_update(polling, self.database_path(), installer.version, idle)
+        # รอ ACK ได้เฉพาะงานที่ตัวตรวจอัปเดตเริ่มในเธรดเบื้องหลัง ยกเลิกได้ทันทีเมื่อปิดสวิตช์
+        wait = self.cancel_github.wait if getattr(self, "_automatic", False) else None
+        self._ticket = prepare_update(polling, self.database_path(), installer.version, idle, wait=wait)
         self._checked_candidate = installer
         return self._ticket.release
 
@@ -571,8 +573,9 @@ class UpdatePanel(QWidget):
         self.cancel.setVisible(not github or self._presentation[0] in ('working', 'stopping'))
         if github:
             self.cancel.setText(tr('ยกเลิก', 'Cancel'))
-            self.note.setText(tr('เมื่อเปิดสวิตช์ ระบบตรวจทุก 5 นาที และรอให้แอปว่างก่อนติดตั้ง',
-                                 'When enabled, checks every 5 minutes and waits for the app to be idle.'))
+            minutes = self.checks.schedule.period // 60
+            self.note.setText(tr(f'ตรวจเมื่อเปิดโปรแกรมและทุก {minutes} นาทีเมื่อเปิดสวิตช์ รอให้แอปว่างก่อนติดตั้ง',
+                                 f'When enabled, checks at startup and every {minutes} minutes. Installs when idle.'))
             if getattr(sys, "frozen", False):
                 self.check.setText(tr('ตรวจอัปเดตทันที', 'Check for updates now'))
             else:

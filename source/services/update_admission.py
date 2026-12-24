@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
-from services.rolling_update import need
+from services.rolling_update import AwaitingReceipt, need
 from services.update_service import UpdateBlocked
 
 log = logging.getLogger(__name__)
@@ -80,10 +80,10 @@ class UpdateAdmission:
         own = [s for s in self.slots if holders[s] == node.member_id]
         if own:
             # ผู้ถือหน้าที่ไม่แข่งขอจองกับเครื่องสำรอง ต้องมีหลักฐานใหม่หลังส่งมอบอีกรอบ
-            node.maintenance.handoff(own, target, idle)
+            probes = node.maintenance.handoff(own, target, idle)
             log.info("Reader transfer requested", extra={"event": "update_wait",
                                                         "operation": "handoff_pending_confirmation"})
-            raise UpdateBlocked("waiting_for_reader")
+            raise AwaitingReceipt(probes)
         node.maintenance.begin(self.slots, target)
         self.guard = node.maintenance
 
@@ -111,10 +111,35 @@ class UpdateAdmission:
             self.guard.abort()
 
 
-def prepare_update(polling, path, target, idle):
+def prepare_update(polling, path, target, idle, *, wait=None):
     try:
         ticket = UpdateAdmission(polling, path)
-        ticket.reserve(target, idle)
-        return ticket
+        # รอเฉพาะเมื่อมีคำขออ่านจริงระหว่างเตรียมชุดที่ตรวจแล้ว ไม่ดึง GitHub ใหม่
+        # การเห็นแถวใหม่แค่ปลุกให้ตรวจสิทธิ์และหลักฐานซ้ำ ไม่ใช่สิทธิ์ติดตั้ง
+        deadline = monotonic() + 120
+        while True:
+            watch = wait is not None and ticket.node is not None and len(ticket.group[1]) > 1
+            if watch:
+                with closing(sqlite3.connect(ticket.path.as_uri()+"?mode=ro", uri=True, timeout=1)) as db:
+                    after = db.execute("SELECT coalesce(max(sequence),0) FROM web_observations").fetchone()[0]
+            try:
+                ticket.reserve(target, idle)
+                return ticket
+            except AwaitingReceipt as pending:
+                if not watch or not pending.probes:
+                    raise
+                while True:
+                    _require(0 < deadline - monotonic() <= 120, "handoff_receipt_timeout")
+                    _require(not wait(2), "handoff_cancelled")
+                    # แถวอาจ commit ก่อนที่ Qt จะแจ้งว่าซิงก์เสร็จ ใช้เวลาที่เหลือในรอบเดิม
+                    # จากนั้นตรวจคิว สิทธิ์และสถานะว่างทั้งหมดซ้ำก่อนสำรองฐานตามปกติ
+                    if not polling.peer_history.busy and pending.received(ticket.node, after):
+                        break
+                ticket._check_local()
+                _require(idle(), "update_not_idle")
+                for peer, scope, boot, _ in pending.probes:
+                    presence = ticket.node._probe(peer, scope)
+                    _require(presence.ready and presence.boot_id == boot and presence.scope == scope
+                             and presence.member_id == peer, "handoff_peer_changed")
     except Exception as exc:
         raise UpdateBlocked("waiting_for_reader") from exc
