@@ -181,6 +181,19 @@ test("absent account evidence is independent of the meter and differs from a mea
   assert.deepEqual(kpis(known), ["1", "0", "0", "0"]);
 });
 
+test("รายงานผู้ใช้ให้เลือกสองโหมดและเห็นรหัสทั้งสามเครื่องในแถวรวม", () => {
+  const users = ["001", "007", "015"].map((id, i) => ({
+    device_slot: i, device_identity: "serial:" + i, device_name_snapshot: "Test " + i,
+    device_serial_snapshot: String(i), subject_type: "user", subject_id: id, subject_name: "AT1",
+    report_user_key: "user:name:AT1", usage: [10, 20, 5][i], latest_total: null, needs_review: false, warnings: [],
+  }));
+  const html = renderToStaticMarkup(<CloudUsers users={users} overview={report(posted)} language="th"/>);
+  assert.deepEqual(kpis(html), ["1", "35", "35", "35"]);
+  for (const text of ["รวมตามชื่อ User", "แยกตามเครื่อง", "ID 001", "ID 007", "ID 015"]) {
+    assert.ok(html.includes(text), text);
+  }
+});
+
 test("three printers preserve priced rows and isolate unavailable cost", () => {
   const other = {...sample(3, 7, 1), device_identity:"serial:OTHER", slot:2, serial:"OTHER"};
   const [overview, printers] = views(report(posted, pending, other));

@@ -104,3 +104,19 @@ test("unknown and interval-only rows keep review and never add an amount to a me
   }
   assert.equal(buildUserRows([pending, pending])[0].intervalUsage, null);
 });
+
+test("สลับแถวตามชื่อและเครื่องจากหลักฐานเดิม รหัสแต่ละเครื่องคงเลขศูนย์นำหน้า", () => {
+  const data = ["001", "007", "015"].map((id, i) => item({
+    device_slot: i, device_identity: "serial:" + i, subject_id: id, subject_name: "AT1",
+    report_user_key: "user:name:AT1", usage: [10, 20, 5][i],
+  }));
+  const [combined] = buildUserRows(data, "name");
+  assert.equal(combined.usage, 35);
+  assert.deepEqual(combined.sources.map(s => [s.id, s.usage]), [["001", 10], ["007", 20], ["015", 5]]);
+  const separate = buildUserRows(data, "device");
+  assert.deepEqual(separate.map(row => row.usage), [20, 10, 5]);
+  assert.equal(new Set(separate.map(row => row.key)).size, 3);
+  assert.deepEqual(buildUserRows(data, "name"), [combined]);
+  const other = item({subject_name: "at1", report_user_key: "user:name:at1", usage: 1});
+  assert.deepEqual(buildUserRows([...data, other]).map(row => row.usage), [35, 1]);
+});

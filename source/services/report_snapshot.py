@@ -225,14 +225,26 @@ def _load_report_snapshot(index, selected, *, cache, subject_cache, repository, 
             # have identical inputs; reuse them without repeating aggregation.
             users_gross = users if category_costs_gross == category_costs else build_user_rows(
                 subjects, counters, category_costs=category_costs_gross, cancelled=cancelled, name_index=names)
-            return {
+            result = {
                 "users": users,
                 "users_gross": users_gross,
             }
+            if index == 1 and len(users) < len(subjects):
+                # แยกด้วยข้อมูลที่อ่านแล้วใน worker ไม่อ่าน MFP หรือโหลดฐานรอบใหม่เมื่อกดสลับ
+                separate = names.by_printer()
+                result["users_device"] = build_user_rows(
+                    subjects, counters, category_costs=category_costs, cancelled=cancelled, name_index=separate)
+                result["users_device_gross"] = (result["users_device"] if users_gross is users else
+                    build_user_rows(subjects, counters, category_costs=category_costs_gross,
+                                    cancelled=cancelled, name_index=separate))
+            return result
         models.update(read(("user_model", index), prepare_users, selected))
     if index == 1:
         models["account_print_columns"] = read("account_print_columns",
             lambda: tuple(print_columns(devices, models["users"], selected)), selected)
+        if "users_device" in models:
+            models["account_print_columns_device"] = read("account_print_columns_device",
+                lambda: tuple(print_columns(devices, models["users_device"], selected)), selected)
         def prepare_public_users():
             return build_public_user_rows(daily, devices, subjects=subjects, cancelled=cancelled)
         models["public_users"] = read("public_user_model", prepare_public_users, selected)

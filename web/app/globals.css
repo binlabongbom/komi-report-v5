@@ -69,6 +69,11 @@ html,body{font-family:"Prompt",-apple-system,BlinkMacSystemFont,"Segoe UI","Noto
 .page-actions{display:flex;justify-content:flex-end;margin-bottom:14px}
 .cloud-kpi-grid.count-6{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cloud-filter-line button:disabled{opacity:.55;cursor:not-allowed}
+.cloud-user-grouping{flex-wrap:wrap;gap:10px}
+.cloud-user-grouping [role=group]{display:inline-flex;flex-wrap:wrap;gap:4px;padding:3px;border-radius:9px;background:#e8f0f8}
+.cloud-user-grouping [role=group] button{padding:8px 12px;border:0;border-radius:6px;background:transparent;color:#21466a;font:inherit;font-weight:650;cursor:pointer}
+.cloud-user-grouping [role=group] button[aria-pressed=true]{background:#164f80;color:white}
+.cloud-user-grouping [role=group] button:focus-visible{outline:3px solid #58a6e6;outline-offset:2px}
 .empty-state{min-height:220px;display:grid;place-items:center;align-content:center;gap:16px;background:#fff;border:1px solid var(--line);border-radius:8px;color:var(--muted);text-align:center;padding:28px}
 .empty-state.compact{min-height:150px;margin-top:14px}
 .support-details{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}

@@ -950,16 +950,19 @@ def _write_user_sheet(
     )
     id_columns = max(1, max((len(group["ids"]) for group in subject_groups.values()), default=0))
     print_width = len(print_columns) if print_by_printer else int(bool(print_columns))
-    fixed_columns = 2 + id_columns + print_width
+    device_column = int(names.split_by_device)
+    fixed_columns = 2 + id_columns + device_column + print_width
     total_columns = fixed_columns + len(devices) * len(OPERATION_DEVICE_SUBHEADERS) + 2
+    grouping = _export_text("แยกตามเครื่อง", "By printer") if device_column else _export_text(
+        "รวมตามชื่อ User", "By exact user name")
     _sheet_title(
         worksheet,
         _export_text("มุมมองผู้ใช้", "Users"),
         _export_text(
-            f"ช่วงวันที่ {period_text} · หนึ่งผู้ใช้ต่อหนึ่งแถว · "
+            f"ช่วงวันที่ {period_text} · {grouping} · "
             "แยก Print/Copy เฉพาะ Counter ที่ต้นทางระบุชัดเจน และไม่ประมาณค่าที่ขาด · "
             f"{cost_note}",
-            f"Period {period_text} · One row per user · Print/copy shown for explicit source counters only · {cost_note}",
+            f"Period {period_text} · {grouping} · Print/copy shown for explicit source counters only · {cost_note}",
         ),
         total_columns,
     )
@@ -970,11 +973,14 @@ def _write_user_sheet(
     ):
         _header_cell(worksheet.cell(3, column, group_label), NAVY)
         _header_cell(worksheet.cell(4, column, detail_label), NAVY)
+    if device_column:
+        _header_cell(worksheet.cell(3, 3 + id_columns, _export_text("เครื่องพิมพ์", "Printer")), NAVY)
+        _header_cell(worksheet.cell(4, 3 + id_columns, _export_text("ต้นทาง", "Source")), NAVY)
     if print_columns:
         labels = ([source.printer for source in print_columns] if print_by_printer
                   else [_export_text("ทุกเครื่อง", "All printers")])
         for offset, label in enumerate(labels):
-            column = 3 + id_columns + offset
+            column = 3 + id_columns + device_column + offset
             _header_cell(_set_cell_value(worksheet, 3, column, label), NAVY)
             _header_cell(worksheet.cell(4, column, _export_text("Print สะสม", "Cumulative Print")), NAVY)
             sources = (print_columns[offset],) if print_by_printer else print_columns
@@ -1036,6 +1042,10 @@ def _write_user_sheet(
         ids = group["ids"]
         row: list[object] = [group["name"], subject_records[0].subject_type, *ids]
         row.extend([None] * (id_columns - len(ids)))
+        if device_column:
+            slot, identity, *_ = names.key(subject_records[0])
+            label = next((d.label for d in devices if d.key == (slot, identity)), None)
+            row.append(label or subject_records[0].device_name_snapshot or identity)
         counts = [source.by_key.get(group_key) for source in print_columns]
         if print_by_printer:
             row.extend(counts)
@@ -1126,7 +1136,9 @@ def _write_user_sheet(
         for index, source in enumerate(print_columns):
             for name, account_id, count in source.unmatched:
                 row = [name, "account", account_id] + [None] * (total_columns - 3)
-                row[2 + id_columns + index] = count
+                if device_column:
+                    row[2 + id_columns] = source.printer
+                row[2 + id_columns + device_column + index] = count
                 row[-1] = _export_text("ยังจับคู่ไม่ได้", "Unmatched")
                 _write_row(worksheet, next_row, row, currency_columns=set())
                 next_row += 1

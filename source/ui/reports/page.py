@@ -619,13 +619,14 @@ class PageHistoryV5(PageHistory):
                     self._snapshot_generation if self._staged else None,
                     cloud.current_period(), get_language(), cloud.include_waste_adjustment(),
                     getattr(cloud, '_total_unverified', False),
-                    getattr(cloud, '_user_table_mode', 'overview'), cloud._show_public_users)
+                    getattr(cloud, '_user_table_mode', 'overview'), cloud._show_public_users,
+                    cloud.user_grouping_mode())
 
         context = export_context()
         export_inputs = dict(database_path=context[0], devices=tuple(cloud._devices),
             last_sync_at=cloud._last_sync_at, language=context[4],
             include_waste_adjustment=context[5], print_by_printer=context[7] == 'printers',
-            include_public_users=cloud._show_public_users)
+            include_public_users=context[8], user_grouping=context[9])
         # Use the already loaded summary to offer dates immediately. Never read
         # the full daily/user/Raw history just to open the date selector.
         available_records = tuple(cloud._monthly_records)

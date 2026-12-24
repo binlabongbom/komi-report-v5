@@ -38,7 +38,7 @@ from services.pricing import PricingRepository
 from services.report_scope import report_slots
 from services.report_snapshot import report_last_sync
 from services.report_source_consistency import ReportSourceAmbiguity, read_with_projection_retry
-from services.report_subject_names import build_subject_name_index
+from services.report_subject_names import build_subject_name_index, printer_user_key
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
 from services.roaming_report import usage_evidence
@@ -434,6 +434,16 @@ class UserOut(ApiModel):
     gap_intervals: list[tuple[str, str, float, str]] = Field(default_factory=list)
 
 
+class UserGroupOut(ApiModel):
+    report_user_key: str
+    subject_type: str
+    subject_name: str
+    usage: float
+    usage_available: bool
+    needs_review: bool
+    sources: list[UserOut]
+
+
 class UserReportResponse(ApiModel):
     period_start: str | None
     period_end: str | None
@@ -442,7 +452,7 @@ class UserReportResponse(ApiModel):
     offset: int
     next_offset: int | None
     snapshot_token: str
-    items: list[UserOut]
+    items: list[UserOut | UserGroupOut]
 
 
 class SyncDeviceOut(ApiModel):
@@ -1178,6 +1188,27 @@ def report_history(
     return {"granularity": granularity, **_page(items, limit=limit, offset=offset)}
 
 
+def _user_view(payload, group_by):
+    # ไม่ระบุโหมดให้คงรูปแบบเดิม เก็บทุก ID ใน snapshot ก่อนจัดกลุ่มและแบ่งหน้า
+    if group_by is None:
+        return payload
+    if group_by == "device":
+        return [dict(row, report_user_key=printer_user_key(
+            row["device_slot"], row["report_device_identity"], row["subject_type"], row["subject_id"]
+        )) for row in payload]
+    groups = {}
+    for row in payload:
+        groups.setdefault(row["report_user_key"], []).append(row)
+    result = []
+    for key, sources in groups.items():
+        amount = sum(row["usage"] for row in sources if row["usage_available"])
+        result.append(dict(report_user_key=key, subject_type=sources[0]["subject_type"],
+                           subject_name=sources[0]["subject_name"], usage=amount,
+                           usage_available=amount > 0 or all(row["usage_available"] for row in sources),
+                           needs_review=any(row["needs_review"] for row in sources), sources=sources))
+    return result
+
+
 @app.get("/api/v1/reports/users", response_model=UserReportResponse)
 @app.get("/api/reports/users", response_model=UserReportResponse)
 def report_users(
@@ -1186,6 +1217,7 @@ def report_users(
     limit: int = Query(default=100, ge=1, le=MAX_PAGE_LIMIT),
     offset: int = Query(default=0, ge=0),
     snapshot_token: str | None = None,
+    group_by: Literal["name", "device"] | None = None,
 ) -> dict:
     if snapshot_token:
         requested = (period_start, period_end) if period_start and period_end else None
@@ -1194,7 +1226,7 @@ def report_users(
             "period_start": selected[0].isoformat() if selected else None,
             "period_end": selected[1].isoformat() if selected else None,
             "snapshot_token": token,
-            **_page(payload, limit=limit, offset=offset),
+            **_page(_user_view(payload, group_by), limit=limit, offset=offset),
         }
 
     def current_rows():
@@ -1262,7 +1294,7 @@ def report_users(
         "period_start": selected[0].isoformat() if selected else None,
         "period_end": selected[1].isoformat() if selected else None,
         "snapshot_token": token,
-        **_page(payload, limit=limit, offset=offset),
+        **_page(_user_view(payload, group_by), limit=limit, offset=offset),
     }
 
 

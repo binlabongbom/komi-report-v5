@@ -1,6 +1,7 @@
 """Resolve display names from the selected report evidence, without database reads."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from datetime import date
 
 from komi_snmp_profiler.subject_identity import prefer_subject_name, subject_name_is_placeholder
@@ -16,6 +17,11 @@ def reported_subject_id(value):
 
 def reported_subject_ids(values):
     return tuple(sorted({sid for value in values if (sid := reported_subject_id(value)) is not None}))
+
+
+def printer_user_key(slot, identity, kind, subject_id):
+    # ไม่แปลงรหัสเป็นจำนวนเต็ม เช่น 001 กับ 1 อาจเป็นคนละบัญชี
+    return json.dumps(["source", kind, slot, identity, subject_id], ensure_ascii=False, separators=(",", ":"))
 
 
 def subject_device_identity(record):
@@ -48,10 +54,7 @@ def _keep_name(names, key, name, rank):
     name = str(name or "").strip()
     previous = names.get(key)
     if previous is None:
-        # เครื่องอาจส่งชื่อเลขที่มีศูนย์นำหน้า แสดงตามชื่อเดิมโดยไม่ใช้เป็นหลักฐานรวมข้ามเครื่อง
-        padded = (name.isdecimal() and subject_id.isdecimal() and len(name) > len(subject_id)
-                  and subject_name_is_placeholder(subject_id, name))
-        names[key] = (name if padded else prefer_subject_name(subject_id, "", name), rank)
+        names[key] = (prefer_subject_name(subject_id, "", name), rank)
         return
     current, current_rank = previous
     if name == current:
@@ -71,6 +74,11 @@ class SubjectNameIndex:
     names: dict
     slot_identities: dict
     pending: frozenset = frozenset()
+    split_by_device: bool = False
+
+    def by_printer(self):
+        """ใช้หลักฐานชื่อชุดเดิม เปลี่ยนเฉพาะวิธีแบ่งแถวในรายงาน"""
+        return replace(self, split_by_device=True)
 
     def compatible_device_evidence(self, evidence):
         """Fill missing physical device-day keys from unambiguous legacy keys.
@@ -117,11 +125,14 @@ class SubjectNameIndex:
                 return cached
         slot, identity, kind, subject_id = key
         name = self._name(record, key)
-        if key in self.pending:
+        if self.split_by_device:
+            group = printer_user_key(*key)
+        elif key in self.pending:
             # ชื่อที่ยังต้องตรวจไม่ใช้จับคู่ข้ามบัญชีหรือข้ามเครื่อง แม้สะกดเหมือนกัน
             group = f"pending:{key!r}"
         elif not subject_name_is_placeholder(subject_id, name):
-            group = f"{kind}:name:{name.casefold()}"
+            # รวมเฉพาะตัวสะกดตรงกัน ชื่อ AT1 และ at1 แยกกันตามหน้าตั้งค่าของเครื่อง
+            group = f"{kind}:name:{name}"
         else:
             group = f"{kind}:slot:{slot}:device:{identity}:id:{subject_id}"
         result = group, name
@@ -140,6 +151,7 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     """
     names, identities, physical = {}, {}, {}
     pending = set()
+    window_names = {}
     for source_rank, records in ((1, subjects), (0, raw_records)):
         previous_witness = None
         for index, record in enumerate(records):
@@ -158,6 +170,14 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
                 pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()
             observed = _name_observation(record)
+            # คงศูนย์นำหน้าเฉพาะชื่อเลขที่พบในหลักฐานของช่วงเดียวกัน
+            # รหัสสำรองที่เติมศูนย์เองไม่ยืนยันชื่อ และไม่ใช้รวมข้ามเครื่อง
+            if name.isdecimal() and key in pending:
+                windows = getattr(record, "account_windows", ()) or (getattr(record, "account_window", None),)
+                rank = (str(observed)[:10], source_rank)
+                if any(getattr(w, "name", None) == name for w in windows):
+                    if key not in window_names or rank >= window_names[key][1]:
+                        window_names[key] = (name, rank)
             # Native dates and strings compare exactly as their day text does.
             # Equal datetime instants can carry different local calendar dates;
             # normalize other representations before considering a duplicate.
@@ -180,4 +200,11 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
         if key in pending:
             isolated.add(target)
         _keep_name(resolved, target, name, rank)
+    for key, (name, rank) in window_names.items():
+        slot, identity, kind, subject_id = key
+        if identity == f"slot:{slot}":
+            identity = slot_identities.get(slot, identity)
+        target = slot, identity, kind, subject_id
+        if rank >= resolved[target][1]:
+            resolved[target] = name, rank
     return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities, frozenset(isolated))

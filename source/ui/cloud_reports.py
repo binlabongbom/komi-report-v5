@@ -13,6 +13,7 @@ from PyQt6.QtCore import QDate, QEvent, QPointF, QSignalBlocker, Qt, QTimer, pyq
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -430,6 +431,7 @@ class CloudReportsWidget(QWidget):
         self._user_rows: list[dict] = []
         self._public_user_rows: tuple = ()
         self._show_public_users = False
+        self._user_grouping = "name"
         self._printer_rows: list[dict] = []
         self._usage_selected_slots: set[int] = set()
         self.usage_device_filters: dict[int, VisibleCheckBox] = {}
@@ -795,6 +797,7 @@ class CloudReportsWidget(QWidget):
                 if item is not None and item.data(Qt.ItemDataRole.UserRole) == row['key']:
                     self._annotate_user_quantity(item, row)
             self.user_visual_button.setText(tr('กราฟ · ทดลอง', 'Chart · Pilot'))
+            self._localize_user_grouping()
             if hasattr(self, 'user_visualization'):
                 self.user_visualization.apply_language()
         if hasattr(self, "legacy_latest"):
@@ -812,7 +815,9 @@ class CloudReportsWidget(QWidget):
         column_labels = list(getattr(table, 'leading_labels', ()))
         combined = bool(table._printer_groups and table._printer_groups[0][0] == "all")
         for index, label in enumerate(column_labels[1:], 2):
-            if combined:
+            if index == 2 and getattr(table, "_has_source_column", False):
+                localized = tr("เครื่องพิมพ์", "Printer")
+            elif combined:
                 localized = TOTAL_CUMULATIVE_PRINT
             else:
                 printer = label.rsplit("\n", 1)[0]
@@ -1130,8 +1135,10 @@ class CloudReportsWidget(QWidget):
         table_layout.setAlignment(Qt.AlignmentFlag(0))
         heading = table_layout.itemAt(0).layout()
         title = heading.takeAt(0).widget()
+        # ชื่อแท็บบอกอยู่แล้วว่าเป็นรายงานผู้ใช้ ใช้ช่องนี้เลือกวิธีรวมแถว
+        title.hide()
         title_row = QHBoxLayout()
-        title_row.addWidget(title)
+        title_row.setSpacing(6)
         title_row.addStretch()
         self.user_recovery_button = QPushButton("ดูสถานะการอ่าน")
         self.user_recovery_button.setObjectName("cloud_reset")
@@ -1143,6 +1150,14 @@ class CloudReportsWidget(QWidget):
         self.public_user_checkbox.toggled.connect(self._set_public_users_visible)
         self._update_public_user_checkbox()
         title_row.addWidget(self.public_user_checkbox)
+        self.user_grouping = QComboBox()
+        self.user_grouping.setProperty("i18n_data", True)
+        self.user_grouping.addItem("", "name")
+        self.user_grouping.addItem("", "device")
+        self._localize_user_grouping()
+        self.user_grouping.setCurrentIndex(self.user_grouping.findData(self._user_grouping))
+        self.user_grouping.currentIndexChanged.connect(self._change_user_grouping)
+        title_row.insertWidget(0, self.user_grouping)
         self.user_overview_button = QPushButton(tr('ภาพรวม', 'Overview'))
         self.user_printers_button = QPushButton(tr('รายเครื่อง', 'By printer'))
         self._user_table_mode = 'overview'
@@ -1179,6 +1194,22 @@ class CloudReportsWidget(QWidget):
         table_layout.addWidget(self.users_table, 1)
         layout.addWidget(table_panel, 1)
         return page
+
+    def _localize_user_grouping(self) -> None:
+        self.user_grouping.setAccessibleName(tr("การจัดกลุ่มผู้ใช้", "Group users"))
+        self.user_grouping.setItemText(0, tr("รวมตามชื่อ User", "By exact user name"))
+        self.user_grouping.setItemText(1, tr("แยกตามเครื่อง", "By printer and ID"))
+        self.user_grouping.setToolTip(tr("รวมชื่อที่สะกดตรงกัน หรือแยกหนึ่งแถวต่อเครื่องและรหัส",
+                                        "Match exact names or show one row per printer and ID"))
+
+    def user_grouping_mode(self) -> str:
+        return self._user_grouping
+
+    def _change_user_grouping(self, _index: int) -> None:
+        self._user_grouping = self.user_grouping.currentData()
+        self._selected_user = None
+        self._build_user_rows()
+        self._render_users_table()
 
     def _set_public_users_visible(self, checked: bool) -> None:
         self._show_public_users = checked
@@ -2022,7 +2053,9 @@ class CloudReportsWidget(QWidget):
 
     def _build_user_rows(self) -> None:
         net = self.include_waste_adjustment()
-        prepared = self._prepared_models.get("users" if net else "users_gross")
+        separate = self._user_grouping == "device" and self.tabs.currentIndex() == 1
+        base = "users_device" if separate and "users_device" in self._prepared_models else "users"
+        prepared = self._prepared_models.get(base if net else base + "_gross")
         if not net and prepared is None and "users" in self._prepared_models:
             # Older prepared payloads have no gross proof. Retain observed
             # identities/pages, but do not relabel their net money as gross.
@@ -2031,8 +2064,12 @@ class CloudReportsWidget(QWidget):
                 for slot, values in row['by_slot'].items()})
                 for row in self._prepared_models["users"])
         costs = getattr(self, "_category_costs" if net else "_category_costs_gross", ())
-        self._user_rows = list(prepared if prepared is not None else build_user_rows(
-            self._subjects, self._raw_counter_records, category_costs=costs))
+        if prepared is None:
+            from services.report_subject_names import build_subject_name_index
+            names = build_subject_name_index(self._subjects, self._raw_counter_records)
+            prepared = build_user_rows(self._subjects, self._raw_counter_records, category_costs=costs,
+                                       name_index=names.by_printer() if separate else names)
+        self._user_rows = list(prepared)
         public_rows = self._prepared_models.get("public_users")
         if public_rows is None:
             # A prepared user model may arrive without its source subjects.
@@ -2294,7 +2331,11 @@ class CloudReportsWidget(QWidget):
         id_heading = ("User ID" if kinds == {"user"} else "Account ID" if kinds and kinds <= {"account", "track"}
                       else "User ID / Account ID")
         from services.report_account_print import print_columns
-        columns = self._prepared_models.get("account_print_columns")
+        by_device = self._user_grouping == "device"
+        table._has_source_column = by_device
+        columns = self._prepared_models.get("account_print_columns_device" if by_device else "account_print_columns")
+        if columns is None and by_device:
+            columns = self._prepared_models.get("account_print_columns")
         if columns is None:
             columns = print_columns(self._devices, user_rows, self._period)
         self._shows_print_total = bool(columns) and overview
@@ -2305,6 +2346,9 @@ class CloudReportsWidget(QWidget):
             id_heading = "User ID / Account ID"
         print_label = tr("Print สะสม", "Cumulative Print")
         labels = [id_heading]
+        if by_device:
+            labels.append(tr("เครื่องพิมพ์", "Printer"))
+        print_start = len(labels) + 1
         if columns:
             if overview:
                 labels.append(TOTAL_CUMULATIVE_PRINT)
@@ -2314,19 +2358,25 @@ class CloudReportsWidget(QWidget):
         self._localize_matrix_headers(table, "User / Account", include_total=True)
         if overview and columns:
             sources = [f"{col.printer} · {format_report_timestamp(col.observed_at)}" for col in columns]
-            table.groupedHeaderItem(0, 2).setToolTip("\n".join([
+            table.groupedHeaderItem(0, print_start).setToolTip("\n".join([
                 tr("รวมยอด Print สะสมของบัญชีที่จับคู่ได้จากผลอ่านด้านล่าง ดูยอดแยกเครื่องและรายการที่ยังจับคู่ไม่ได้ในมุมมองรายเครื่อง",
                    "Cumulative Print total for accounts matched in the readings below. See By printer for individual readings and unmatched entries."),
                 *sources,
             ]))
         else:
-            for index, col in enumerate(columns, start=2):
+            for index, col in enumerate(columns, start=print_start):
                 table.groupedHeaderItem(0, index).setToolTip(
                     tr("ยอดสะสมที่เครื่องรายงานเมื่อ ", "Cumulative counter observed ") + format_report_timestamp(col.observed_at))
         rows = []
         for row in user_rows:
             ids = reported_subject_ids(s[3] for s in row.get("source_accounts", ()))
             values = [row["name"], " / ".join(ids) or "—"]
+            if by_device:
+                sources = sorted({s[:2] for s in row.get("source_accounts", ())})
+                values.append(" / ".join(
+                    self._slot_label(slot, devices_by_slot) if identity == f"slot:{slot}"
+                    or identity == f"serial:{getattr(devices_by_slot.get(slot), 'serial', '')}" else identity
+                    for slot, identity in sources) or "—")
             print_counts = [col.by_key.get(row["key"]) for col in columns]
             if overview:
                 if columns:
@@ -2367,9 +2417,11 @@ class CloudReportsWidget(QWidget):
             rows.append(tuple(values))
         if not overview:
             # Keep unmatched observations tied to the printer that reported them.
-            for index, col in enumerate(columns, start=2):
+            for index, col in enumerate(columns, start=print_start):
                 for name, sid, count in col.unmatched:
                     values = [name or "—", sid or "—"] + ["—"] * (table.columnCount() - 2)
+                    if by_device:
+                        values[2] = col.printer
                     values[index] = _number(count)
                     rows.append(tuple(values))
         table.setRowCount(0)

@@ -21,13 +21,15 @@ class EmptyReportError(ValueError):
 
 def export_report_selection(target, start, end, *, database_path, devices=(), monthly_records=(),
                             last_sync_at=None, include_waste_adjustment=True,
-                            include_public_users=False, print_by_printer=False,
+                            include_public_users=False, print_by_printer=False, user_grouping="name",
                             sections=ALL_REPORT_SECTIONS, language="th", cancelled, progress):
     def step(percent, message):
         if cancelled.is_set():
             raise CancelledError()
         progress(percent, message)
 
+    if user_grouping not in {"name", "device"}:
+        raise ValueError("Unknown user report grouping")
     validate_report_period(start, end, years=EXPORT_YEARS)
     sections = validate_sections(sections)
     # Lazy import keeps openpyxl initialization off the GUI thread, too.
@@ -54,10 +56,12 @@ def export_report_selection(target, start, end, *, database_path, devices=(), mo
         selected_period = start.isoformat(), end.isoformat()
         columns = ()
         names = None
-        if 'users' in sections and any(device.serial for device in devices):
+        if 'users' in sections and (user_grouping == 'device' or any(device.serial for device in devices)):
             # The export range can differ from the preview. Match IDs and counters
             # against this exact selection, without repeating the cost allocation.
             names = build_subject_name_index(subjects, raw, checkpoint=lambda index: cooperate(cancelled, index))
+            if user_grouping == "device":
+                names = names.by_printer()
             rows = build_user_rows(subjects, (), name_index=names, cancelled=cancelled)
             columns = tuple(print_columns(devices, rows, selected_period))
         if not (daily or subjects or raw or (print_by_printer and any(col.unmatched for col in columns))):

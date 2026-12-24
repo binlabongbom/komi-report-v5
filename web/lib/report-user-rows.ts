@@ -11,9 +11,12 @@ export type UserRow = {
   review: boolean;
   gaps: Map<string, UserGap>;
   printers: Map<string, number | null>;
+  sources: {identity: string; id: string; usage: number | null}[];
 };
 
-export function buildUserRows(users: readonly UserItem[]): UserRow[] {
+export type UserGrouping = "name" | "device";
+
+export function buildUserRows(users: readonly UserItem[], grouping: UserGrouping = "name"): UserRow[] {
   const rows = new Map<string, UserRow>();
   for (const item of users) {
     const identity = item.report_device_identity || item.device_identity ||
@@ -21,9 +24,11 @@ export function buildUserRows(users: readonly UserItem[]): UserRow[] {
     // The API uses the same name resolver as Desktop/Excel, before pagination.
     // Older payloads without its key remain scoped to the original account;
     // a matching local ID alone must never combine different printers' users.
-    const key = item.report_user_key || JSON.stringify([
+    const source = JSON.stringify([
       "source", item.subject_type, item.device_slot, identity, item.subject_id,
     ]);
+    // สลับมุมมองจาก snapshot ชุดเดิม รักษารหัสตัวเลขและเครื่องต้นทางทุกแถว
+    const key = grouping === "device" || !item.report_user_key ? source : item.report_user_key;
     const row: UserRow = rows.get(key) ?? {
       key,
       name: item.subject_name.trim() || item.subject_id,
@@ -35,9 +40,11 @@ export function buildUserRows(users: readonly UserItem[]): UserRow[] {
       review: false,
       gaps: new Map<string, UserGap>(),
       printers: new Map<string, number | null>(),
+      sources: [],
     };
     // ชุดเก่ายังส่งเฉพาะ usage แถวที่รอตรวจต้องไม่กลายเป็นศูนย์ในกราฟ
     const available = item.usage_available !== false;
+    row.sources.push({identity, id: item.subject_id, usage: available ? item.usage : null});
     const before = row.printers.get(identity);
     if (available) row.usage += item.usage;
     row.usageAvailable = row.usage > 0 || (row.usageAvailable && available);

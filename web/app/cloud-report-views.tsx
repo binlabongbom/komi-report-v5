@@ -4,7 +4,7 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Device, DeviceUsage, HistoryItem, Overview, UserItem } from "./dashboard-types";
 import { type Language, tr } from "./i18n";
 import { money, num, reportCost, Sparkline, StatusBadge, WebReadWarning } from "./report-views";
-import { buildUserRows } from "../lib/report-user-rows";
+import { buildUserRows, type UserGrouping } from "../lib/report-user-rows";
 
 function activateRow(event: KeyboardEvent, action: () => void) {
   if (event.key !== "Enter" && event.key !== " ") return;
@@ -147,7 +147,8 @@ export function CloudOverview({ overview, history, users, loading, language }: {
 }
 
 export function CloudUsers({ users, overview, language }: { users: UserItem[]; overview: Overview | null; language: Language }) {
-  const rows = useMemo(() => buildUserRows(users), [users]);
+  const [grouping, setGrouping] = useState<UserGrouping>("name");
+  const rows = useMemo(() => buildUserRows(users, grouping), [users, grouping]);
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase(language === "th" ? "th-TH" : "en-US");
@@ -201,7 +202,15 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
       </span>
       <button type="button" onClick={clearSearch} disabled={!normalizedQuery}>{tr(language, "ล้างคำค้น", "Clear search")}</button>
     </section>
-    <div className="cloud-filter-line"><span>{active
+    <div className="cloud-filter-line cloud-user-grouping">
+      <div role="group" aria-label={tr(language, "การจัดกลุ่มผู้ใช้", "Group users")}>
+        {(["name", "device"] as const).map(mode => <button type="button" key={mode}
+          aria-pressed={grouping === mode} onClick={() => {setSelected(null); setGrouping(mode);}}>
+          {mode === "name" ? tr(language, "รวมตามชื่อ User", "By exact user name")
+            : tr(language, "แยกตามเครื่อง", "By printer and ID")}
+        </button>)}
+      </div>
+      <span>{active
       ? tr(language, `กำลังแสดงการกระจายของ ${active.name}`, `Showing printer distribution for ${active.name}`)
       : normalizedQuery
         ? tr(language, `กำลังแสดง ${num(filteredRows.length)} รายการที่ตรงคำค้น · เลือกแถวเพื่อดูรายคน`, `Showing ${num(filteredRows.length)} matching results · select a row for one user`)
@@ -219,7 +228,10 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
         return <tr key={row.key} className={selected === row.key ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.key} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong></td><td>{row.type === "user" ? "User" : "Account Track"}</td><td>{display}{row.gaps.size > 0 && <div className="status review">{[...row.gaps.entries()].map(([key, [start, end, pages, serial]]) => {
           const stamp = (value: string) => { const [day, clock] = value.split("T"); return day.split("-").reverse().join("/") + " " + clock.slice(0, 5); };
           return <div key={key}>{tr(language, "ยอดช่วงขาดการอ่าน", "Usage during reading gap")}: {num(pages)} {tr(language, "หน้า (ไม่รวมในยอดช่วงนี้)", "pages (excluded from range usage)")} · {stamp(start)}–{stamp(end)}{serial ? " · " + serial : ""}</div>;
-        })}</div>}</td><td>{row.latest === null ? "—" : num(row.latest)}</td><td>{[...row.printers].map(([identity]) => identityName(identity, overview)).join(", ")}</td><td><span className={`status ${row.review ? "review" : "online"}`}>{row.review ? tr(language, "ควรตรวจสอบ", "Review") : tr(language, "พร้อมใช้", "Ready")}</span></td></tr>;
+        })}</div>}</td><td>{row.latest === null ? "—" : num(row.latest)}</td><td>{row.sources.map(({identity, id, usage}, index) =>
+          <div key={index}>{identityName(identity, overview)}{id && !id.startsWith("name:") && <> · ID {id}</>}
+            {selected === row.key && <> · {usage == null ? "—" : num(usage) + tr(language, " หน้า", " pages")}</>}</div>
+        )}</td><td><span className={`status ${row.review ? "review" : "online"}`}>{row.review ? tr(language, "ควรตรวจสอบ", "Review") : tr(language, "พร้อมใช้", "Ready")}</span></td></tr>;
       }) : <tr><td colSpan={6} className="empty-cell">{normalizedQuery ? noMatch : tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")}</td></tr>}</tbody></table></div>
     </Panel>
   </div>;
