@@ -1,7 +1,7 @@
-from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
 import json
 import sqlite3
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -84,6 +84,31 @@ def test_three_new_slots_commit_evidence_epochs_prices_and_one_revision_atomical
     for slot in range(3):
         assert total(SlotEpochStore().current(slot)).epoch_usage == 0
         assert total(SlotEpochStore().current(slot)).slot_total == 2475
+
+
+def test_changed_ip_added_last_stays_in_original_slot_with_its_own_baseline():
+    original, other = device(0), device(1)
+    service = setup_service()
+    first = plan_for([original, other])
+    service.commit(preview(service, [original, other], plan=first))
+    # ยกเลิกที่อยู่เก่าแล้วเลือก IP ใหม่ท้ายตาราง ลำดับค้นพบจะเป็น Slot 2 ก่อน Slot 1
+    moved = replace(original, host="192.0.2.101")
+    selected = [other, moved]
+    plan = SetupMeterBaselines().prepare(selected, {}, set())
+    assert not plan.entries and plan.slot_epochs == first.slot_epochs
+    before = state()
+    reviewed = preview(service, selected, plan=plan)
+    assert state() == before
+    revision = service.commit(reviewed)
+    payload = SettingsHistory().export()["revisions"][revision]["payload"]
+    assert [(d["slot"], d["host"], d["serial"]) for d in payload["devices"]] == [
+        (0, moved.host, original.serial), (1, other.host, other.serial)]
+    assert state()["slot_meter_heads"] == before["slot_meter_heads"]
+    assert state()["web_observations"] == before["web_observations"]
+    WebObservationStore().record(0, reading(moved, 2478, at=datetime.now(UTC) + timedelta(seconds=1)),
+        serial=moved.serial, printer_name=moved.name, epoch_id=dict(first.slot_epochs)[0])
+    assert total(SlotEpochStore().current(0)).epoch_usage == 3
+    assert total(SlotEpochStore().current(1)).epoch_usage == 0
 
 
 def test_first_post_setup_read_counts_only_increment():

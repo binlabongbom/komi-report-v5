@@ -105,7 +105,9 @@ class SetupSettingsService:
         class EmptyPrices:
             def get_prices(self, *_args):
                 return PriceList()
-        snapshot = _setup_snapshot([device for device in devices if device.enabled], EmptyPrices(), config.get)
+        # เมื่อเปลี่ยน IP เครื่องที่เคยอยู่ Slot แรกอาจถูกค้นพบทีหลัง เรียงเฉพาะเอกสารร่วมให้ตรงกับฐานข้อมูล
+        enabled = sorted((device for device in devices if device.enabled), key=lambda device: device.slot)
+        snapshot = _setup_snapshot(enabled, EmptyPrices(), config.get)
         snapshot["organization"].pop("primary_installation_id")
         snapshot["organization"]["first_started_at"] = config.get("client_first_started_at", "")
         for device in snapshot["devices"]:
