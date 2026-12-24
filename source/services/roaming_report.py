@@ -13,6 +13,7 @@ from database import report_read_checkpoint, report_read_components
 from services.web_observations import _json
 
 DROP = "lower_counter_or_clock_conflict"
+UNREVIEWED = "counter_without_reviewed_baseline"
 SUBJECT_HOLDS = {DROP, "counter_baseline_review_required", "selected_counter_missing_on_observed_days"}
 INTERVAL_PREFIX = "พบช่วง "
 
@@ -24,6 +25,11 @@ class EpochHistory(NamedTuple):
     account_names: dict
     neighbors: dict
     user_names: dict | None = None
+    added_accounts: frozenset = frozenset()
+
+    def allowed_holds(self, key):
+        # ยอมรับคำเตือนเรื่องฐานเฉพาะตัวนับบัญชีที่ตรวจย้อนถึงรอบแรกได้
+        return SUBJECT_HOLDS | {UNREVIEWED} if key in self.added_accounts else SUBJECT_HOLDS
 
 
 def read_neighbors(observed):
@@ -34,6 +40,22 @@ def read_neighbors(observed):
 
 def _key(c):
     return (c["canonical_field"], c.get("subject_type") or "", c.get("subject_id") or "")
+
+
+def _added_accounts(epoch, points):
+    """แยกบัญชีใหม่ได้เมื่อพิสูจน์ได้ว่าทุกตัวนับที่เพิ่มมาจาก ID บัญชีใหม่เท่านั้น"""
+    base = epoch["document"]["baseline_event"]["payload"]["reading"]["counters"]
+    original = {_key(c) for c in base}
+    added = frozenset(k for k in points if k[0].startswith("counter.") and k not in original)
+    if not added:
+        return added
+    known_ids = {identity for _, kind, identity in original if kind == "account"}
+    if any(kind != "account" or not identity or identity in known_ids or not field.startswith("counter.account.")
+           for field, kind, identity in added):
+        return frozenset()
+    from services.slot_meter_continuity import validate_epoch
+    validate_epoch(epoch)
+    return added
 
 
 def history(conn, epoch, *, calendar_only=False):
@@ -117,7 +139,8 @@ def _history(conn, epoch, *, calendar_only=False):
         times = timestamps[k] = sorted(values)
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
-    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names)
+    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
+                        _added_accounts(epoch, points))
 
 
 @dataclass(frozen=True)
@@ -223,7 +246,9 @@ def account_windows(proof, key, zone, *, day_names=None):
         skipped = previous is not None and before != previous
         if new_day:
             day_start = index
-            gap = before is not None and before.astimezone(zone).date() == day
+            # อ่าน ID ใหม่ครั้งแรกยังไม่มียอดเปิด แม้ตรงกับการอ่านรอบแรกของวัน
+            gap = ((previous is None and key in proof.added_accounts)
+                   or (before is not None and before.astimezone(zone).date() == day))
             # ปัญหาของวันก่อนยังต้องเตือน แต่ไม่ตัดช่วงที่อ่านครบภายในวันใหม่
             boundary = changed or skipped
             ambiguous = not name or day_names.get((key[2], day)) != name
@@ -298,7 +323,7 @@ def accepts_local(witness, proof, epoch, key, first, last, opening, closing, del
     if not (start <= first <= last <= stop and start in points and points.get(stop) == witness.closing):
         return False
     dropped = key in proof.drops
-    if witness.issues and (not key[1] or not set(witness.issues) <= SUBJECT_HOLDS):
+    if witness.issues and (not key[1] or not set(witness.issues) <= proof.allowed_holds(key)):
         return False
     if dropped or held:
         if not (key[1] and dropped and DROP in witness.issues):

@@ -153,14 +153,21 @@ class _CalendarProof:
         """ต้นวันมีเฉพาะมิเตอร์รวม ใช้เฉพาะช่วงบัญชีที่มีชื่อตรงกันต่อเนื่องจนจบวัน"""
         values = self.proof.points[key]
         window = witness.account_window
-        if (key[1] != "account" or not name or key in self.proof.drops
+        if (key[1] != "account" or key in self.proof.drops
                 or "selected_counter_missing_on_observed_days" not in witness.issues
-                or not window or window.name != name or not window.reportable or window.preserve_allocation):
+                or not window or window.preserve_allocation):
             raise ReportSourceAmbiguity()
         index = next((i for i, at in enumerate(times) if at in values), len(times))
         observed = times[index:]
-        if (len(observed) < 2 or any(at not in values for at in observed)
-                or any((key[2], at) in self.proof.account_names for at in times[:index])
+        if (not observed or any(at not in values for at in observed)
+                or any((key[2], at) in self.proof.account_names for at in times[:index])):
+            raise ReportSourceAmbiguity()
+        # รอบแรกของบัญชีใหม่ที่ส่งมาเฉพาะ ID พิสูจน์ได้เพียงค่าดิบ
+        # ให้ตรวจเวลาและจำนวนตัวอย่างต่อ แต่คงสถานะรอตรวจ ไม่ตั้งยอดเปิดเป็นศูนย์
+        if (key in self.proof.added_accounts and observed[0] == self.proof.timestamps[key][0]
+                and self._id_only_day(key, name, observed, window)):
+            return observed
+        if (len(observed) < 2 or not name or window.name != name or not window.reportable
                 or not self._same_name(key, name, observed)
                 or window.increase != values[observed[-1]] - values[observed[0]]):
             raise ReportSourceAmbiguity()
@@ -169,7 +176,8 @@ class _CalendarProof:
     def _day_delta(self, key, start, first, low, high, name, *, id_only):
         """ตรวจส่วนเพิ่มที่จุดแรกกับจุดสุดท้ายของวันกลุ่มก่อนหน้าเท่านั้น"""
         before = self.proof.neighbors[start][0]
-        if before is None or key in self.proof.drops:
+        if (before is None or key in self.proof.drops
+                or (key in self.proof.added_accounts and first == self.proof.timestamps[key][0])):
             return high - low
         previous = self.proof.points[key].get(before)
         if previous == low:
@@ -197,7 +205,7 @@ class _CalendarProof:
     def reconcile_day(self, slot, row, first, last, shared, start, end):
         from bisect import bisect_left
 
-        from services.roaming_report import DROP, SUBJECT_HOLDS, verified_named_segments
+        from services.roaming_report import DROP, verified_named_segments
 
         (day, field, kind, identity, opening, closing, delta, _, _, resets,
          review, incomplete, resolutions, samples, name) = row
@@ -322,7 +330,7 @@ class _CalendarProof:
                     raise ReportSourceAmbiguity()
             elif kind:
                 if (kind != "account" or not identity or (not comparison_name and not id_only)
-                        or other_issues - SUBJECT_HOLDS
+                        or other_issues - self.proof.allowed_holds(key)
                         or (not id_only and partial is None and not self._same_name(key, comparison_name, times))):
                     raise ReportSourceAmbiguity()
                 # คงคำเตือนเดิมของบัญชีไว้ ห้ามสรุปว่าได้รับการตรวจแล้ว
@@ -473,8 +481,22 @@ def require_comparable_report_sources(slots, start=None, end=None):
                         ):
                             replacements[(slot, *k)] = w
                             continue
+                        # เมื่อเครื่องสำรองรับช่วงเป็นรอบแรกของวัน ค่าเปิดในเครื่องนี้อาจ
+                        # เป็นค่าจุดแรกของกลุ่ม แต่ผลต่างเริ่มที่รอบสุดท้ายของเมื่อวาน
+                        # ให้ตัวตรวจวันเทียบจำนวนตัวอย่าง เวลาและชื่อก่อนเลือกยอดกลุ่ม
+                        joined_at_open = (
+                            w.opening is not None and not w.issues and not w.account_window
+                            and not resets and json.loads(review or "null") is None
+                            and json.loads(resolutions or "[]") == [] and _stamp(w.first_at) == first
+                            and _number(opening) == w.opening > w.closing - w.delta
+                        )
+                        if joined_at_open:
+                            if calendar is None:
+                                calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
+                            joined_at_open = bool(calendar.local_times and calendar.local_times[0] == first)
                         if (w.opening is not None and not resets
-                                and (split_day or _number(opening) < w.opening or _PERIOD_HOLDS.intersection(w.issues))):
+                                and (split_day or joined_at_open or _number(opening) < w.opening
+                                     or _PERIOD_HOLDS.intersection(w.issues))):
                             # รับช่วงหลังสมาชิกอื่นอ่านข้ามเที่ยงคืน แถวในแคชอาจเริ่ม
                             # หลังเส้นแบ่ง แต่ค่าเปิดยังอยู่ก่อนยอดที่เกิดในวันก่อน
                             if calendar is None:

@@ -12,7 +12,7 @@ from fractions import Fraction
 
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
-from services.roaming_report import SUBJECT_HOLDS, AccountWindow, account_day_names, account_windows
+from services.roaming_report import SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
 
@@ -163,7 +163,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
         epoch_issues = set(json.loads(raw_issues))
         from services.roaming_report import DROP, history
         proof = None
-        if report_only and (DROP in epoch_issues or kind != 'device'):
+        if report_only and (DROP in epoch_issues or UNREVIEWED in epoch_issues or kind != 'device'):
             proof = history(conn, epoch)
             if DROP in epoch_issues and proof and proof.drops and all(k[1] for k in proof.drops):
                 epoch_issues.remove(DROP)
@@ -172,8 +172,14 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
         # เมื่อมีผู้ส่งรายเดียว ให้ทั้งสองเครื่องตรวจชื่อจากเหตุการณ์ชุดเดียวกัน
         # หลักฐานนี้ไม่ปลดสถานะพักยอดของเครื่องหรือยืนยันการเรียกเก็บ
         names_proof = proof
-        if report_only and kind != 'device' and proof is None:
+        if report_only and (kind != 'device' or UNREVIEWED in epoch_issues) and proof is None:
             names_proof = history(conn, epoch, calendar_only=True)
+        # ธงในฐานเป็นของทั้งรอบการตั้งค่า รายงานแยกตามบัญชีจากข้อมูลที่ตรวจแล้ว
+        # ส่วนการยืนยันยอดเรียกเก็บยังต้องตรวจธงเดิมของทั้งรอบเสมอ
+        added_accounts = frozenset()
+        if UNREVIEWED in epoch_issues and names_proof and names_proof.added_accounts:
+            added_accounts = names_proof.added_accounts
+            epoch_issues.remove(UNREVIEWED)
         day_names = account_day_names(names_proof, zone)
         offset = int(zone.utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
@@ -211,7 +217,10 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             report_read_checkpoint()
             field, subject_type, subject_id = json.loads(key)
             by_time, details, issues = {}, {}, set(epoch_issues)
-            windows = account_windows(names_proof, (field, subject_type, subject_id), zone, day_names=day_names)
+            counter = (field, subject_type, subject_id)
+            if counter in added_accounts:
+                issues.add(UNREVIEWED)
+            windows = account_windows(names_proof, counter, zone, day_names=day_names)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]
@@ -295,7 +304,8 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 window = windows.get(day) if item else None
                 if window:
                     # อนุญาตเฉพาะช่องว่างของบัญชี อย่าผ่อนข้อจำกัดของดัชนีหรือหลักฐานอื่น
-                    if window.reportable and (not billing_safe or flags - SUBJECT_HOLDS):
+                    holds_allowed = names_proof.allowed_holds(counter) if names_proof else SUBJECT_HOLDS
+                    if window.reportable and (not billing_safe or flags - holds_allowed):
                         window = replace(window, reportable=False)
                     closing = _number(item['last']['value'])
                     remarks = remarks | {window.note}
