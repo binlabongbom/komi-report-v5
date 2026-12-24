@@ -888,7 +888,7 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
         if window is not None:
             bucket.setdefault("account_windows", []).append(window)
         # แยกชื่อเดิมตั้งแต่ครั้งแรกที่เปลี่ยนชื่อ แม้วันขาดช่วงจะตามมาภายหลัง
-        if record.subject_type == "account" and (
+        if record.subject_type in {"account", "user"} and (
             window or key in observed_by_name or record.subject_name != bucket["name"]
         ):
             if key not in observed_by_name:

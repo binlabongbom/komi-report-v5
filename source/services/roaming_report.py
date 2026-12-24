@@ -49,8 +49,9 @@ def _added_accounts(epoch, points):
     added = frozenset(k for k in points if k[0].startswith("counter.") and k not in original)
     if not added:
         return added
-    known_ids = {identity for _, kind, identity in original if kind == "account"}
-    if any(kind != "account" or not identity or identity in known_ids or not field.startswith("counter.account.")
+    known_ids = {(kind, identity) for _, kind, identity in original if kind in {"account", "user"}}
+    if any(kind not in {"account", "user"} or not identity or (kind, identity) in known_ids
+           or not field.startswith(f"counter.{kind}.")
            for field, kind, identity in added):
         return frozenset()
     from services.slot_meter_continuity import validate_epoch
@@ -170,15 +171,44 @@ def usage_evidence(record):
     return amount, available, interval or None
 
 
-def account_day_names(proof, zone):
+def account_day_names(proof, zone, kind="account"):
     # แม้รอบที่ขาดตัวนับรวมก็อาจพบชื่อบัญชีจากตัวนับย่อย
     names = {}
     if proof:
-        for (account, at), name in proof.account_names.items():
+        labels = proof.user_names if kind == "user" else proof.account_names
+        for (account, at), name in (labels or {}).items():
             key = (account, at.astimezone(zone).date())
             if names.setdefault(key, name) != name:
                 names[key] = None
     return names
+
+
+def measured_from_zero(proof, key, zone):
+    """วันที่ตัวนับเริ่มจากศูนย์จริงและมีหลักฐานต่อเนื่องจนจบรอบของวัน"""
+    _, kind, identity = key
+    if not proof or kind not in {"account", "user"} or not identity:
+        return {}
+    times = proof.timestamps.get(key)
+    if not times or proof.points[key][times[0]] != 0:
+        return {}
+    labels = proof.user_names if kind == "user" else proof.account_names
+    name = (labels or {}).get((identity, times[0]))
+    if name is None:
+        return {}
+    # ชื่อว่างใช้แสดงศูนย์ของรหัสบนเครื่องนี้ได้ แต่ยังระบุผู้ใช้ของยอดบวกไม่ได้
+    days = {}
+    previous = None
+    for at in times:
+        before, after = proof.neighbors[at]
+        value = proof.points[key][at]
+        if ((previous is not None and (before != previous or value < proof.points[key][previous]))
+                or labels.get((identity, at)) != name or (not name and value)):
+            break
+        day = at.astimezone(zone).date()
+        if after is None or day != after.astimezone(zone).date():
+            days[day] = (at, value)
+        previous = at
+    return days
 
 
 def verified_named_segments(proof, key, times):
@@ -226,22 +256,25 @@ def verified_named_segments(proof, key, times):
 
 def account_windows(proof, key, zone, *, day_names=None):
     """แยกเฉพาะวันซึ่งนำยอดจากชื่อหรือรอบก่อนหน้ามารวมไม่ได้"""
-    if not proof or key[1] != "account" or not key[2]:
+    if not proof or key[1] not in {"account", "user"} or not key[2]:
+        return {}
+    names = proof.user_names if key[1] == "user" else proof.account_names
+    if not names:
         return {}
     if day_names is None:
-        day_names = account_day_names(proof, zone)
+        day_names = account_day_names(proof, zone, key[1])
     values = proof.points.get(key, {})
     windows = {}
     previous = None
     times = proof.timestamps.get(key, ())
     for index, at in enumerate(times):
         day = at.astimezone(zone).date()
-        name = proof.account_names.get((key[2], at))
+        name = names.get((key[2], at))
         value = values[at]
         before, after = proof.neighbors[at]
         new_day = previous is None or previous.astimezone(zone).date() != day
         changed = previous is not None and (
-            not name or name != proof.account_names.get((key[2], previous)) or value < values[previous]
+            not name or name != names.get((key[2], previous)) or value < values[previous]
         )
         skipped = previous is not None and before != previous
         if new_day:
@@ -386,6 +419,7 @@ def project_record(row, replacements):
     if r is None:
         # กลุ่มบันทึกจุดช่วงเช้าในวันก่อนแล้ว ไม่ทำสำเนาไปยังวันใหม่
         return None
+    r = r.for_display()
     pending = bool(r.issues or r.account_window)
     return replace(
         row,

@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from openpyxl import load_workbook
@@ -62,15 +62,18 @@ def test_account_growth_keeps_device_and_prior_day_reports_on_both_peers(tmp_pat
         by_id = {row["subject_id"]: row for row in users}
         assert len(users) == len(by_id) == 3
         assert by_id["1"]["usage"] == 2 and by_id["1"]["usage_available"]
-        for subject, latest in (("9", 1), ("10", 0)):
-            item = by_id[subject]
-            assert item["latest_total"] == latest and item["needs_review"]
-            assert item["warnings"] and not item["usage_available"] and item["interval_usage"] is None
+        unknown = by_id["9"]
+        assert unknown["latest_total"] == 1 and unknown["needs_review"]
+        assert unknown["warnings"] and not unknown["usage_available"] and unknown["interval_usage"] is None
+        zero = by_id["10"]
+        assert zero["usage_available"] and not zero["needs_review"]
+        assert zero["latest_total"] == zero["usage"] == 0
         month, _ = peers._http(PRIOR, DAY)
         assert month["totals"]["usage"] == 4
         model = peers._desktop_users(DAY)
         assert len(model) == 3
-        assert sorted(d["latest"] for d in model if d["review"] and d["account_windows"]) == [0, 1]
+        assert [d["latest"] for d in model if d["review"] and d["account_windows"]] == [1]
+        assert [d["latest"] for d in model if not d["review"] and not d["usage"]] == [0]
         book = tmp_path / f"new-accounts-{path.stem}.xlsx"
         peers._export(book, DAY, DAY)
         with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
@@ -79,7 +82,7 @@ def test_account_growth_keeps_device_and_prior_day_reports_on_both_peers(tmp_pat
             accounts = list(wb.worksheets[1].iter_rows(min_row=5, values_only=True))
             assert len(accounts) == 3
             assert [r[-2] for r in accounts if r[0] == "Team"] == [2]
-            assert all(r[-2] == "รอตรวจ" for r in accounts if r[0] != "Team")
+            assert {r[-2] for r in accounts if r[0] != "Team"} == {0, "รอตรวจ"}
 
 
 @pytest.mark.parametrize("steps, expected", [((0, 1, 4), None), ((0, 1, 4, 5, 6), 2)])
@@ -103,8 +106,9 @@ def test_unidentified_account_added_during_the_day_stays_pending_across_local_mi
         require_comparable_report_sources([0], DAY, DAY)
         summary, users = peers._http(DAY)
         assert summary["totals"]["usage"] == 3
-        new = [u for u in users if u["subject_id"] in ("9", "10")]
-        assert len(new) == 2 and all(u["needs_review"] and not u["usage_available"] for u in new)
+        new = {u["subject_id"]: u for u in users}
+        assert new["9"]["needs_review"] and not new["9"]["usage_available"]
+        assert not new["10"]["needs_review"] and new["10"]["usage_available"] and new["10"]["usage"] == 0
         empty, users = peers._http(DAY + timedelta(days=1))
         assert empty["empty"] and not users
 
@@ -122,3 +126,100 @@ def test_account_growth_never_approves_unrelated_or_unproven_counters(tmp_path, 
             conn.execute("DELETE FROM shared_report_events")
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], PRIOR, DAY)
+
+
+def _roster(tmp_path, monkeypatch, kind, *, change=False, remove=False):
+    """จำลองเฉพาะยอดที่เครื่องส่งจริง ไม่ใช้ลำดับแถวเป็นรหัสผู้ใช้"""
+    original = peers._reading
+    minutes = (-900, -840, 480, 540, 600, 660)
+    steps = (0, 0, 1, 1, 1, 2) if change else (0, 0, 0, 0, 1, 1)
+    start = datetime.combine(DAY, time.min, peers.THAI)
+
+    def reading(at, *, total, account, name):
+        i = minutes.index(int((at - start).total_seconds() // 60))
+        sample = original(at, total=total, account=0, name=name)
+        counters = list(sample.counters[:-1])
+        size = 50 if i >= 2 and not (change and i == 3) and not (remove and i >= 4) else 10
+        for n in range(1, size + 1):
+            label, value = f"Group {n}", 0
+            if n == 11:
+                value = int(i in (2, 5)) if change else int(i >= 4)
+                if change and i > 3:
+                    label = "Replacement"
+            elif n == 13:
+                label = ""
+            elif n == 14:
+                label, value = "", 1
+            counters.append(replace(sample.counters[-1], canonical_field=f"counter.{kind}.total.total",
+                                    subject_type=kind, subject_id=str(n), subject_name=label, count=value))
+            if n == 11:
+                # เอกสารที่มีเพียงยอดรวมยังยืนยันชนิดกระดาษไม่ได้ ให้ข้อมูลพิมพ์จริงครบชุด
+                user = counters[-1]
+                for task in ("print", "copy"):
+                    for field in ("total", "full_color", "full_color_large", "bw", "bw_large"):
+                        count = value if task == "print" and field in ("total", "full_color") else 0
+                        counters.append(replace(user, canonical_field=f"counter.{kind}.{task}.{field}", count=count))
+        return replace(sample, counters=tuple(counters))
+
+    monkeypatch.setattr(peers, "_reading", reading)
+    return peers._pair(tmp_path, day=DAY, group=peers.THAI, readers="AABABA", minutes=minutes, steps=steps)
+
+
+@pytest.mark.parametrize("kind", ["account", "user"])
+def test_ten_to_fifty_zero_and_first_print_survive_replayed_events(tmp_path, monkeypatch, kind):
+    for path in _roster(tmp_path, monkeypatch, kind):
+        database.set_db_path(path)
+        summary, users = peers._http(DAY)
+        assert summary["totals"]["usage"] == 1
+        ids = {row["subject_id"]: row for row in users}
+        assert len(users) == len(ids) == 50
+        for n in ("1", "12", "13", "50"):
+            assert ids[n]["usage_available"] and not ids[n]["needs_review"], n
+            assert ids[n]["usage"] == ids[n]["latest_total"] == 0
+        assert ids["11"]["usage_available"] and ids["11"]["usage"] == ids["11"]["latest_total"] == 1
+        assert not ids["11"]["needs_review"]
+        assert ids["14"]["latest_total"] == 1 and not ids["14"]["usage_available"] and ids["14"]["needs_review"]
+        assert sum(row["usage"] for row in users) == 1
+        models = {next(iter(r["source_accounts"]))[-1]: r for r in peers._desktop_users(DAY)}
+        assert len(models) == 50
+        for n in ("11", "12", "13"):
+            assert models[n]["usage"] == ids[n]["usage"] and not models[n]["review"]
+        assert models["14"]["review"] and models["14"]["account_windows"]
+        book = tmp_path / f"roster-{kind}-{path.stem}.xlsx"
+        peers._export(book, DAY, DAY)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            rows = list(wb.worksheets[1].iter_rows(min_row=5, values_only=True))
+            assert len(rows) == 50
+            assert [row[-2:] for row in rows].count((0, "พร้อมใช้")) == 48
+            assert [row[-2:] for row in rows].count((1, "พร้อมใช้")) == 1
+            assert [row[-2:] for row in rows].count(("รอตรวจ", "ตรวจสอบ")) == 1
+
+
+@pytest.mark.parametrize("kind", ["account", "user"])
+def test_removed_and_reassigned_id_does_not_join_two_people(tmp_path, monkeypatch, kind):
+    for path in _roster(tmp_path, monkeypatch, kind, change=True):
+        database.set_db_path(path)
+        summary, users = peers._http(DAY)
+        assert summary["totals"]["usage"] == 2
+        ids = {row["subject_id"]: row for row in users}
+        assert len(ids) == len(users) == 50
+        assert ids["11"]["needs_review"] and not ids["11"]["usage_available"]
+        assert ids["11"]["latest_total"] == 1
+        assert ids["1"]["usage_available"] and not ids["1"]["needs_review"]
+        assert not ids["12"]["usage_available"] and ids["12"]["needs_review"]
+        assert sum(row["usage"] for row in users) == 0
+        previous, old = peers._http(PRIOR)
+        assert previous["totals"]["usage"] == 0 and len(old) == 10
+
+
+def test_missing_counter_after_removal_is_not_a_new_zero(tmp_path, monkeypatch):
+    for path in _roster(tmp_path, monkeypatch, "account", remove=True):
+        database.set_db_path(path)
+        summary, users = peers._http(DAY)
+        assert summary["totals"]["usage"] == 1
+        ids = {row["subject_id"]: row for row in users}
+        assert ids["12"]["latest_total"] == 0
+        assert ids["12"]["needs_review"] and not ids["12"]["usage_available"]
+        assert ids["1"]["usage_available"] and not ids["1"]["needs_review"]
+        assert ids["14"]["latest_total"] == 1 and not ids["14"]["usage_available"]
+        assert not any(row["usage"] for row in users)

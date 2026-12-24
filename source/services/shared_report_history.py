@@ -12,7 +12,9 @@ from fractions import Fraction
 
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
-from services.roaming_report import SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows
+from services.roaming_report import (
+    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, measured_from_zero,
+)
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
 
@@ -43,6 +45,14 @@ class SharedCounterDay:
     estimated: bool = False
     gaps: tuple[UsageInterval, ...] = ()
     account_window: AccountWindow | None = None
+    observed_zero_origin: bool = False
+
+    def for_display(self):
+        # ใช้หลังตรวจเทียบกับแคชเท่านั้น ไม่แก้สถานะของบัญชีในฐานหรือสมุดรายวัน
+        if not self.observed_zero_origin:
+            return self
+        notes = tuple(note for note in self.remarks if not self.account_window or note != self.account_window.note)
+        return replace(self, issues=(), account_window=None, remarks=notes)
 
 
 def _settled_device_gaps(conn, slots):
@@ -181,6 +191,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             added_accounts = names_proof.added_accounts
             epoch_issues.remove(UNREVIEWED)
         day_names = account_day_names(names_proof, zone)
+        user_day_names = account_day_names(names_proof, zone, "user")
         offset = int(zone.utcoffset(None).total_seconds())
         unindexed_days = conn.execute('''SELECT DISTINCT date(w.observed_at,?)
             FROM slot_meter_assignments a JOIN web_observations w ON w.event_id=a.event_id
@@ -220,7 +231,9 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             counter = (field, subject_type, subject_id)
             if counter in added_accounts:
                 issues.add(UNREVIEWED)
-            windows = account_windows(names_proof, counter, zone, day_names=day_names)
+            labels = user_day_names if subject_type == 'user' else day_names
+            windows = account_windows(names_proof, counter, zone, day_names=labels)
+            zero_days = measured_from_zero(names_proof, counter, zone)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]
@@ -324,6 +337,14 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                             window = _observed_account_window(
                                 proof, (field, subject_type, subject_id), item,
                                 day_names.get((subject_id, day)), note, amount)
+                # ตัวนับศูนย์ที่ MFP ส่งจริงเป็นจุดตั้งต้นสำหรับแสดงผลเท่านั้น
+                # ต้องไม่ใช้แทนช่องที่หายไป หรือข้ามการรีเซ็ต/ชื่อเปลี่ยน/การพักยอด
+                observed_zero_origin = bool(
+                    item and billing_safe and not estimated and not gaps and covered_days == {day}
+                    and flags <= {UNREVIEWED, 'selected_counter_missing_on_observed_days'}
+                    and day in zero_days and zero_days[day] == (datetime.fromisoformat(item['last']['at']), closing)
+                    and (closing > 0 or amount == 0)
+                )
                 result.append(SharedCounterDay(slot, serial, epoch_id, day, field, subject_type, subject_id,
                     metadata, _number(item['first']['value']) if item else None,
                     closing, amount,
@@ -331,7 +352,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
                     tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered_days)),
-                    billing_safe, estimated, tuple(gaps), window))
+                    billing_safe, estimated, tuple(gaps), window, observed_zero_origin))
     return tuple(result)
 
 
@@ -389,7 +410,7 @@ def raw_records(conn, slots, *, start=None, end=None, existing=()):
         device_name_snapshot=r.metadata['printer_name'], device_serial_snapshot=r.serial,
         incomplete=bool(r.issues or r.account_window), pending_review=bool(r.issues or r.account_window),
         remarks=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
-    ) for r in rows if not any((r.slot, d) in archived for d in r.covered_days)
+    ) for r in map(SharedCounterDay.for_display, rows) if not any((r.slot, d) in archived for d in r.covered_days)
         if not blocked.get((r.slot, r.serial, r.field, r.subject_type, r.subject_id), set()).intersection(r.covered_days))
 
 
@@ -421,5 +442,5 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         allocated_gap_usage=sum(float(gap.amount) for gap in r.gaps if gap.allocation_day == r.day),
         device_identity=f'serial:{r.serial}', device_name_snapshot=r.metadata['printer_name'],
         device_serial_snapshot=r.serial,
-    ) for r in rows if not any((r.slot, d) in archived for d in r.covered_days)
+    ) for r in map(SharedCounterDay.for_display, rows) if not any((r.slot, d) in archived for d in r.covered_days)
         if not blocked.get((r.slot, r.serial, r.subject_type, r.subject_id), set()).intersection(r.covered_days))
