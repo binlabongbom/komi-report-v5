@@ -31,11 +31,12 @@ from services.polling import DevicePollState, PollDecision, PollingStateMachine
 from services.raw_counter_history import RawCounterHistoryStore
 from services.reconciliation import reconcile_web_counters
 from services.runtime_snapshots import runtime_snapshots
+from services.slot_runtime import serial_issue, usable_serial
 from services.snmp_probe import SnmpTotalProbe
 from services.subject_history import SubjectDailyCacheStore
 from services.sync_schedule import schedule_policy
 from services.web_observations import WebObservationStore
-from services.web_recovery import AUTH_HOLD, WebRecovery, WebRetryDeferred, fallback_rejection
+from services.web_recovery import AUTH_HOLD, WebRecovery, WebRetryDeferred, fallback_rejection, is_web_diagnostic
 
 log = logging.getLogger(__name__)
 
@@ -350,15 +351,18 @@ class BackgroundPollingCoordinator(QObject):
         scope = collector_activation.desktop_scope
         return devices if scope is None else [device for device in devices if scope.matches(device)]
 
-    def _desktop_scope_matches(self, device) -> bool:
+    def _current_desktop_device(self, device) -> DeviceConfig | None:
         current = self.repository.get(device.slot)
         if (current is None or not current.enabled
                 or (current.host, current.serial) != (device.host, device.serial)):
-            return False
+            return None
         scope = collector_activation.desktop_scope
         if scope is None:
-            return not collector_activation.desktop_exclusive_requested
-        return scope.active() and scope.matches(device) and scope.matches(current)
+            return None if collector_activation.desktop_exclusive_requested else current
+        return current if scope.active() and scope.matches(device) and scope.matches(current) else None
+
+    def _desktop_scope_matches(self, device) -> bool:
+        return self._current_desktop_device(device) is not None
 
     def poll_now(self, slot: int | None = None, *, automatic=False, for_update=False) -> None:
         if not collector_activation.desktop_collection_permitted() or self._stopped or self.is_paused:
@@ -663,6 +667,32 @@ class BackgroundPollingCoordinator(QObject):
                                 device_slot=slot, target=day, value=f"Ledger #{ledger_id}", status="ok")
             self.device_updated.emit(slot)
 
+    def _hold_printer(self, device, reason, *, prepared=None):
+        from services.support_diagnostics import Diagnostic
+
+        if prepared is not None and prepared.job["can_read"]:
+            try:
+                self.shared_reads.fail_probe(prepared, cancelled=lambda: self._stopped or self.is_paused)
+            except (ConnectionError, TimeoutError, PermissionError):
+                # ถ้าติดต่อผู้ให้สิทธิ์ไม่ได้ ให้สิทธิ์หมดอายุตามเดิม ห้ามเริ่มงาน Web แทน
+                log.warning("Cannot return SNMP grant", extra={"event": "probe_release_failed", "device_slot": device.slot})
+        current = self._current_desktop_device(device)
+        if current is None:
+            return self._poll_result(device.slot, "poll_skipped_inactive")
+        now = self.clock()
+        previous = current.last_error or ""
+        # เก็บเหตุเดิมที่ Web ปฏิเสธการเข้าสู่ระบบไว้เป็นรายงานแรก เพื่อคงช่วงพักแม้เปิดโปรแกรมใหม่
+        web = previous.partition("\n\nKOMI Diagnostic")[0] if is_web_diagnostic(previous) else ""
+        issue = Diagnostic(reason)
+        report = issue.report(stage="SNMP / Probe", target=device.host, device=device.name,
+                              at=now.isoformat(timespec="seconds"))
+        self.repository.update_runtime(device.slot, status="checking", checked_at=now.isoformat(timespec="seconds"),
+                                       error="\n\n".join(filter(None, (web, report))))
+        record_event("snmp_error", device, at=now)
+        pipeline_log.append(stage="SNMP", action=issue.summary, device_slot=device.slot, device_name=device.name,
+                            host=device.host, target="Printer-MIB", value=report, status="warning", at=now)
+        return self._poll_result(device.slot, reason)
+
     def _snmp_round(self, device, state, now, preferred_oid):
         snmp_error = ""
         probe_result = None
@@ -689,17 +719,32 @@ class BackgroundPollingCoordinator(QObject):
             # Settings can replace or disable a slot while the network call is in flight.
             if not self._desktop_scope_matches(device):
                 return None, "", None
+            # IP เดิมอาจเป็นเครื่องใหม่ อย่าเขียน Serial หรือมิเตอร์ทับก่อนตรวจสอบและยืนยันในตัวช่วย
+            observed = usable_serial(probe.serial)
+            expected = usable_serial(device.serial)
+            if not observed:
+                return None, "snmp_serial_missing", None
+            if expected and observed.casefold() != expected.casefold():
+                return None, "snmp_serial_changed", None
             if scope is not None and str(probe.serial or "").strip().casefold() != device.serial.casefold():
                 raise ValueError("Exclusive collector could not verify the approved printer")
+            if probe.serial != (expected or observed):
+                probe = replace(probe, serial=expected or observed)
             probe_result = probe
             record_event("snmp", device, at=self.clock(), amount=probe.total)
             decision = self.machine.snmp_success(state, probe.total, now)
+            error = ""
+            if state.web_recovery and probe.serial == device.serial:
+                # Serial กลับมาตรงแล้ว ลบเฉพาะคำเตือน SNMP และคงเหตุ Web ที่ยังไม่หาย
+                error = None
+                if serial_issue(device.last_error) and is_web_diagnostic(device.last_error):
+                    error = device.last_error.partition("\n\nKOMI Diagnostic")[0]
             self.repository.update_runtime(
                 device.slot,
                 status="online",
                 checked_at=now.isoformat(timespec="seconds"),
                 total=probe.total,
-                error=None if state.web_recovery and (not probe.serial or probe.serial == device.serial) else "",
+                error=error,
                 model=probe.model,
                 serial=probe.serial,
             )
@@ -795,6 +840,9 @@ class BackgroundPollingCoordinator(QObject):
         except Exception as exc:
             from services.support_diagnostics import diagnostic_report
             if probe_result is None:
+                # หลังพบเครื่องเปลี่ยน ต้องเห็น Serial เดิมหรือผ่านการยืนยันฐานใหม่ก่อนใช้ Web อีกครั้ง
+                if issue := serial_issue(device.last_error):
+                    return None, issue, None
                 record_event("snmp_error", device, at=self.clock())
             snmp_error = diagnostic_report(exc, stage='SNMP / Probe', target=device.host, device=device.name)
             decision = self.machine.snmp_failure(state, now)
@@ -829,6 +877,7 @@ class BackgroundPollingCoordinator(QObject):
                 if manual:
                     self.last_poll.pop(device.slot, None)
                 runtime_snapshots.clear(device.slot)
+        return scope[3]
 
     def _newer_recorded_web_success(self, device, serial, epoch_id, observed_at):
         """Read bounded scope proof after restart; a slot's scalar time is insufficient.
@@ -885,9 +934,14 @@ class BackgroundPollingCoordinator(QObject):
     def _poll_device(self, device: DeviceConfig, force_web: bool) -> bool:
         # A future queued before deactivation may start after pause() raced
         # with ThreadPoolExecutor. Do not let it issue its first SNMP/Web read.
-        if self.is_paused or not self._desktop_scope_matches(device):
+        # งานที่ค้างในคิวอาจถูกสร้างก่อนรอบที่พบ Serial ผิด ต้องใช้สถานะล่าสุดใน Slot นี้
+        current = None if self.is_paused else self._current_desktop_device(device)
+        if current is None:
             return self._poll_result(device.slot, "poll_skipped_inactive")
-        self._align_poll_scope(device, manual=force_web)
+        device = current
+        reviewed_serial = self._align_poll_scope(device, manual=force_web)
+        if reviewed_serial and reviewed_serial != device.serial:
+            return self._hold_printer(device, "snmp_serial_changed")
         prepared = None
         if self.shared_reads is not None:
             import uuid
@@ -908,6 +962,8 @@ class BackgroundPollingCoordinator(QObject):
         else:
             decision, snmp_error, probe_result = self._snmp_round(device, state, now, preferred_oid)
             if decision is None:
+                if snmp_error:
+                    return self._hold_printer(device, snmp_error, prepared=prepared)
                 return self._poll_result(device.slot, "poll_skipped_inactive")
             if probe_result is not None and probe_result.serial and probe_result.serial != device.serial:
                 device = replace(device, serial=probe_result.serial)

@@ -98,6 +98,39 @@ def test_latest_web_success_clears_only_resolved_activity():
     assert len(events) == 1
 
 
+@pytest.mark.parametrize("language", ["th", "en"])
+@pytest.mark.parametrize("issue,code", [("snmp_serial_changed", "KOMI-SNMP-003"),
+                                        ("snmp_serial_missing", "KOMI-SNMP-004")])
+def test_printer_warning_is_visible_without_changing_the_last_valid_usage(monkeypatch, language, issue, code):
+    set_language(language)
+    private = report_error(issue, "SNMP / Probe")
+    repo = _Repository(2, ["checking", "online"])
+    device = repo.devices[0] = replace(repo.devices[0], last_error=private, last_success_at=SUCCESS)
+    monkeypatch.setattr(devices, "latest_counters", lambda slot: {})
+    page = PageImportV5(_LegacyImport(), repository=repo, cache=_Cache())
+    warning = page._device_cards[0].findChild(QLabel, "device_read_warning")
+    assert code in warning.text() and "fixture-" not in warning.toolTip()
+    assert page._device_cards[1].findChild(QLabel, "device_read_warning") is None
+    overview = PageOverviewV2(lambda: None)
+    summary = _summary()
+    summary["devices"][0].update(status="checking", last_error=private, last_success_at=SUCCESS)
+    overview._apply_summary(summary)
+    status = overview.printer_list_layout.itemAt(0).widget().status_label
+    assert ("ตรวจ Serial" if language == "th" else "Check serial") in status.text()
+    assert code in status.toolTip() and display_time(SUCCESS) in status.toolTip()
+    monkeypatch.setattr(web_api, "_devices", lambda: [device])
+    response = TestClient(web_api.app).get("/api/v1/devices")
+    assert response.status_code == 200 and "fixture-" not in response.text
+    assert response.json()["items"][0]["status_detail"] == f"SNMP / Serial [{code}]"
+    report = report_for(users=2, days=1, printers=1)
+    current = replace(report.devices[0], connection_status="checking", last_error=private)
+    widget = show_report(report.selected_records, (current,), report.period, prepared=True)
+    table = widget.printers_table
+    assert code in table.item(0, 1).toolTip()
+    assert "serial" in table.item(0, 1).text().casefold()
+    assert table.item(0, 7).text() == "16"
+
+
 @pytest.mark.parametrize("path, key", [("/api/devices", "items"), ("/api/v1/sync/status", "devices")])
 def test_api_preserves_online_and_web_success_without_raw_error(monkeypatch, path, key):
     device = affected(_Repository(1).devices[0])

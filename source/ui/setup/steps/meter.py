@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 from i18n import tr
 from komi_snmp_profiler.models import MeterReading, WebCounterValue
 from services.device_config import DeviceConfig
+from services.slot_runtime import usable_serial
 from ui.setup.appearance import style_wizard_combo
 from ui.setup.controls import WizardComboBox
 from ui.styles import setup as setup_styles
@@ -56,6 +57,9 @@ class MeterReviewDevice:
     error: str = ""
     raw_reading: MeterReading | None = None
     baseline_operation: str = ""
+    previous_serial: str = ""
+    previous_total: int | None = None
+    previous_at: str = ""
 
 
 def _device_counters(reading: MeterReading | None) -> tuple[WebCounterValue, ...]:
@@ -90,10 +94,12 @@ def _label(text: str = "") -> QLabel:
 
 
 def _read_time(reading: MeterReading | None) -> str:
-    if reading is None:
-        return "—"
+    return _bangkok_time(reading.collected_at if reading else "")
+
+
+def _bangkok_time(value: str) -> str:
     try:
-        stamp = datetime.fromisoformat(reading.collected_at.replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if stamp.utcoffset() is None:
             return "—"
         return stamp.astimezone(timezone(timedelta(hours=7))).strftime("%d/%m/%Y %H:%M:%S") + " (UTC+07:00)"
@@ -219,6 +225,7 @@ class MeterStep(QWidget):
     def _can_confirm(item: MeterReviewDevice) -> bool:
         baseline = item.raw_reading or item.reading
         return bool(item.reading and not item.error
+                    and (not item.requires_confirmation or usable_serial(item.device.serial))
                     and item.reading.host.strip().casefold() == item.device.host.strip().casefold()
                     and baseline.host.strip().casefold() == item.device.host.strip().casefold()
                     and _total(baseline) is not None)
@@ -255,7 +262,11 @@ class MeterStep(QWidget):
             else:
                 value = _total(item.raw_reading or item.reading)
                 total = "—" if value is None else f"{value:,}"
-                state = tr("ฐานใหม่", "New baseline") + f" · Total Meter {total} · "
+                if item.baseline_operation == "replacement":
+                    state = tr("เปลี่ยนเครื่อง", "Replace printer") + f" · Serial {item.previous_serial} → {item.device.serial}"
+                else:
+                    state = tr("ฐานใหม่", "New baseline")
+                state += f" · Total Meter {total} · "
                 state += (tr("ยืนยันแล้ว", "Confirmed") if item.device.slot in self.confirmed_slots
                           else tr("ยังไม่ยืนยัน", "Not confirmed"))
             lines.append(f"{prefix} · {state}")
@@ -420,15 +431,28 @@ class MeterStep(QWidget):
             f"IP {device.host} · Serial {device.serial or '—'} · Total Meter {total_text} · "
             + tr("เวลาอ่าน", "Read at") + f" {collected}"
         )
-        self.baseline_label.setText(tr(
-            "เมื่อยืนยันและบันทึก จะเริ่มนับการใช้งานจากค่านี้ · ไม่เปลี่ยนมิเตอร์จริงที่เครื่อง",
-            "After confirmation and saving, usage starts from this reading. The printer's physical meter is unchanged.",
-        ) if item.requires_confirmation else tr(
-            "ใช้ฐานเดิม · แสดงค่าเพื่อดูข้อมูล ไม่เปลี่ยนฐานมิเตอร์หรือประวัติของเครื่องนี้",
-            "Existing baseline: values are for review only; this printer's baseline and history are unchanged.",
-        ))
+        replacement = item.baseline_operation == "replacement"
+        if replacement:
+            old_total = f"{item.previous_total:,}" if item.previous_total is not None else "—"
+            note = tr(
+                "เครื่องเดิม {old} · มิเตอร์สูงสุดที่บันทึก {meter} หน้า เมื่อ {at}\n"
+                "เก็บประวัติเดิมไว้ เครื่องใหม่ {new} เริ่มนับเฉพาะหน้าที่เพิ่มจาก {base}",
+                "Previous printer {old} · Highest recorded meter {meter} pages at {at}\n"
+                "Keep the history and count only pages above {base} on the new printer {new}.",
+            ).format(old=item.previous_serial, meter=old_total, at=_bangkok_time(item.previous_at),
+                     new=usable_serial(device.serial) or "—", base=total_text)
+        elif item.requires_confirmation:
+            note = tr("เมื่อยืนยันและบันทึก จะเริ่มนับการใช้งานจากค่านี้ · ไม่เปลี่ยนมิเตอร์จริงที่เครื่อง",
+                      "After confirmation and saving, usage starts from this reading. The printer's physical meter is unchanged.")
+        else:
+            note = tr("ใช้ฐานเดิม · แสดงค่าเพื่อดูข้อมูล ไม่เปลี่ยนฐานมิเตอร์หรือประวัติของเครื่องนี้",
+                      "Existing baseline: values are for review only; this printer's baseline and history are unchanged.")
+        self.baseline_label.setText(note)
         error = item.error
-        if item.reading is None:
+        if item.requires_confirmation and not usable_serial(device.serial):
+            error = tr("ยังยืนยัน Serial ไม่ได้ · ตรวจสอบเครื่องพิมพ์อีกครั้ง",
+                       "Serial unverified · Verify this printer again.")
+        elif item.reading is None:
             error = error or tr("ยังไม่มีผลอ่าน Meter · ย้อนกลับไปตรวจสอบเครื่องพิมพ์",
                                 "No Meter reading yet. Go back and verify the printer.")
         elif (item.reading.host.strip().casefold() != device.host.strip().casefold()
@@ -441,8 +465,9 @@ class MeterStep(QWidget):
         warnings = "\n".join(item.reading.warnings) if item.reading else ""
         self.empty_label.setText("\n".join(value for value in (error, warnings) if value))
         self.empty_label.setVisible(bool(error or warnings))
-        self.confirmation.setText(tr("ยืนยันมิเตอร์เริ่มต้นของ Slot", "Confirm initial meter for Slot")
-                                  + f" {device.slot + 1}")
+        caption = (tr("ยืนยันเปลี่ยนเครื่องและใช้ฐานใหม่ใน Slot", "Confirm replacement and new baseline in Slot")
+                   if replacement else tr("ยืนยันมิเตอร์เริ่มต้นของ Slot", "Confirm initial meter for Slot"))
+        self.confirmation.setText(f"{caption} {device.slot + 1}")
         self.confirmation.setAccessibleName(self.confirmation.text())
         self.confirmation.blockSignals(True)
         self.confirmation.setChecked(device.slot in self._confirmed)

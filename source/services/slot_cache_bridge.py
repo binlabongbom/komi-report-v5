@@ -30,6 +30,25 @@ def _normalized_reading(event):
     return apply_parser_mapping_overrides(SharedWebRead._reading(event), event['payload']['serial'])
 
 
+def _verified_move(conn, epoch_id, slot, serial, reading, stamp, normalized):
+    """ยอมรับ IP ใหม่เฉพาะผลที่บันทึกให้ Serial และฐานเดิมในรอบนี้แล้ว"""
+    from services.shared_web_read import SharedWebRead
+
+    rows = conn.execute('''SELECT w.event_id FROM web_observations w
+        JOIN slot_meter_assignments a ON a.event_id=w.event_id
+        WHERE w.device_slot=? AND w.device_serial=? AND a.epoch_id=?
+          AND julianday(w.observed_at)=julianday(?) ORDER BY w.sequence DESC''',
+        (slot, serial, epoch_id, stamp.isoformat()))
+    for (key,) in rows:
+        event = SlotEpochStore()._event(conn, key)
+        if _at(event['payload']['observed_at']) != stamp:
+            continue
+        saved = _normalized_reading(event) if normalized else SharedWebRead._reading(event)
+        if saved == reading:
+            return True
+    return False
+
+
 def approved_baseline(conn, slot, reading, stamp, *, normalized=False):
     head = SlotEpochStore._head(conn, slot)
     if not head:
@@ -44,9 +63,12 @@ def approved_baseline(conn, slot, reading, stamp, *, normalized=False):
         schema = _normalized_reading(doc['baseline_event']).schema_version
     device = conn.execute('SELECT serial,host,enabled FROM devices WHERE slot=?', (slot,)).fetchone()
     issues = conn.execute('SELECT issues_json FROM slot_meter_epoch_state WHERE epoch_id=?', (head,)).fetchone()
-    if (device != (p['serial'], reading.host, 1) or p['reading']['host'] != reading.host
+    if (device != (p['serial'], reading.host, 1)
             or reading.schema_version != schema or not issues or json.loads(issues[0])
             or stamp < _at(p['observed_at'])):
+        return None
+    if p['reading']['host'] != reading.host and not _verified_move(
+            conn, head, slot, p['serial'], reading, stamp, normalized):
         return None
     return epoch
 
@@ -67,7 +89,7 @@ def _initial_day_event(conn, epoch, stamp):
             else epoch['document']['baseline_event'])
 
 
-def _fresh_initial_state(state, payload):
+def _fresh_initial_state(state, payload, verified_host):
     """Only seed an untouched local cache, including an SNMP-only heartbeat."""
     if state.get('sample_count', 0) or any(state.get(key) for key in (
         'counter_review', 'resets', 'counter_resolutions', 'device_segments',
@@ -76,8 +98,12 @@ def _fresh_initial_state(state, payload):
     )) or any(state.get('delta', {}).values()):
         return False
     identity = state.get('device_identity', {})
-    return ((not identity.get('serial') or identity['serial'] == payload['serial'])
-            and (not identity.get('host') or identity['host'] == payload['reading']['host']))
+    allowed = {payload['reading']['host']}
+    if identity.get('serial'):
+        if identity['serial'] != payload['serial']:
+            return False
+        allowed.add(verified_host)
+    return not identity.get('host') or identity['host'] in allowed
 
 
 def _initial_audit(epoch, event):
@@ -87,7 +113,7 @@ def _initial_audit(epoch, event):
 
 def _seed_initial_device(conn, epoch, slot, state, reading, stamp):
     original = epoch['document']['baseline_event']['payload']
-    if not _fresh_initial_state(state, original) or conn.execute(
+    if not _fresh_initial_state(state, original, reading.host) or conn.execute(
         'SELECT 1 FROM daily_meter_records WHERE device_slot=? LIMIT 1', (slot,)
     ).fetchone():
         return
@@ -213,7 +239,7 @@ def bridge_subject_state(slot, state, reading, stamp):
         if not epoch or state.get('slot_epoch') == epoch['id']:
             return
         if _setup_initial(epoch):
-            _seed_initial_subjects(conn, epoch, slot, state, stamp)
+            _seed_initial_subjects(conn, epoch, slot, state, stamp, reading.host)
             return
         if conn.execute('SELECT 1 FROM daily_subject_records WHERE device_slot=? AND record_date=?',
                         (slot, stamp.date().isoformat())).fetchone():
@@ -256,11 +282,11 @@ def bridge_subject_state(slot, state, reading, stamp):
     state['last_success'] = p['observed_at']
 
 
-def _seed_initial_subjects(conn, epoch, slot, state, stamp):
+def _seed_initial_subjects(conn, epoch, slot, state, stamp, verified_host):
     from services.shared_web_read import SharedWebRead
     from services.subject_history import extract_subject_totals
     original = epoch['document']['baseline_event']['payload']
-    if (not _fresh_initial_state(state, original) or state.get('subjects')
+    if (not _fresh_initial_state(state, original, verified_host) or state.get('subjects')
             or conn.execute('SELECT 1 FROM daily_subject_records WHERE device_slot=? LIMIT 1',
                             (slot,)).fetchone()):
         return

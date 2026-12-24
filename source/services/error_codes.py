@@ -31,6 +31,8 @@ ERROR_CODES = {
     'vault_unavailable': 'KOMI-AUTH-008',
     'snmp_failed': 'KOMI-SNMP-001',
     'snmp_meter_missing': 'KOMI-SNMP-002',
+    'snmp_serial_changed': 'KOMI-SNMP-003',
+    'snmp_serial_missing': 'KOMI-SNMP-004',
     'peer_authorization': 'KOMI-LAN-001',
     'peer_recovery': 'KOMI-LAN-002',
     'shared_read_expired': 'KOMI-LAN-003',

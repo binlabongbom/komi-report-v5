@@ -1,6 +1,7 @@
 """แยกผลอ่าน Web ออกจากสถานะเข้าถึงเครื่อง โดยไม่ส่งข้อความวินิจฉัยดิบให้หน้าจอ"""
 
 from services.error_codes import CODE_KEYS, ERROR_CODES
+from services.slot_runtime import serial_issue
 from services.support_diagnostics import diagnose
 from services.web_recovery import is_web_diagnostic
 
@@ -34,7 +35,19 @@ def web_warning(code: str) -> str:
     return f"{message} [{code}]"
 
 
+def serial_warning(error: str | None) -> str:
+    from i18n import tr
+
+    issue = serial_issue(error)
+    if not issue:
+        return ""
+    warning = (tr("Serial เปลี่ยน · ยืนยันเครื่องใหม่ในตั้งค่า", "Serial changed · Review replacement in Settings")
+               if issue == "snmp_serial_changed"
+               else tr("ยังยืนยัน Serial ไม่ได้ · ตรวจ IP และเครื่องพิมพ์", "Serial unverified · Check IP and printer"))
+    return f"{warning} [{ERROR_CODES[issue]}]"
+
+
 def read_tooltip(error: str | None) -> str:
     if not error or error in {"SNMP timeout", "Web read unavailable"}:
         return error or ""
-    return web_warning(web_error_code(error)) or diagnose(error).error_code
+    return serial_warning(error) or web_warning(web_error_code(error)) or diagnose(error).error_code

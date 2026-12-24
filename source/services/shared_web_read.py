@@ -95,6 +95,17 @@ class SharedWebRead:
         self._check(scope, cancelled)
         return routed
 
+    def fail_probe(self, routed, *, cancelled=lambda: False):
+        """คืนสิทธิ์ของงานนี้เมื่อ Serial ไม่ผ่าน ก่อนเริ่ม Web รวมถึงเมื่ออีกเครื่องกดอ่านทันที"""
+        self._check(routed.scope, cancelled)
+        self.router.election._authorize(routed.authority, routed.scope)
+        self.router.endpoint(routed.authority).fail(self.router.election.member_id,
+            routed.job["job_id"], routed.scope, reason="snmp")
+        with self._status_lock:
+            row = self._status.get(routed.scope.slot)
+            if row and row["job_id"] == routed.job["job_id"] and row["phase"] == "reading":
+                row["phase"] = "failed"
+
     def finish_probe(self, routed, *, request_web, cancelled=lambda: False):
         from dataclasses import replace
         self._check(routed.scope, cancelled)

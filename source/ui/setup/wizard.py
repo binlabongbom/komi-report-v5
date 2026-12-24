@@ -4,9 +4,9 @@ from __future__ import annotations
 import ipaddress
 import webbrowser
 from collections.abc import Callable
-from os import environ
 from datetime import date, datetime, timedelta
 from math import isfinite
+from os import environ
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,12 +37,12 @@ from PyQt6.QtWidgets import (
 )
 
 from config import DEFAULT_ADMIN_USERNAME, DEFAULT_BILLING_DAY, DEFAULT_WASTE_PCT, PACKAGE_VERSION
-from komi_version import BUILD_LABEL
 from database import copy_database_for_first_run, get_cfg, get_db_path, init_db, set_cfg, set_db_path
 from i18n import ENGLISH, ITEM_TRANSLATABLE_ROLE, THAI, apply_language, get_language, set_language, tr, translate_text
 from komi_snmp_profiler.connectors import TlsPolicy
 from komi_snmp_profiler.credential_store import AdminCredential, CredentialStoreError
 from komi_snmp_profiler.device_profiles import resolve_device_meter_profile
+from komi_version import BUILD_LABEL
 from runtime_config import RUNTIME_SETTINGS, save_runtime_database_path
 from services.build_edition import is_offline_edition
 from services.device_config import DeviceConfig, DeviceConfigRepository
@@ -53,9 +53,10 @@ from services.registration_data_notice import REGISTRATION_NOTICE_VERSION, regis
 from services.registration_envelope import runtime_platform
 from services.registration_errors import error_message, safe_support_code
 from services.secondary_setup import SecondaryPeerCandidate, SecondarySetupError, normalize_primary_ipv4
-from services.setup_lab_default import candidate as lab_factory_candidate
 from services.setup_connectivity import SetupConnectivityCheck, SetupConnectivityReport
+from services.setup_lab_default import candidate as lab_factory_candidate
 from services.setup_meter_baselines import SetupMeterBaselines
+from services.slot_runtime import usable_serial
 from services.support_diagnostics import with_diagnostic
 from services.v5_2_runtime_state import V52RuntimeStateRepository
 from ui.button_system import install_button_system
@@ -64,7 +65,11 @@ from ui.setup.appearance import style_wizard_combo
 from ui.setup.controls import WizardComboBox
 from ui.setup.legacy_import import LegacyHistoryImportDialog
 from ui.setup.printer_access import (
-    PrinterAccessDialog, PrinterTarget, account_rejected, factory_option, verification_passed,
+    PrinterAccessDialog,
+    PrinterTarget,
+    account_rejected,
+    factory_option,
+    verification_passed,
 )
 from ui.setup.steps.company import CompanyStep
 from ui.setup.steps.devices import DevicesStep
@@ -2513,7 +2518,7 @@ class SetupWizardV5(QDialog):
             if reading is not None and payload.get("web_ok"):
                 device = next(d for d in self._configs() if d.host == report.host)
                 try:
-                    if str(payload.get("serial") or "").strip() in {"", "—", "-"}:
+                    if not usable_serial(payload.get("serial")):
                         raise ValueError(tr(
                             "ยังยืนยัน Serial จากผลทดสอบครั้งนี้ไม่ได้ · ย้อนกลับไปตรวจสอบเครื่องพิมพ์อีกครั้ง",
                             "The current test did not confirm the printer serial. Go back and verify the printer again.",
@@ -2917,17 +2922,19 @@ class SetupWizardV5(QDialog):
             evidence = self._meter_evidence.get(device.slot)
             raw = result.get("meter_reading")
             error = result.get("meter_error", "")
-            required = requirements[device.slot].requires_confirmation
+            requirement = requirements[device.slot]
+            required = requirement.requires_confirmation
             if required:
                 try:
                     service.validate_evidence(device, evidence)
                     raw = evidence.reading
                 except (ValueError, TypeError) as exc:
-                    error = str(exc)
+                    error = error or str(exc)
             normalized = apply_parser_mapping_overrides(raw, device.serial) if raw is not None else None
             views.append(MeterReviewDevice(device=device, reading=normalized,
                 requires_confirmation=required, error=error if required else "", raw_reading=raw,
-                baseline_operation=requirements[device.slot].operation))
+                baseline_operation=requirement.operation, previous_serial=requirement.previous_serial,
+                previous_total=requirement.previous_total, previous_at=requirement.previous_at))
         self._meter_step_required = any(item.requires_confirmation for item in requirements.values())
         self.meter_step.set_devices(views)
         if self._initial_meter_consent is not None and self._initial_meter_consent != self._meter_consent_key():

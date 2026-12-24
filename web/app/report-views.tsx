@@ -11,6 +11,15 @@ export function WebReadWarning({ device, language }: {
   device: Pick<Device, "status_detail" | "last_success_at">; language: Language;
 }) {
   // แสดงเฉพาะรหัสสาธารณะจาก API ไม่แสดงข้อความผิดพลาดดิบจากเครื่องพิมพ์
+  const identity = /^SNMP \/ Serial \[(KOMI-SNMP-00[34])\]$/.exec(device.status_detail)?.[1];
+  if (identity) {
+    const message = identity === "KOMI-SNMP-003"
+      ? tr(language, "Serial เปลี่ยน · ยืนยันเครื่องใหม่ในตั้งค่า", "Serial changed · Review replacement in Settings")
+      : tr(language, "ยังยืนยัน Serial ไม่ได้ · ตรวจ IP และเครื่องพิมพ์", "Serial unverified · Check IP and printer");
+    return <div className="inline-warning">{message} [{identity}]<br/>
+      {tr(language, "อ่าน Web สำเร็จล่าสุด", "Last successful Web read")} · {formatDate(device.last_success_at, language)}
+    </div>;
+  }
   const code = /^WEB \/ Meter \[(KOMI-[A-Z]+-[0-9]{3})\]$/.exec(device.status_detail)?.[1];
   if (!code) return null;
   const warning = code === "KOMI-AUTH-002"

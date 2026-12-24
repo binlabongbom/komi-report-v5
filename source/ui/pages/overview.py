@@ -68,7 +68,7 @@ from ui.styles.tokens import (
     PAGE_OVERVIEW_MARGIN_T,
     SLOT_COLORS,
 )
-from ui.web_read_status import web_error_code, web_warning
+from ui.web_read_status import serial_warning, web_error_code, web_warning
 from widgets import btn, fmt_baht, fn, fnt, sec_title, sub_title
 
 
@@ -884,7 +884,11 @@ class PageOverviewV2(QWidget):
                 raw_state, state_labels["pending"]
             )
             error = web_error_code(device.get("last_error"))
-            if error:
+            identity = serial_warning(device.get("last_error"))
+            if identity:
+                state_text = tr("ตรวจ Serial", "Check serial")
+                state_color = pending_text
+            elif error:
                 state_text += tr(" · ตรวจ Web", " · Check Web")
                 if raw_state == "online":
                     state_color = pending_text
@@ -905,8 +909,8 @@ class PageOverviewV2(QWidget):
             status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             sync_at = device.get("last_success_at")
             snmp_at = device.get("last_snmp_read_at")
-            if error:
-                detail = web_warning(error) + "\n" + (
+            if identity or error:
+                detail = (identity or web_warning(error)) + "\n" + (
                     tr("อ่าน Web สำเร็จล่าสุด {time}", "Last successful Web read {time}").format(time=display_time(sync_at))
                     if sync_at else tr("ยังไม่มีผลอ่าน Web ที่สำเร็จ", "No successful Web read yet")
                 )

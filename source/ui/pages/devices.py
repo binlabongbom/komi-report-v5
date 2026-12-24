@@ -61,7 +61,7 @@ from ui.styles.tokens import (
     F_XS,
     SLOT_COLORS,
 )
-from ui.web_read_status import read_tooltip, web_error_code, web_warning
+from ui.web_read_status import read_tooltip, serial_warning, web_error_code, web_warning
 from widgets import btn, fnt
 
 
@@ -906,7 +906,7 @@ class PageImportV5(QWidget):
         layout.addWidget(snmp_note)
         if device.last_error or (not snapshot["manual_checked_at"] and device.connection_status != "online"):
             pending = not device.last_error and device.connection_status in {"pending", "unknown", ""}
-            warning = web_warning(web_error_code(device.last_error))
+            warning = serial_warning(device.last_error) or web_warning(web_error_code(device.last_error))
             read_warning = QLabel(
                 warning if warning else tr("รอตรวจสอบการอ่าน", "Awaiting a reading check") if pending
                 else tr(

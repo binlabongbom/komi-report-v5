@@ -175,6 +175,18 @@ REFERENCE_EN = {
         "Check the returned values against the Printer-MIB OID used by the profile.",
         "Choose the profile for this model and compare its OID mapping with a verified Web meter reading.",
     ),
+    "snmp_serial_changed": (
+        "Printer serial changed",
+        "The serial does not match the previous printer. Only this slot is paused. Previous readings are preserved.",
+        "Compare the printer serial with the one confirmed for this slot, even if the IP is unchanged.",
+        "Check the IP and serial. For a replacement open Settings > Printers & pricing > Edit, choose the same slot, verify the printer and confirm its new baseline.",
+    ),
+    "snmp_serial_missing": (
+        "Printer serial unverified",
+        "The printer did not return a usable serial. The last confirmed reading is preserved.",
+        "Check whether the Printer-MIB response contains this printer’s serial number.",
+        "Check the printer IP and serial, then verify it in Settings > Printers & pricing > Edit.",
+    ),
     "peer_authorization": (
         "LAN membership authorization unavailable",
         "The authorization for joining or connecting to the group is missing, expired or unverified.",

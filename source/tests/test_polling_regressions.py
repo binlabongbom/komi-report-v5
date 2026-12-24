@@ -118,3 +118,69 @@ def test_web_read_crossing_midnight_keeps_capture_day_and_schedule_anchor(poller
     assert cache["sample_count"] == 1 and cache["latest"]["counter.total.total"] == 123
     assert poller.states[0].last_scheduled_web_at == start
     assert poller.states[0].last_web_at == captured
+
+
+@pytest.mark.parametrize("reported", ["SECOND", "", "—", " UNKNOWN ", "N/A"])
+def test_unconfirmed_printer_at_same_ip_does_not_change_last_meter_or_other_slots(poller, reported):
+    from ui.web_read_status import read_tooltip
+
+    old = replace(poller.repository.get(0), last_total=123, model="OLD",
+                  last_success_at=(NOW - timedelta(minutes=10)).isoformat())
+    other = DeviceConfig(1, "B", "192.0.2.2", serial="OTHER")
+    poller.repository.replace_all([old, other])
+    poller.probe.read.return_value = SnmpProbeResult(50000, "NEW", reported)
+    assert not poller._poll_device(old, force_web=True)
+    saved = poller.repository.get(0)
+    assert (saved.serial, saved.model, saved.last_total, saved.last_success_at) == (
+        old.serial, old.model, old.last_total, old.last_success_at)
+    assert "Serial" in read_tooltip(saved.last_error)
+    from web_api import _device_payload
+    code = "003" if reported == "SECOND" else "004"
+    assert _device_payload(saved)["status_detail"] == f"SNMP / Serial [KOMI-SNMP-{code}]"
+    assert not poller.cache.load(0, NOW.date())
+    poller.reader.read.assert_not_called()
+
+    # เมื่อรู้ว่าเครื่องไม่ตรงแล้ว การไม่ได้คำตอบ SNMP ครั้งถัดไปไม่ใช่การยืนยันเครื่องเดิม
+    poller.probe.read.side_effect = TimeoutError("SNMP timeout")
+    poller.states.clear()
+    # งานในคิวอาจถือค่าตั้งเดิมก่อนพบปัญหา ต้องยึดคำเตือนล่าสุดของ Slot เดียวกัน
+    assert not poller._poll_device(old, force_web=True)
+    poller.reader.read.assert_not_called()
+    assert "Serial" in read_tooltip(poller.repository.get(0).last_error)
+    poller.probe.read.side_effect = None
+    poller.probe.read.return_value = SnmpProbeResult(123, "OTHERMODEL", other.serial)
+    poller.reader.read.return_value = replace(poller.reader.read.return_value, host=other.host)
+    assert poller._poll_device(other, force_web=True)
+    poller.reader.read.assert_called_once_with(other.host)
+    with database._open(commit=False) as conn:
+        assert conn.execute("SELECT device_slot,device_serial FROM web_observations").fetchall() == [(1, other.serial)]
+
+    # ต่อเครื่องเดิมกลับที่เดิม ยอมรับตัวอักษรคนละขนาดและเก็บ Serial เดิม
+    poller.probe.read.return_value = SnmpProbeResult(123, "OLD", "first")
+    poller.reader.read.return_value = replace(poller.reader.read.return_value, host=old.host)
+    assert poller._poll_device(poller.repository.get(0), force_web=True)
+    assert poller.repository.get(0).serial == old.serial and not poller.repository.get(0).last_error
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_different_serial_releases_only_the_granted_shared_job(tmp_path, poller, manual):
+    from test_shared_web_read import network
+
+    reads, stores, _, _, _ = network(tmp_path)
+    database.set_db_path(stores["A"].path)
+    worker = BackgroundPollingCoordinator(probe=poller.probe, reader=poller.reader,
+        observations=stores["A"], shared_reads=reads["A"], clock=lambda: NOW)
+    try:
+        old = worker.repository.get(0)
+        before = stores["A"].page()["events"]
+        worker.probe.read.return_value = SnmpProbeResult(50000, "USED", "DIFFERENT")
+        assert not worker._poll_device(old, force_web=manual)
+        assert worker.repository.get(0).serial == old.serial
+        assert stores["A"].page()["events"] == before
+        worker.reader.read.assert_not_called()
+        status = reads["A"].snapshot()[0]
+        assert status["phase"] == "failed"
+        following = reads["A"].prepare(0, manual=True, request_id="next-check")
+        assert following.job["granted"] and following.job["job_id"] != status["job_id"]
+    finally:
+        worker.stop(wait=True)

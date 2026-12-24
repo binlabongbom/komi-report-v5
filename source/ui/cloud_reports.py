@@ -77,7 +77,7 @@ from ui.styles.reports import (
     NAVY,
 )
 from ui.usage_table import PrinterUsageTable, UsageTable
-from ui.web_read_status import web_error_code, web_warning
+from ui.web_read_status import serial_warning, web_error_code, web_warning
 from widgets import ChevronComboBox, FrozenLeftTable, VisibleCheckBox
 
 TOTAL_CUMULATIVE_PRINT = "Total"
@@ -2485,11 +2485,18 @@ class CloudReportsWidget(QWidget):
             serial = str(getattr(device, "serial", "") or "").strip()
             current_key = f"serial:{serial}" if serial else f"slot:{row['slot']}"
             current = row["key"].casefold() == current_key.casefold() or row["key"] == f"slot:{row['slot']}"
-            warning = web_warning(web_error_code(getattr(device, "last_error", ""))) if current else ""
-            status = "ควรตรวจสอบ" if row["review"] else (
-                "Online" if str(getattr(device, "connection_status", "")).casefold() == "online" else "ค่าล่าสุด"
-            )
-            if warning:
+            last_error = getattr(device, "last_error", "") if current else ""
+            identity_warning = serial_warning(last_error)
+            warning = identity_warning or web_warning(web_error_code(last_error))
+            if not current:
+                status = tr("เครื่องเดิม · ตรวจสอบ", "Previous printer · Review") if row["review"] else tr("เครื่องเดิม", "Previous printer")
+            else:
+                status = "ควรตรวจสอบ" if row["review"] else (
+                    "Online" if str(getattr(device, "connection_status", "")).casefold() == "online" else "ค่าล่าสุด"
+                )
+            if identity_warning:
+                status += tr("\nตรวจ Serial", "\nCheck serial")
+            elif warning:
                 status += tr("\nตรวจ Web", "\nCheck Web")
             table_rows.append(
                 (
@@ -2521,7 +2528,8 @@ class CloudReportsWidget(QWidget):
                 'ไม่พบรายการยอดใช้งานของเครื่องนี้ในช่วงวันที่เลือก · — หมายถึงยังไม่มีข้อมูลสำหรับรายงาน ไม่ใช่ยอด 0',
                 'No usage entries for this printer in the selected period. — means report data is unavailable, not zero usage.')
             detail += '\n' + tr('สถานะการเชื่อมต่อล่าสุด: ', 'Latest connection status: ') + str(getattr(device, 'connection_status', '—'))
-            if warning := web_warning(web_error_code(getattr(device, "last_error", ""))):
+            last_error = getattr(device, "last_error", "")
+            if warning := serial_warning(last_error) or web_warning(web_error_code(last_error)):
                 detail += "\n" + warning
             table_rows.append((device.name, tr('ไม่มีรายการในช่วงนี้', 'No entries in this period'), *('—',) * 7))
             row_details.append((key, slot, device.name, detail))

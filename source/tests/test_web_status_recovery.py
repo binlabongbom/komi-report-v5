@@ -117,6 +117,36 @@ def test_periodic_web_due_cannot_retry_rejected_login(polling, monkeypatch, capl
     assert current.last_success_at == failed.last_success_at
 
 
+def test_serial_change_keeps_web_rejection_across_restart_and_restoring_old_printer(
+    polling, monkeypatch, caplog
+):
+    from services.slot_runtime import serial_issue
+    from web_api import _device_payload
+
+    worker, now = polling
+    exc = WebConnectionAuthenticationError("fixture-detail", diagnostic_code="auth_rejected")
+    failed, read = fail_after_success(worker, now, monkeypatch, caplog, exc)
+    probe = worker.probe.read
+    monkeypatch.setattr(worker.probe, "read", lambda host: replace(probe(host), serial="NEW", total=6000))
+    for _ in range(2):
+        now[0] += timedelta(minutes=10)
+        assert poll_result(worker, caplog) == "snmp_serial_changed"
+        current = worker.repository.get(0)
+        assert current.serial == failed.serial and current.last_total == failed.last_total
+        assert serial_issue(current.last_error) == "snmp_serial_changed"
+        assert current.last_error.count("KOMI Diagnostic v1") == 2
+        assert _device_payload(current)["status_detail"] == "SNMP / Serial [KOMI-SNMP-003]"
+        assert worker._initial_state(current).web_recovery.code == "auth_rejected"
+        worker.states.clear()
+    monkeypatch.setattr(worker.probe, "read", probe)
+    now[0] += timedelta(minutes=10)
+    poll_result(worker, caplog)
+    current = worker.repository.get(0)
+    assert current.last_error == failed.last_error
+    assert current.last_success_at == failed.last_success_at
+    read.assert_called_once()
+
+
 def test_manual_read_during_auth_cooldown_does_not_send_login(polling, monkeypatch, caplog):
     worker, now = polling
     exc = WebConnectionAuthenticationError("fixture-detail")

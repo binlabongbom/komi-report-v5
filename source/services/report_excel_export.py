@@ -26,7 +26,7 @@ from services.monthly_history import MonthlyUsage
 from services.pricing import PricingRepository, provisional_quantity_cost
 from services.raw_counter_history import RawCounterDailyRecord
 from services.report_account_print import PrintColumn
-from services.report_display import format_report_timestamp
+from services.report_display import distinct_printer_labels, format_report_timestamp
 from services.report_export_options import ALL_REPORT_SECTIONS, REPORT_SECTIONS, validate_sections
 from services.report_operation_breakdown import (
     breakdown_from_raw_records,
@@ -1283,7 +1283,9 @@ def _device_columns(
         if not any(column.slot == device.slot for column in columns.values()):
             identity = f"serial:{device.serial}" if device.serial else f"host:{device.host}"
             columns[(device.slot, identity)] = _DeviceColumn(device.slot, identity, device.name)
-    return tuple(sorted(columns.values(), key=lambda item: (item.slot, item.label.casefold(), item.identity)))
+    labels = distinct_printer_labels({key: column.label for key, column in columns.items()})
+    ordered = sorted(columns.values(), key=lambda item: (item.slot, item.label.casefold(), item.identity))
+    return tuple(_DeviceColumn(item.slot, item.identity, labels[item.key]) for item in ordered)
 
 
 def _records_by_device(records: tuple[MonthlyUsage, ...]) -> dict[tuple[int, str], tuple[MonthlyUsage, ...]]:

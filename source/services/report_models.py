@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from time import sleep
 from types import MappingProxyType
 
+from services.report_display import distinct_printer_labels
 from services.report_operation_breakdown import breakdown_from_raw_records, raw_operation_label
 from services.report_raw_identity import raw_device_key
 from services.report_subject_names import build_subject_name_index
@@ -384,4 +385,7 @@ def build_printer_rows(records, devices):
         row["gross_cost"] += _combined(record, "gross_cost")
         row["cost_available"] &= not record.provisional_days or record.provisional_cost_available
         row["review"] = row["review"] or bool(record.held_days or record.incomplete_days) or not row['cost_available']
+    labels = distinct_printer_labels({(row["slot"], key): row["name"] for key, row in grouped.items()})
+    for key, row in grouped.items():
+        row["name"] = labels[row["slot"], key]
     return freeze(sorted(grouped.values(), key=lambda item: item["total"], reverse=True))

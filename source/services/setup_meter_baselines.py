@@ -14,7 +14,8 @@ from database import get_db_path
 from komi_snmp_profiler.models import Confidence, MeterReading
 from services.reconciliation import reconcile_web_counters
 from services.slot_epoch_store import SlotEpochStore
-from services.slot_meter_continuity import counter_values, reviewed_epoch
+from services.slot_meter_continuity import counter_key, counter_values, reviewed_epoch
+from services.slot_runtime import usable_serial
 from services.web_observations import WebObservationStore, _json, validate_event
 
 MAX_READING_AGE_SECONDS = 30 * 60
@@ -36,7 +37,7 @@ def _device_key(device):
 
 
 def _validate_reading(device, reading, *, now=None):
-    if not isinstance(reading, MeterReading) or reading.host != device.host.strip() or not device.serial.strip():
+    if not isinstance(reading, MeterReading) or reading.host != device.host.strip() or not usable_serial(device.serial):
         raise ValueError(f"Slot {device.slot + 1}: ผลอ่านต้องตรงกับ IP และ Serial ของเครื่องที่เลือก")
     stamp = datetime.fromisoformat(reading.collected_at)
     if stamp.tzinfo is None:
@@ -57,6 +58,9 @@ class BaselineRequirement:
     slot: int
     operation: str
     reason: str
+    previous_serial: str = ""
+    previous_total: int | None = None
+    previous_at: str = ""
 
     @property
     def requires_confirmation(self):
@@ -123,7 +127,17 @@ class SetupMeterBaselines:
             previous = self.store._epoch(conn, head)["document"]["baseline_event"]["payload"]["serial"]
             if previous == device.serial.strip():
                 return BaselineRequirement(device.slot, "preserve", "ใช้ฐานมิเตอร์เดิม")
-            return BaselineRequirement(device.slot, "replacement", "เปลี่ยนเครื่อง: ยืนยันฐานใหม่และรักษายอดเครื่องเดิม")
+            # ใช้ยอดที่ผูกไว้กับฐานเดิมเท่านั้น เครื่องเดิมอาจถูกถอดออกไปแล้ว
+            key = counter_key({"canonical_field": "counter.total.total", "subject_type": None, "subject_id": None})
+            last = conn.execute("SELECT value_json, observed_at FROM slot_meter_maxima "
+                                "WHERE epoch_id=? AND counter_key=?", (head, key)).fetchone()
+            value = None
+            if last:
+                numerator, denominator = json.loads(last[0])
+                if denominator == 1:
+                    value = numerator
+            return BaselineRequirement(device.slot, "replacement", "เปลี่ยนเครื่องใน Slot เดิมและรักษาประวัติเดิม",
+                                       previous, value, last[1] if last else "")
         if conn.execute("SELECT 1 FROM slot_meter_epochs WHERE device_slot=? LIMIT 1", (device.slot,)).fetchone():
             raise ValueError(f"Slot {device.slot + 1}: มีฐานมิเตอร์เดิมแต่ไม่มีฐานที่ใช้งานอยู่ ไม่สร้างฐานทับประวัติ")
         if self._has_history(conn, device.slot):

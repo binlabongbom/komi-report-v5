@@ -39,6 +39,8 @@ CHECKS = {
     'vault_unavailable': 'ดูบัญชี Windows/คอมและขั้นตอนอ่านหรือเขียน Credential Vault ในรายงาน',
     'snmp_failed': 'ดู Slot, endpoint และขั้นตอน SNMP; ไม่มีคำตอบเพียงอย่างเดียวยังแยก community ผิดกับแพ็กเก็ตถูกทิ้งไม่ได้',
     'snmp_meter_missing': 'มีคำตอบ SNMP แต่ไม่มี Total Meter ตาม Printer-MIB/OID ที่โปรไฟล์ใช้',
+    'snmp_serial_changed': 'เทียบหมายเลขเครื่องจริงกับ Serial ที่ยืนยันใน Slot เดิม แม้ใช้ IP เดิม',
+    'snmp_serial_missing': 'ตรวจว่าข้อมูล Printer-MIB ระบุหมายเลขเครื่องของ Slot นี้หรือไม่',
     'peer_authorization': 'หลักฐานระบุสิทธิ์เชื่อมสมาชิก LAN ใช้ไม่ได้; ดูสมาชิกต้นทางและขั้นตอนที่แนบ',
     'peer_recovery': 'หลักฐานระบุตัวตน/กุญแจสมาชิกเดิมใช้ไม่ได้ จึงต้องใช้ขั้นตอนกู้คืนสมาชิก',
     'shared_read_expired': 'เวลาของสิทธิ์อ่านร่วมหมดลงก่อนส่งผล; ไม่ใช่ timeout ติดต่อเครื่องพิมพ์',

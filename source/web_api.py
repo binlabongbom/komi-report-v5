@@ -587,6 +587,10 @@ def _page(items: list[dict], *, limit: int, offset: int) -> dict:
 
 def _redact_status_detail(value: str, *, secrets: tuple[str, ...] = ()) -> str:
     # ส่งเฉพาะรหัสสาธารณะ ไม่ส่งหลักฐานดิบ ชื่อบัญชี หรือตำแหน่งไฟล์ไปยังเบราว์เซอร์
+    from services.error_codes import ERROR_CODES
+    from services.slot_runtime import serial_issue
+    if issue := serial_issue(value):
+        return f"SNMP / Serial [{ERROR_CODES[issue]}]"
     if code := web_error_code(value):
         return f"WEB / Meter [{code}]"
     text = str(value or "")

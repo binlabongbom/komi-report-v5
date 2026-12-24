@@ -27,6 +27,23 @@ test("SNMP online and Web failure are both visible with the earlier Web success"
   }
 });
 
+test("printer identity checks distinguish a changed serial from a missing one", () => {
+  for (const [code, th, en] of [
+    ["KOMI-SNMP-003", "Serial เปลี่ยน", "Serial changed"],
+    ["KOMI-SNMP-004", "ยังยืนยัน Serial ไม่ได้", "Serial unverified"],
+  ]) {
+    const status_detail = "SNMP / Serial [" + code + "]";
+    for (const language of ["en", "th"] as const) {
+      const html = renderToStaticMarkup(<WebReadWarning device={{...device, status_detail}} language={language}/>);
+      assert.ok(html.includes(language === "en" ? en : th));
+      assert.ok(html.includes(formatDate(device.last_success_at, language)));
+      assert.ok(!html.includes(formatDate(device.last_checked_at, language)));
+    }
+    const raw = {...device, status_detail: status_detail + " private"};
+    assert.equal(renderToStaticMarkup(<WebReadWarning device={raw} language="en"/>), "");
+  }
+});
+
 test("report retains review and scopes the Web warning to the current printer", () => {
   const usage = {held_days: 1, total: 8, color: 4, bw: 4, scan: 0, net_cost: 18};
   const overview = {
