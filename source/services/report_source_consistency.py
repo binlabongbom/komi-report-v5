@@ -173,7 +173,26 @@ class _CalendarProof:
             raise ReportSourceAmbiguity()
         return observed
 
-    def _day_delta(self, key, start, first, low, high, name, *, id_only):
+    def _verified_gap(self, slot, serial, key, before, first, amount, shared, start, end):
+        """ยอดช่วงปิดเครื่องต้องลงในช่วงขาดการอ่านเพียงครั้งเดียว ไม่ใช่ยอดวันกลับมา"""
+        prior = before.astimezone(self.zone).date()
+        current = first.astimezone(self.zone).date()
+        gap_day = current - timedelta(days=1)
+        if (self.proof.neighbors[first][0] != before or gap_day <= prior
+                or any(prior.isoformat() <= d <= current.isoformat() for d in self.frozen)):
+            return False
+        index = self._group_days(slot, gap_day, gap_day, shared, start, end)
+        rows = index.get((serial, gap_day.isoformat(), *key), ())
+        if len(rows) != 1:
+            return False
+        gap = rows[0]
+        return (gap.epoch_id == self.epoch["id"] and gap.billing_safe and not gap.estimated
+                and not gap.count and gap.opening is None and gap.closing is None
+                and not set(gap.issues) - _PERIOD_HOLDS and gap.delta == amount
+                and len(gap.covered_days) == (current - prior).days
+                and gap.covered_days[0] == prior + timedelta(days=1) and gap.covered_days[-1] == current)
+
+    def _day_delta(self, key, start, first, low, high, name, *, id_only, gap_check):
         """ตรวจส่วนเพิ่มที่จุดแรกกับจุดสุดท้ายของวันกลุ่มก่อนหน้าเท่านั้น"""
         before = self.proof.neighbors[start][0]
         if (before is None or key in self.proof.drops
@@ -183,12 +202,15 @@ class _CalendarProof:
         if previous == low:
             return high - low
         prior_day = before.astimezone(self.zone).date()
-        if (previous is None or previous > low or prior_day.isoformat() in self.frozen
-                or first.astimezone(self.zone).date() != prior_day + timedelta(days=1)):
+        if previous is None or previous > low or prior_day.isoformat() in self.frozen:
             raise ReportSourceAmbiguity()
         # ตัวเลขของรอบไร้ชื่อใช้ตรวจความต่อเนื่องได้เท่านั้น ห้ามยกเป็นยอดบัญชี
         if key[1] and not self._same_name(key, "" if id_only else name, (before, first)):
             raise ReportSourceAmbiguity()
+        if first.astimezone(self.zone).date() != prior_day + timedelta(days=1):
+            if not gap_check(before, first, low - previous):
+                raise ReportSourceAmbiguity()
+            return high - low
         return high - previous
 
     def _id_only_day(self, key, name, times, window):
@@ -252,8 +274,12 @@ class _CalendarProof:
         # ตรวจวันนั้นด้วย โดยไม่คัดลอกยอดไปยังวันเริ่มอ่านใหม่
         if points.get(first) != opening:
             earlier = previous.astimezone(self.zone).date()
-            if left - earlier > timedelta(days=1) or earlier.isoformat() in self.frozen:
+            if earlier.isoformat() in self.frozen:
                 raise ReportSourceAmbiguity()
+            if left - earlier > timedelta(days=1):
+                neighbor = self.proof.neighbors[self.by_day[left][0]][0]
+                if not neighbor or neighbor.astimezone(self.zone).date() != earlier:
+                    raise ReportSourceAmbiguity()
             dates.add(earlier)
         shared = self._group_days(slot, min(dates), max(dates), shared, start, end)
         # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
@@ -274,6 +300,10 @@ class _CalendarProof:
         chosen = None
         peer_hold = False
         all_days_flagged = True
+
+        def gap_check(before, first_read, amount):
+            return self._verified_gap(slot, serial, key, before, first_read, amount, shared, start, end)
+
         for date_key in sorted(dates):
             candidates = shared.get((serial, date_key.isoformat(), *key), ())
             times = self.by_day[date_key]
@@ -292,7 +322,8 @@ class _CalendarProof:
             if low is None or high is None:
                 raise ReportSourceAmbiguity()
             id_only = self._id_only_day(key, comparison_name, times, witness.account_window)
-            expected = self._day_delta(key, start_of_day, times[0], low, high, comparison_name, id_only=id_only)
+            expected = self._day_delta(key, start_of_day, times[0], low, high, comparison_name,
+                                       id_only=id_only, gap_check=gap_check)
             # เครื่องที่ไม่เคยอ่านช่วงรีเซ็ตอาจบันทึกส่วนต่างเต็มจำนวน
             # ยอมรับเฉพาะศูนย์ที่กลุ่มพักไว้เมื่อมียอดสูงเดิมและคำเตือนครบทุกวัน
             all_days_flagged = all_days_flagged and DROP in witness.issues
@@ -494,8 +525,10 @@ def require_comparable_report_sources(slots, start=None, end=None):
                             if calendar is None:
                                 calendar = _CalendarProof(conn, epoch, local_origin, proof, zone, frozen)
                             joined_at_open = bool(calendar.local_times and calendar.local_times[0] == first)
+                        prior = proof.neighbors.get(_stamp(w.first_at), (None,))[0] if w.first_at else None
+                        after_gap = prior and w.day - prior.astimezone(zone).date() > timedelta(days=1)
                         if (w.opening is not None and not resets
-                                and (split_day or joined_at_open or _number(opening) < w.opening
+                                and (split_day or joined_at_open or after_gap or _number(opening) < w.opening
                                      or _PERIOD_HOLDS.intersection(w.issues))):
                             # รับช่วงหลังสมาชิกอื่นอ่านข้ามเที่ยงคืน แถวในแคชอาจเริ่ม
                             # หลังเส้นแบ่ง แต่ค่าเปิดยังอยู่ก่อนยอดที่เกิดในวันก่อน

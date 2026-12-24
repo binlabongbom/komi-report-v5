@@ -48,7 +48,10 @@ def _keep_name(names, key, name, rank):
     name = str(name or "").strip()
     previous = names.get(key)
     if previous is None:
-        names[key] = (prefer_subject_name(subject_id, "", name), rank)
+        # เครื่องอาจส่งชื่อเลขที่มีศูนย์นำหน้า แสดงตามชื่อเดิมโดยไม่ใช้เป็นหลักฐานรวมข้ามเครื่อง
+        padded = (name.isdecimal() and subject_id.isdecimal() and len(name) > len(subject_id)
+                  and subject_name_is_placeholder(subject_id, name))
+        names[key] = (name if padded else prefer_subject_name(subject_id, "", name), rank)
         return
     current, current_rank = previous
     if name == current:

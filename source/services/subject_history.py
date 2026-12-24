@@ -913,7 +913,12 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
         bucket["sample_count"] += record.sample_count
         bucket["warnings"].update(record.warnings)
         if record.closing_total is not None:
-            update_subject_bucket_name(bucket, record.subject_id, record.subject_name, record.record_date)
+            # ชื่อเลขจากหลักฐานของรอบนี้อาจมีศูนย์นำหน้า ไม่ใช้เลข ID ตัดทอนชื่อ
+            if (window and window.name == record.subject_name and window.name.isdecimal()
+                    and record.record_date >= bucket["latest_date"]):
+                bucket["name"] = window.name
+            else:
+                update_subject_bucket_name(bucket, record.subject_id, record.subject_name, record.record_date)
         if record.closing_total is not None and (record.record_date >= bucket["latest_date"] or bucket['latest_total'] is None):
             bucket["latest_date"] = record.record_date
             bucket["latest_total"] = record.closing_total

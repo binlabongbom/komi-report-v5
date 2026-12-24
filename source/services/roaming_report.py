@@ -26,6 +26,8 @@ class EpochHistory(NamedTuple):
     neighbors: dict
     user_names: dict | None = None
     added_accounts: frozenset = frozenset()
+    # (ชนิด, ID) -> รอบก่อนพบและรอบแรกที่พบ เฉพาะเมื่อยอดเก่าไม่มีส่วนเหลือ
+    new_starts: dict | None = None
 
     def allowed_holds(self, key):
         # ยอมรับคำเตือนเรื่องฐานเฉพาะตัวนับบัญชีที่ตรวจย้อนถึงรอบแรกได้
@@ -59,6 +61,42 @@ def _added_accounts(epoch, points):
     return added
 
 
+def _new_starts(proof, incomplete):
+    """พิสูจน์ยอดเปิดศูนย์จากยอดสะสมทุกหน้า ไม่ใช้แค่ชื่อที่เพิ่งปรากฏหรือผลต่างที่บังเอิญตรง"""
+    meter = proof.points.get(("counter.total.total", "", ""), {})
+    starts = {}
+    for kind, names in (("user", proof.user_names), ("account", proof.account_names)):
+        total = f"counter.{kind}.total.total"
+        first_seen = {}
+        totals = defaultdict(dict)
+        candidates = set()
+        for key, times in proof.timestamps.items():
+            field, subject, identity = key
+            if subject != kind:
+                continue
+            first_seen[identity] = min(times[0], first_seen.get(identity, times[0]))
+            if field != total:
+                continue
+            for at in times:
+                totals[at][identity] = proof.points[key][at]
+            if key in proof.added_accounts and proof.points[key][times[0]] > 0:
+                candidates.add(times[0])
+        for at in candidates:
+            before = proof.neighbors[at][0]
+            if before not in totals or before in incomplete or at in incomplete:
+                continue
+            old, new = totals[before], totals[at]
+            # ตรวจแยก User กับ Account ของ serial และ epoch เดียวกัน ห้ามบวกข้ามประเภท
+            if (not old.keys() < new.keys() or not all(new) or sum(old.values()) != meter.get(before)
+                    or sum(new.values()) != meter.get(at)
+                    or any(new[i] < old[i] or names[i, before] is None or names[i, before] != names[i, at] for i in old)):
+                continue
+            for identity in new.keys() - old.keys():
+                if first_seen[identity] == at and names.get((identity, at)) and new[identity] > 0:
+                    starts[kind, identity] = before, at
+    return starts
+
+
 def history(conn, epoch, *, calendar_only=False):
     cache = report_read_components()
     key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2], epoch["id"], calendar_only)
@@ -86,6 +124,7 @@ def _history(conn, epoch, *, calendar_only=False):
     anchor = base["payload"]
     points = defaultdict(dict)
     account_names, user_names, observed = {}, {}, set()
+    incomplete = set()
     drops, sources, seen = set(), set(), set()
     for event_id, source, stamp, raw in conn.execute(
         """
@@ -114,9 +153,13 @@ def _history(conn, epoch, *, calendar_only=False):
         at = datetime.fromisoformat(stamp)
         if at.tzinfo is None or at < datetime.fromisoformat(anchor["observed_at"]):
             return None
+        if at in observed or p["reading"]["auth_state"] != "admin" or p["reading"]["warnings"]:
+            incomplete.add(at)
         observed.add(at)
         for c in p["reading"]["counters"]:
             k = _key(c)
+            if c.get("confidence") != "verified" or at in points[k]:
+                incomplete.add(at)
             if k[1] in ("account", "user"):
                 # ผู้ใช้กับบัญชีอาจใช้เลขเดียวกัน แยกชื่อตามชนิดและรักษาตัวเล็กใหญ่
                 labels = account_names if k[1] == "account" else user_names
@@ -140,8 +183,9 @@ def _history(conn, epoch, *, calendar_only=False):
         times = timestamps[k] = sorted(values)
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
-    return EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
-                        _added_accounts(epoch, points))
+    proof = EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
+                         _added_accounts(epoch, points))
+    return proof._replace(new_starts=_new_starts(proof, incomplete)) if proof.added_accounts else proof
 
 
 @dataclass(frozen=True)
@@ -183,13 +227,29 @@ def account_day_names(proof, zone, kind="account"):
     return names
 
 
-def measured_from_zero(proof, key, zone):
-    """วันที่ตัวนับเริ่มจากศูนย์จริงและมีหลักฐานต่อเนื่องจนจบรอบของวัน"""
+def first_print_usage(proof, key, zone):
+    """นับยอดที่เกิดก่อนพบ ID ครั้งแรกเฉพาะช่วงที่พิสูจน์ได้ภายในวันรายงานเดียวกัน"""
+    if not proof or key not in proof.added_accounts or not proof.new_starts:
+        return 0
+    field, kind, identity = key
+    pair = proof.new_starts.get((kind, identity))
+    if not pair or not field.startswith((f"counter.{kind}.total.", f"counter.{kind}.print.", f"counter.{kind}.copy.")):
+        return 0
+    before, first = pair
+    if proof.timestamps[key][0] != first or before.astimezone(zone).date() != first.astimezone(zone).date():
+        return 0
+    amount = proof.points[key][first]
+    total = proof.points[f"counter.{kind}.total.total", kind, identity][first]
+    return amount if amount <= total else 0
+
+
+def measured_from_zero(proof, key, zone, initial_usage=0):
+    """จุดตั้งต้นศูนย์ที่อ่านได้หรือพิสูจน์ได้ และมีหลักฐานต่อเนื่องจนจบรอบของวัน"""
     _, kind, identity = key
     if not proof or kind not in {"account", "user"} or not identity:
         return {}
     times = proof.timestamps.get(key)
-    if not times or proof.points[key][times[0]] != 0:
+    if not times or proof.points[key][times[0]] != initial_usage:
         return {}
     labels = proof.user_names if kind == "user" else proof.account_names
     name = (labels or {}).get((identity, times[0]))

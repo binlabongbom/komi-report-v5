@@ -13,7 +13,7 @@ from fractions import Fraction
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
 from services.roaming_report import (
-    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, measured_from_zero,
+    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, first_print_usage, measured_from_zero,
 )
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
@@ -46,13 +46,16 @@ class SharedCounterDay:
     gaps: tuple[UsageInterval, ...] = ()
     account_window: AccountWindow | None = None
     observed_zero_origin: bool = False
+    first_usage: Fraction = Fraction()
 
     def for_display(self):
         # ใช้หลังตรวจเทียบกับแคชเท่านั้น ไม่แก้สถานะของบัญชีในฐานหรือสมุดรายวัน
         if not self.observed_zero_origin:
             return self
         notes = tuple(note for note in self.remarks if not self.account_window or note != self.account_window.note)
-        return replace(self, issues=(), account_window=None, remarks=notes)
+        # เก็บเวลาและค่าที่อ่านครั้งแรกไว้จริง เพิ่มเฉพาะหน้าที่เกิดก่อนรอบแรกครั้งเดียว
+        return replace(self, issues=(), account_window=None, remarks=notes,
+                       delta=self.delta + self.first_usage, first_usage=Fraction())
 
 
 def _settled_device_gaps(conn, slots):
@@ -233,7 +236,8 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 issues.add(UNREVIEWED)
             labels = user_day_names if subject_type == 'user' else day_names
             windows = account_windows(names_proof, counter, zone, day_names=labels)
-            zero_days = measured_from_zero(names_proof, counter, zone)
+            initial_usage = first_print_usage(names_proof, counter, zone)
+            zero_days = measured_from_zero(names_proof, counter, zone, initial_usage)
             if proof and (field, subject_type or '', subject_id or '') in proof.drops:
                 issues.add(DROP)
             dates = [day for day, _, _ in days]
@@ -337,7 +341,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                             window = _observed_account_window(
                                 proof, (field, subject_type, subject_id), item,
                                 day_names.get((subject_id, day)), note, amount)
-                # ตัวนับศูนย์ที่ MFP ส่งจริงเป็นจุดตั้งต้นสำหรับแสดงผลเท่านั้น
+                # จุดตั้งต้นศูนย์ที่ยืนยันแล้วใช้แสดงผลเท่านั้น
                 # ต้องไม่ใช้แทนช่องที่หายไป หรือข้ามการรีเซ็ต/ชื่อเปลี่ยน/การพักยอด
                 observed_zero_origin = bool(
                     item and billing_safe and not estimated and not gaps and covered_days == {day}
@@ -345,6 +349,14 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     and day in zero_days and zero_days[day] == (datetime.fromisoformat(item['last']['at']), closing)
                     and (closing > 0 or amount == 0)
                 )
+                first_usage = Fraction()
+                if (observed_zero_origin and initial_usage
+                        and day == names_proof.timestamps[counter][0].astimezone(zone).date()):
+                    observed_zero_origin = (datetime.fromisoformat(item['first']['at']) == names_proof.timestamps[counter][0]
+                                            and _number(item['first']['value']) == initial_usage
+                                            and amount + initial_usage == closing)
+                    if observed_zero_origin:
+                        first_usage = initial_usage
                 result.append(SharedCounterDay(slot, serial, epoch_id, day, field, subject_type, subject_id,
                     metadata, _number(item['first']['value']) if item else None,
                     closing, amount,
@@ -352,7 +364,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
                     tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered_days)),
-                    billing_safe, estimated, tuple(gaps), window, observed_zero_origin))
+                    billing_safe, estimated, tuple(gaps), window, observed_zero_origin, first_usage))
     return tuple(result)
 
 
