@@ -249,9 +249,12 @@ class SplashScreen(QWidget):
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(420, 290)
-        self._center()
         self._build()
+        available = QApplication.primaryScreen().availableGeometry()
+        width = min(590, available.width())
+        self.setFixedSize(width, self.layout().totalHeightForWidth(width)
+                          if self.layout().hasHeightForWidth() else self.sizeHint().height())
+        self.move(available.center() - self.rect().center())
 
     def _center(self):
         """จัดหน้าต่างให้อยู่กลางหน้าจอ"""
@@ -302,7 +305,14 @@ class SplashScreen(QWidget):
         ver_lbl.setStyleSheet(text_styles.label('rgba(255,255,255,0.50)'))
         cl.addWidget(ver_lbl)
 
-        cl.addSpacing(14)
+        from ui.quick_tour import NOTICE
+        notice = QLabel(NOTICE)
+        notice.setObjectName("usageNotice")
+        notice.setWordWrap(True)
+        notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        notice.setFont(fnt(F_SM))
+        notice.setStyleSheet(text_styles.label('white'))
+        cl.addWidget(notice)
 
         # ข้อความสถานะ — อัปเดตได้ผ่าน set_message()
         self._msg_lbl = QLabel("กำลังเริ่มต้นโปรแกรม...")
@@ -634,6 +644,9 @@ class MainWindow(QMainWindow):
             sb_lay.addWidget(b)
             self.nav_btns.append(b)
 
+        from ui.quick_tour import QuickTour
+        self.quick_tour = QuickTour(self, self.nav_btns)
+        sb_lay.addWidget(self.quick_tour.help_button)
         sb_lay.addStretch()  # ดัน status label ให้อยู่ล่างสุดของ sidebar
 
         from ui.update_panel import ReleaseChecks, UpdateNotice
@@ -1199,6 +1212,9 @@ class MainWindow(QMainWindow):
         self.showMaximized()
         self.raise_()
         self.activateWindow()
+        tour = getattr(self, "quick_tour", None)
+        if tour is not None:
+            QTimer.singleShot(0, tour.offer)
         schedule = getattr(self, "_schedule_reports_prewarm", None)
         if callable(schedule):
             schedule()
