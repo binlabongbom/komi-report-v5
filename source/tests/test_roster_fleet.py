@@ -20,7 +20,7 @@ from test_roster_evidence import DAY, _subject
 START = datetime.combine(DAY, time(8), peers.THAI)
 
 
-def _fleet(tmp_path, schedules):
+def _fleet(tmp_path, schedules, *, kind="user"):
     paths = [database.get_db_path(), tmp_path / "copy.sqlite3"]
     devices = [DeviceConfig(i, f"Printer {i+1}", f"192.0.2.{i+20}", serial=f"TEST-{i+1}") for i in range(len(schedules))]
     DeviceConfigRepository().replace_all(devices)
@@ -35,7 +35,7 @@ def _fleet(tmp_path, schedules):
         base = peers._reading(at, total=total)
         counters = list(base.counters[:-1])
         for sid, name, value in users:
-            counters.extend(_subject(base.counters[-1], "user", str(sid), name, value))
+            counters.extend(_subject(base.counters[-1], kind, str(sid), name, value))
         return at, replace(base, host=f"192.0.2.{slot+20}", counters=tuple(counters))
 
     for slot, entries in enumerate(schedules):
@@ -83,6 +83,40 @@ def _book(path, start, end=None):
     peers._export(path, start, end or start)
     with closing(load_workbook(path, read_only=True, data_only=True)) as wb:
         return tuple(list(ws.iter_rows(min_row=5, values_only=True)) for ws in wb.worksheets[:2])
+
+
+@pytest.mark.parametrize("kind", ["user", "account"])
+def test_continuous_zero_today_preserves_old_reset_and_current_holes(tmp_path, kind):
+    # ประวัติเดิมเคยเป็น 1 ทั้งหมด วันนี้รหัส 2 ยืนยันศูนย์ได้ตลอดวันแม้ไม่มีชื่อ
+    # รหัส 3 หายบางรอบ รหัส 4 เปลี่ยนชื่อ รหัส 5 รีเซ็ตในวัน ห้ามกลายเป็นศูนย์พร้อมใช้
+    old = [(i, "Former", 1) for i in range(2, 6)]
+    previous = [(2, "", 0), (3, "", 0), (4, "Four", 0), (5, "", 1)]
+    after = [(2, "", 0), (3, "", 0), (4, "New Four", 0), (5, "", 0)]
+    schedule = [(-2880, 100, old), (-1440, 100, previous), (-1430, 100, previous),
+                (0, 100, previous), (10, 100, [previous[0], *previous[2:]]),
+                (20, 100, after), (30, 100, after)]
+    for path in _fleet(tmp_path, [schedule], kind=kind):
+        database.set_db_path(path)
+        summary, users = peers._http(DAY)
+        assert summary["totals"]["usage"] == 0
+        ids = {r["subject_id"]: r for r in users}
+        assert set(ids) == {"2", "3", "4", "5"}
+        assert ids["2"]["usage"] == ids["2"]["latest_total"] == 0
+        assert ids["2"]["usage_available"] and not ids["2"]["needs_review"]
+        for sid in ("3", "4", "5"):
+            assert ids[sid]["needs_review"] and not ids[sid]["usage_available"], sid
+        rows = {next(iter(row["source_accounts"]))[-1]: row for row in peers._desktop_users(DAY)}
+        assert rows["2"]["usage"] == 0 and not rows["2"]["review"]
+        assert all(rows[sid]["review"] for sid in ("3", "4", "5"))
+        _, users_sheet = _book(tmp_path / f"zero-{kind}-{path.stem}.xlsx", DAY)
+        values = {str(row[2]): row[-2:] for row in users_sheet}
+        assert values["2"] == (0, "พร้อมใช้")
+        assert all(values[sid] == ("รอตรวจ", "ตรวจสอบ") for sid in ("3", "4", "5"))
+        # ยอดศูนย์วันนี้ไม่อนุมัติยอดของวันรีเซ็ต หรือย้อนกลับไปแก้ทั้งช่วง
+        for end in (DAY - timedelta(days=1), DAY):
+            _, mixed = peers._http(DAY - timedelta(days=1), end)
+            row = next(r for r in mixed if r["subject_id"] == "2")
+            assert row["needs_review"] and not row["usage_available"]
 
 
 @pytest.mark.parametrize("n", [2, 3])

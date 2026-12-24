@@ -5,7 +5,7 @@ import json
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -28,6 +28,8 @@ class EpochHistory(NamedTuple):
     added_accounts: frozenset = frozenset()
     # (ชนิด, ID) -> รอบก่อนพบและรอบแรกที่พบ เฉพาะเมื่อยอดเก่าไม่มีส่วนเหลือ
     new_starts: dict | None = None
+    # เวลาอ่านซ้ำหรือความน่าเชื่อถือของตัวเลขไม่พอ ใช้ยืนยันศูนย์รายวันไม่ได้
+    uncertain_readings: frozenset = frozenset()
 
     def allowed_holds(self, key):
         # ยอมรับคำเตือนเรื่องฐานเฉพาะตัวนับบัญชีที่ตรวจย้อนถึงรอบแรกได้
@@ -125,6 +127,7 @@ def _history(conn, epoch, *, calendar_only=False):
     points = defaultdict(dict)
     account_names, user_names, observed = {}, {}, set()
     incomplete = set()
+    uncertain = set()
     drops, sources, seen = set(), set(), set()
     for event_id, source, stamp, raw in conn.execute(
         """
@@ -155,13 +158,16 @@ def _history(conn, epoch, *, calendar_only=False):
             return None
         # รอบเก่าที่ไม่มีสถานะยังใช้ตรวจมิเตอร์ได้ แต่ยืนยันยอดตั้งต้นผู้ใช้ใหม่ไม่ได้
         reading = p["reading"]
-        if at in observed or reading.get("auth_state") != "admin" or reading.get("warnings") != []:
+        if at in observed or reading.get("auth_state") != "admin":
+            uncertain.add(at)
+        if at in uncertain or reading.get("warnings") != []:
             incomplete.add(at)
         observed.add(at)
         for c in reading["counters"]:
             k = _key(c)
             if c.get("confidence") != "verified" or at in points[k]:
                 incomplete.add(at)
+                uncertain.add(at)
             if k[1] in ("account", "user"):
                 # ผู้ใช้กับบัญชีอาจใช้เลขเดียวกัน แยกชื่อตามชนิดและรักษาตัวเล็กใหญ่
                 labels = account_names if k[1] == "account" else user_names
@@ -186,7 +192,7 @@ def _history(conn, epoch, *, calendar_only=False):
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
     proof = EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
-                         _added_accounts(epoch, points))
+                         _added_accounts(epoch, points), uncertain_readings=frozenset(uncertain))
     return proof._replace(new_starts=_new_starts(proof, incomplete)) if proof.added_accounts else proof
 
 
@@ -243,6 +249,38 @@ def first_print_usage(proof, key, zone):
     amount = proof.points[key][first]
     total = proof.points[f"counter.{kind}.total.total", kind, identity][first]
     return amount if amount <= total else 0
+
+
+def continuous_day_zero(proof, key, zone, day, item):
+    """ศูนย์ของรหัสเดียวตั้งแต่รอบสุดท้ายวันก่อนถึงทุกรอบวันนี้ แม้เคยรีเซ็ตในอดีต"""
+    field, kind, identity = key
+    total = f"counter.{kind}.total.total", kind, identity
+    if (not proof or kind not in {"account", "user"} or not identity or total not in proof.drops
+            or not field.startswith(f"counter.{kind}.") or item["count"] < 2):
+        return False
+    # ยอดประกอบใน Excel ต้องมีทั้งจุดอ่านของตัวเองและยอดรวมเป็นศูนย์ตรงกัน
+    totals = proof.points[total]
+    values = proof.points.get(key, {})
+    names = (proof.user_names if kind == "user" else proof.account_names) or {}
+    last = datetime.fromisoformat(item["last"]["at"])
+    name = names.get((identity, last))
+    # ไม่มีชื่อก็ยืนยันเลขศูนย์ของ ID บนเครื่องนี้ได้ แต่ไม่เอาไปจับคู่กับคนอื่น
+    if name is None or last not in proof.neighbors:
+        return False
+    after = proof.neighbors[last][1]
+    if after and after.astimezone(zone).date() == day:
+        return False
+    at = last
+    for index in range(item["count"]):
+        if (at is None or at.astimezone(zone).date() != day or at in proof.uncertain_readings
+                or totals.get(at) != 0 or values.get(at) != 0 or names.get((identity, at)) != name):
+            return False
+        if index + 1 == item["count"] and at != datetime.fromisoformat(item["first"]["at"]):
+            return False
+        at = proof.neighbors[at][0]
+    return (at is not None and at.astimezone(zone).date() == day - timedelta(days=1)
+            and at not in proof.uncertain_readings and totals.get(at) == values.get(at) == 0
+            and names.get((identity, at)) == name)
 
 
 def measured_from_zero(proof, key, zone, initial_usage=0):

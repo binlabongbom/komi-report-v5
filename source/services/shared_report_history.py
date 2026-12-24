@@ -13,7 +13,8 @@ from fractions import Fraction
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
 from services.roaming_report import (
-    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, first_print_usage, measured_from_zero,
+    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, continuous_day_zero,
+    first_print_usage, measured_from_zero,
 )
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
@@ -343,12 +344,16 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                                 day_names.get((subject_id, day)), note, amount)
                 # จุดตั้งต้นศูนย์ที่ยืนยันแล้วใช้แสดงผลเท่านั้น
                 # ต้องไม่ใช้แทนช่องที่หายไป หรือข้ามการรีเซ็ต/ชื่อเปลี่ยน/การพักยอด
+                complete_day = item and billing_safe and not estimated and not gaps and covered_days == {day}
                 observed_zero_origin = bool(
-                    item and billing_safe and not estimated and not gaps and covered_days == {day}
-                    and flags <= {UNREVIEWED, 'selected_counter_missing_on_observed_days'}
+                    complete_day and flags <= {UNREVIEWED, 'selected_counter_missing_on_observed_days'}
                     and day in zero_days and zero_days[day] == (datetime.fromisoformat(item['last']['at']), closing)
                     and (closing > 0 or amount == 0)
                 )
+                # ธงการรีเซ็ตเก่ายังคงอยู่ที่ต้นทางและวันเดิม ยืนยันเฉพาะศูนย์ที่อ่านครบในวันที่แสดง
+                if (complete_day and not observed_zero_origin and closing == amount == 0
+                        and flags <= SUBJECT_HOLDS and (flags or window)):
+                    observed_zero_origin = continuous_day_zero(names_proof, counter, zone, day, item)
                 first_usage = Fraction()
                 if (observed_zero_origin and initial_usage
                         and day == names_proof.timestamps[counter][0].astimezone(zone).date()):
