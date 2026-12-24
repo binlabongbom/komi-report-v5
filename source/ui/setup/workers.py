@@ -16,8 +16,10 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 from komi_snmp_profiler.connectors import (
     TlsPolicy,
     WebConnectionAuthenticationError,
-    WebConnectionCertificateError as WebConnectionCertificateError,  # คงชื่อที่นำเข้าผ่าน workers ได้ตามเดิม
     WebConnectionSessionBusyError,
+)
+from komi_snmp_profiler.connectors import (
+    WebConnectionCertificateError as WebConnectionCertificateError,  # คงชื่อที่นำเข้าผ่าน workers ได้ตามเดิม
 )
 from komi_snmp_profiler.credential_store import (
     AdminCredential,
@@ -28,11 +30,12 @@ from komi_snmp_profiler.credential_store import (
 from komi_snmp_profiler.device_profiles import WebMeterProtocol, resolve_device_meter_profile
 from komi_snmp_profiler.meter import MeterReader
 from komi_snmp_profiler.models import WebAuthState
+from services import setup_lab_default
 from services.device_config import DeviceConfig
 from services.pipeline_log import pipeline_log
 from services.secondary_setup import SecondaryPeerCandidate, SecondaryPeerClient
-from services import setup_lab_default
 from services.setup_connectivity import SetupConnectivityReport, check_setup_connectivity
+from services.slot_runtime import usable_serial
 from services.snmp_probe import SnmpTotalProbe
 
 
@@ -171,6 +174,18 @@ class DeviceTestWorker(QObject):
                 value=exc,
                 status="error",
             )
+        if probe_result is not None and not usable_serial(probe_result.serial):
+            # IP อาจถูกนำไปใช้กับเครื่องอื่น ห้ามอ้าง Serial เก่าหรือส่งบัญชีไปยังเครื่องที่ยังยืนยันไม่ได้
+            from services.support_diagnostics import Diagnostic
+            issue = Diagnostic("snmp_serial_missing")
+            error = issue.report(stage="SNMP / Setup", target=device.host, device=device.name)
+            pipeline_log.append(stage="SNMP", action=issue.summary, device_slot=device.slot,
+                                device_name=device.name, host=device.host, value=error, status="warning")
+            return {
+                "online": True, "snmp_ok": True, "serial_missing": True, "serial": "",
+                "model": probe_result.model, "total": None, "web_ok": False,
+                "meter_reading": None, "error": error, "credential_required": False,
+            }
         try:
             web_host = device.host if web_port == 443 else f"{device.host}:{web_port}"
             self._restored.delete(device.host)

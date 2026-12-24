@@ -60,9 +60,13 @@ def _password_field(name: str, hint: str) -> QLineEdit:
     return field
 
 
+def missing_serial_message() -> str:
+    return tr("ยังอ่าน Serial ไม่ได้ ตรวจ IP แล้วลองใหม่", "Serial unavailable. Check the IP and retry.")
+
+
 def verification_passed(result: dict) -> bool:
     return bool(result.get("online") and result.get("web_ok") and result.get("snmp_ok", True)
-                and result.get("web_auth_state") != "public_fallback")
+                and not result.get("serial_missing") and result.get("web_auth_state") != "public_fallback")
 
 
 def account_rejected(result: dict) -> bool:
@@ -246,6 +250,8 @@ class PrinterAccessDialog(QDialog):
         success = verification_passed(result)
         if success:
             message = tr("ผ่าน", "Passed")
+        elif result.get("serial_missing"):
+            message = missing_serial_message()
         elif result.get("identity_changed"):
             message = tr("Serial เปลี่ยน กรุณายืนยันเครื่องใหม่", "Serial changed. Confirm the printer.")
         elif result.get("session_busy"):

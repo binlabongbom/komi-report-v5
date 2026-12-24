@@ -69,6 +69,7 @@ from ui.setup.printer_access import (
     PrinterTarget,
     account_rejected,
     factory_option,
+    missing_serial_message,
     verification_passed,
 )
 from ui.setup.steps.company import CompanyStep
@@ -1369,6 +1370,9 @@ class SetupWizardV5(QDialog):
         if result.get("testing"):
             status, color = "● กำลังตรวจสอบ SNMP และ Web…", "#1769AA"
             background = QColor("#E3F0FB") if selected else None
+        elif result.get("serial_missing"):
+            status, color = "● " + missing_serial_message(), C_RED
+            background = QColor("#FDECEC") if selected else None
         elif result.get("web_auth_state") == "public_fallback":
             status, color = tr("● เข้า Administrator ไม่สำเร็จ อ่านได้เฉพาะ Public",
                                "● Administrator failed. Public access only."), C_RED
@@ -1432,7 +1436,8 @@ class SetupWizardV5(QDialog):
             checkbox_container.setStyleSheet(setup_styles.setup_wizard_checkbox_container(background.name()))
         self.device_table.setCellWidget(row, 0, checkbox_container)
 
-        values = (entry["model"], entry["host"], entry["serial"], status)
+        # เก็บ Serial เดิมไว้เทียบเมื่ออ่านซ้ำ แต่ไม่แสดงเป็นค่าที่อ่านได้ในรอบนี้
+        values = (entry["model"], entry["host"], "—" if result.get("serial_missing") else entry["serial"], status)
         for column, value in enumerate(values, start=1):
             item = QTableWidgetItem(str(value))
             item.setTextAlignment(
@@ -2480,7 +2485,7 @@ class SetupWizardV5(QDialog):
         entry["tls_mode"] = payload.get("tls_mode") or entry.get("tls_mode", "system")
         entry["tls_fingerprint"] = payload.get("tls_fingerprint") or entry.get("tls_fingerprint", "")
         rejected = account_rejected(payload)
-        if rejected or payload.get("identity_changed") or (
+        if rejected or payload.get("identity_changed") or payload.get("serial_missing") or (
             entry.get("credential_origin") in {"verification", "public_factory_default"}
             and (payload.get("public_only") or payload.get("credential_required")
                  or payload.get("web_auth_state") == "public_fallback")
@@ -2943,6 +2948,9 @@ class SetupWizardV5(QDialog):
 
     def _prepare_meter_plan(self, devices=None):
         devices = devices if devices is not None else self._configs()
+        for entry in self._selected_entries():
+            if entry.get("result", {}).get("serial_missing"):
+                raise ValueError(f"{missing_serial_message()} · {entry['host']}")
         together = self._initial_meter_consent is not None
         self._refresh_meter_step()
         if self._fresh_meter_flow():
