@@ -74,7 +74,7 @@ def test_same_enrollment_two_releases(signed_lab, tmp_path):
     raw, release, now = signed_lab
     before = hashlib.sha256(raw).digest()
     previous = None
-    for current, target in [("5.3.7", "5.3.8"), ("5.3.8", "5.3.9"), ("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20")]:
+    for current, target in [("5.3.7", "5.3.8"), ("5.3.8", "5.3.9"), ("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20"), ("5.3.20", "5.3.21")]:
         lab = q.enrollment(raw, "1" * 64, now)
         item = q.select(release(target), lab, now, current)
         assert item.version == target
@@ -89,7 +89,7 @@ def test_same_enrollment_two_releases(signed_lab, tmp_path):
     assert hashlib.sha256(raw).digest() == before
 
 
-@pytest.mark.parametrize("current,target", [("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20")])
+@pytest.mark.parametrize("current,target", [("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20"), ("5.3.20", "5.3.21")])
 def test_pilot_is_never_a_customer_upgrade(signer, signed_lab, monkeypatch, tmp_path, current, target):
     # ใช้ข้อมูลที่ลงนามชุดเดียวกันทั้งสองช่อง เพื่อทดสอบเลขรุ่นสองหลักและการแยกผู้รับ
     pin, sign = signer
@@ -210,7 +210,7 @@ def test_sequential_checks_preserve_seed(signed_lab, tmp_path, monkeypatch):
         return q.discover([row], lab, now, gh.APP_VERSION)
 
     monkeypatch.setattr(q, "approved", approved)
-    for current, target in (("5.3.7", "5.3.8"), ("5.3.8", "5.3.9"), ("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20")):
+    for current, target in (("5.3.7", "5.3.8"), ("5.3.8", "5.3.9"), ("5.3.9", "5.3.10"), ("5.3.10", "5.3.11"), ("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), ("5.3.19", "5.3.20"), ("5.3.20", "5.3.21")):
         monkeypatch.setattr(gh, "APP_VERSION", current)
         packet = release(target, size=len(target))
         monkeypatch.setattr(gh, "_open", lambda url, data=target: io.BytesIO(data.encode()))
@@ -219,7 +219,7 @@ def test_sequential_checks_preserve_seed(signed_lab, tmp_path, monkeypatch):
         assert gh.check(db, **options).status == "already_opened"
         monkeypatch.setattr(gh, "APP_VERSION", target)
         assert gh.check(db, **options).status == "current"
-    assert events == ["5.3.8", "5.3.9", "5.3.10", "5.3.11", "5.3.12", "5.3.13", "5.3.14", "5.3.15", "5.3.16", "5.3.17", "5.3.18", "5.3.19", "5.3.20"]
+    assert events == ["5.3.8", "5.3.9", "5.3.10", "5.3.11", "5.3.12", "5.3.13", "5.3.14", "5.3.15", "5.3.16", "5.3.17", "5.3.18", "5.3.19", "5.3.20", "5.3.21"]
 
 
 def test_first_enrollment_no_overwrite_or_fallback(signed_lab, tmp_path, monkeypatch):
