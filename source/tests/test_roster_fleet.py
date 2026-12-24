@@ -7,15 +7,15 @@ from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
+import test_group_calendar_peers as peers
 from openpyxl import load_workbook
+from test_roster_evidence import DAY, _subject
 
 import database
-import test_group_calendar_peers as peers
 from services.device_config import DeviceConfig, DeviceConfigRepository
 from services.raw_counter_history import RawCounterHistoryStore
 from services.slot_epoch_store import SlotEpochStore
 from services.web_observations import WebObservationStore
-from test_roster_evidence import DAY, _subject
 
 START = datetime.combine(DAY, time(8), peers.THAI)
 
@@ -243,3 +243,40 @@ def test_cosmetic_spacing_and_numeric_rename_keep_separate_printer_history(tmp_p
         cells = {r[0]: r for r in sheet}
         assert cells["Other"][-2:] == (2, "พร้อมใช้")
         assert cells[new_name.strip()][-1] == ("ตรวจสอบ" if row["needs_review"] else "พร้อมใช้")
+
+
+def test_ten_to_fifty_and_remove_only_on_a_preserves_b_and_c_on_both_peers(tmp_path):
+    # สามเครื่องมีรหัส 2 เหมือนกัน ลบออกจาก A เพียงตัวเดียวหลังที่ A เพิ่มผู้ใช้เป็น 50 ราย
+    first = [(i, f"A{i}", 10) for i in range(1, 11)]
+    prior = [(i, name, 9 if i == 2 else n) for i, name, n in first]
+    extra = [(i, f"A{i}", 3 if i == 11 else 0) for i in range(11, 51)]
+    grown = [*first, *extra]
+    final = [row for row in grown if row[0] != 2]
+    schedules = [
+        [(-1440, 99, prior), (-1400, 100, first), (0, 100, first), (10, 103, grown), (20, 103, final)],
+        [(-1440, 100, [(2, "001", 100)]), (0, 100, [(2, "001", 100)]),
+         (10, 102, [(2, "001", 102)]), (20, 102, [(2, "001", 102)])],
+        [(-1440, 100, [(2, "1", 100)]), (0, 100, [(2, "1", 100)]),
+         (10, 100, [(2, "1", 100)]), (20, 101, [(2, "1", 101)])],
+    ]
+    for path in _fleet(tmp_path, schedules):
+        database.set_db_path(path)
+        before, previous = peers._http(DAY - timedelta(days=1))
+        assert before["totals"]["usage"] == 1
+        assert {r["subject_name"]: r["usage"] for r in previous if r["subject_id"] == "2"} == {
+            "A2": 1, "001": 0, "1": 0}
+        summary, rows = peers._http(DAY)
+        assert summary["totals"]["usage"] == 6 and len(rows) == 52
+        users = {r["subject_name"]: r for r in rows}
+        assert users["A2"]["needs_review"] and not users["A2"]["usage_available"]
+        assert all(users[f"A{i}"]["usage_available"] and users[f"A{i}"]["usage"] == 0 for i in range(12, 51))
+        assert {name: users[name]["usage"] for name in ("A11", "001", "1")} == {"A11": 3, "001": 2, "1": 1}
+        assert sum(u["usage"] for u in rows) == 6
+        ui = {u["name"]: u for u in peers._desktop_users(DAY)}
+        assert ui["A2"]["review"] and ui["A11"]["usage"] == 3
+        assert (ui["001"]["usage"], ui["1"]["usage"]) == (2, 1)
+        machines, sheet = _book(tmp_path / f"grow-{path.stem}.xlsx", DAY)
+        assert sorted(row[-3] for row in machines) == [1, 2, 3]
+        cells = {r[0]: r for r in sheet}
+        assert (cells["A2"][-2], cells["A11"][-2], cells["A50"][-2]) == ("รอตรวจ", 3, 0)
+        assert (cells["001"][-2], cells["1"][-2]) == (2, 1)
