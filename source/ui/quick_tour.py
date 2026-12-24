@@ -4,9 +4,18 @@ from PyQt6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
 )
 
+from i18n import ENGLISH, get_language, tr
+
 NOTICE = ("โปรแกรมนี้จัดทำเพื่อรวบรวมและวิเคราะห์ข้อมูลการใช้งานเครื่องพิมพ์เท่านั้น "
           "ไม่ได้มีวัตถุประสงค์เพื่อใช้เป็นหลักฐานในการเรียกเก็บค่าบริการตามปริมาณการใช้งาน "
           "กรุณาตรวจสอบข้อมูลก่อนนำไปอ้างอิง")
+
+
+def notice_text():
+    return tr(NOTICE, "KOMI Report collects and analyzes printer usage. "
+              "It is not intended as proof of usage for billing. "
+              "Please verify the data before using it.")
+
 
 # Index into SIDEBAR_NAV_ITEMS. The tour never calls a navigation handler.
 STEPS = (
@@ -15,15 +24,15 @@ STEPS = (
      "เมื่อต้องการคืนพื้นที่หน้าจอ ให้ย่อหน้าต่างและเปิดกลับจากไอคอนในถาดระบบ (Tray) "
      "ถ้าออกจากโปรแกรม ให้ตรวจว่ามีเครื่องอื่นรับช่วงอ่าน"),
     (3, "ตั้งค่าและเพิ่มเครื่องพิมพ์",
-     "ในเมนูตั้งค่า เลือกเพิ่มเครื่องพิมพ์ (MFP) ด้วย IP แล้วตรวจการเชื่อมต่อ "
-     "ตรวจชื่อรุ่นและหมายเลขเครื่องก่อนบันทึก แล้วดูสถานะในเมนูอุปกรณ์"),
+     "เปิด ตั้งค่า › ทั่วไป แล้วกด แก้ไข ในหัวข้อเครื่องพิมพ์และราคา "
+     "ค้นหาเครื่องหรือเลือกเพิ่ม IP ด้วยตนเอง ตรวจการเชื่อมต่อ รุ่นและหมายเลขเครื่องก่อนบันทึก"),
     (3, "กำหนดเวลาอ่าน",
-     "ค่าตั้งต้นของ SNMP คือทุก 5 นาที ส่วน Web/RAM ในเวลาทำงานคือทุก 15 นาที "
-     "และทุก 5 นาทีในช่วงเร่งด่วน เปิดตารางเวลาอ่านในตั้งค่าเพื่อกำหนดวันและช่วงเวลาเอง "
-     "ตรวจรอบจริงที่ใช้อยู่ก่อนเปลี่ยนค่า"),
+     "ดูรอบจริงที่ ตั้งค่า › การทำงานอัตโนมัติ ปกติ SNMP ตรวจทุก 5 นาที "
+     "เมื่อมิเตอร์เปลี่ยน Web/RAM จะอ่านห่างกันอย่างน้อย 15 นาทีในช่วงปกติ "
+     "หรือ 5 นาทีในช่วงเร่งด่วน หากตั้งตารางเองให้ดูเวลาตามตาราง"),
     (0, "ภาพรวม (Dashboard)",
      "เลือกช่วงวันที่ ดูเวลาอ่านล่าสุดและสถานะเครื่องก่อนดูยอดรวม "
-     "เลข 0 หมายถึงมีข้อมูลยืนยันว่าไม่มีการใช้ ส่วนขีด — หมายถึงยังไม่มีข้อมูลให้แสดง "
+     "เลข 0 หมายถึงมิเตอร์ไม่เพิ่มในช่วงที่ตรวจได้ ขีด — หมายถึงข้อมูลยังไม่พอสรุปยอด "
      "วันรายงานของกลุ่มอาจต่างจากวันที่บนเครื่องนี้"),
     (2, "รายงานและส่งออก Excel",
      "เปิดรายงาน เลือกช่วงวันที่และเครื่อง ตรวจยอดรวมกับรายการที่รอตรวจ "
@@ -46,6 +55,45 @@ STEPS = (
      "กด Help ที่แถบด้านข้างเพื่อดูคำแนะนำนี้อีกครั้ง"),
 )
 
+# ใช้ลำดับและปุ่มเป้าหมายชุดเดียวกันทั้งสองภาษา การสลับภาษาจึงไม่เปลี่ยนหน้าที่เปิด
+_ENGLISH_STEPS = (
+    ("Keep KOMI Report running",
+     "Open KOMI Report from Start and keep it running to collect readings. "
+     "Minimize the window and reopen it from the system tray. "
+     "Before exiting, check that another computer can take over."),
+    ("Add a printer",
+     "Go to Settings › General and select Edit in the printer and pricing section. "
+     "Search for printers or add an IP address manually. Check the connection, "
+     "model and serial number before saving."),
+    ("Check the reading schedule",
+     "Open Settings › Automation. By default, SNMP checks every 5 minutes. "
+     "When the meter changes, Web/RAM readings are at least 15 minutes apart "
+     "or 5 minutes apart at peak times. Custom schedules take precedence."),
+    ("Read the overview",
+     "Choose a date range and check the last reading and printer status. "
+     "A zero means the meter did not increase over the observed interval. "
+     "A dash means there is not enough data. Group reporting dates may differ from local dates."),
+    ("Export a report to Excel",
+     "In Reports, select the date range and printer. Check the total and any rows "
+     "marked for review. Select Export to Excel and verify the dates and figures in the file."),
+    ("Understand missing days",
+     "A reading of 1,000 on Friday and 1,300 on Monday means 300 pages. "
+     "The table records 300 on Sunday with a note. The chart estimates 150 each "
+     "for Saturday and Sunday. Both views describe the same 300 pages. Count them only once."),
+    ("Review missing account data",
+     "Check account details separately from printer totals. If an account is missing "
+     "readings, keep it under review. Avoid splitting the 300 pages between accounts, "
+     "guessing a name from an ID or treating unverified usage as zero."),
+    ("Check which computer is reading",
+     "The sidebar shows the current role. A handoff transfers reading to another "
+     "computer. Failover lets another computer take over if the reader becomes "
+     "unavailable. Check the last reading and sync times to confirm the transfer."),
+    ("Automatic updates",
+     "Open Settings › Advanced › Application updates. Save your work and minimize "
+     "the window. The app may wait for another computer to be ready before updating. "
+     "Select Quick guide in the sidebar to replay this tour."),
+)
+
 
 class QuickTour(QFrame):
     KEY = "onboarding/desktop-v1"
@@ -55,7 +103,7 @@ class QuickTour(QFrame):
         self.hide()
         self.nav = nav
         self.prefs = preferences if preferences is not None else QSettings("KOMI", "Report")
-        self.help_button = QPushButton("คู่มือเริ่มต้น · Help")
+        self.help_button = QPushButton()
         self.help_button.setStyleSheet(
             "QPushButton {color:white;background:#234769;border-radius:6px;padding:6px;}"
             "QPushButton:hover, QPushButton:focus {background:#1866a3;}")
@@ -81,9 +129,9 @@ class QuickTour(QFrame):
             label.setWordWrap(True)
             layout.addWidget(label)
         buttons = QHBoxLayout()
-        self.skip = QPushButton("ข้าม")
-        self.back = QPushButton("ย้อนกลับ")
-        self.next = QPushButton("ถัดไป")
+        self.skip = QPushButton()
+        self.back = QPushButton()
+        self.next = QPushButton()
         self.next.setObjectName("forward")
         buttons.addWidget(self.skip)
         buttons.addStretch()
@@ -94,7 +142,17 @@ class QuickTour(QFrame):
         self.back.clicked.connect(lambda: self.go(self.index - 1))
         self.next.clicked.connect(lambda: self.go(self.index + 1))
         self.index = 0
+        for widget in (self.help_button, self.step, self.title, self.body, self.skip, self.back, self.next):
+            widget.setProperty("i18n_data", True)
+        self.retranslate()
         window.installEventFilter(self)
+
+    def retranslate(self):
+        self.help_button.setText(tr("คู่มือเริ่มต้น · Help", "Quick guide"))
+        self.skip.setText(tr("ข้าม", "Skip"))
+        self.back.setText(tr("ย้อนกลับ", "Back"))
+        if not self.isHidden():
+            self.go(self.index)
 
     def offer(self):
         window = self.parentWidget()
@@ -116,11 +174,13 @@ class QuickTour(QFrame):
             return
         self.index = max(0, index)
         target, title, body = STEPS[self.index]
+        if get_language() == ENGLISH:
+            title, body = _ENGLISH_STEPS[self.index]
         self.step.setText(f"←  {self.nav[target].accessibleName()}     {self.index + 1} / {len(STEPS)}")
         self.title.setText(title)
         self.body.setText(body)
         self.back.setEnabled(self.index > 0)
-        self.next.setText("เสร็จสิ้น" if self.index == len(STEPS) - 1 else "ถัดไป")
+        self.next.setText(tr("เสร็จสิ้น", "Finish") if self.index == len(STEPS) - 1 else tr("ถัดไป", "Next"))
         self.position()
 
     def position(self):

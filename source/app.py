@@ -250,19 +250,15 @@ class SplashScreen(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._build()
+        self._fit_notice()
+
+    def _fit_notice(self):
+        self.layout().invalidate()
         available = QApplication.primaryScreen().availableGeometry()
         width = min(590, available.width())
         self.setFixedSize(width, self.layout().totalHeightForWidth(width)
                           if self.layout().hasHeightForWidth() else self.sizeHint().height())
         self.move(available.center() - self.rect().center())
-
-    def _center(self):
-        """จัดหน้าต่างให้อยู่กลางหน้าจอ"""
-        screen = QApplication.primaryScreen().geometry()
-        self.move(
-            (screen.width()  - self.width())  // 2,
-            (screen.height() - self.height()) // 2,
-        )
 
     def _build(self):
         root = QVBoxLayout(self)
@@ -305,8 +301,8 @@ class SplashScreen(QWidget):
         ver_lbl.setStyleSheet(text_styles.label('rgba(255,255,255,0.50)'))
         cl.addWidget(ver_lbl)
 
-        from ui.quick_tour import NOTICE
-        notice = QLabel(NOTICE)
+        from ui.quick_tour import notice_text
+        notice = self._notice = QLabel(notice_text())
         notice.setObjectName("usageNotice")
         notice.setWordWrap(True)
         notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -315,7 +311,7 @@ class SplashScreen(QWidget):
         cl.addWidget(notice)
 
         # ข้อความสถานะ — อัปเดตได้ผ่าน set_message()
-        self._msg_lbl = QLabel("กำลังเริ่มต้นโปรแกรม...")
+        self._msg_lbl = QLabel(tr("กำลังเริ่มต้นโปรแกรม...", "Starting application..."))
         self._msg_lbl.setFont(fnt(F_SM))
         self._msg_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._msg_lbl.setStyleSheet(text_styles.label('rgba(255,255,255,0.70)'))
@@ -335,7 +331,15 @@ class SplashScreen(QWidget):
 
     def set_message(self, text: str):
         """อัปเดตข้อความสถานะ แล้ว force repaint ทันที"""
-        self._msg_lbl.setText(text)
+        from i18n import translate_text
+        from ui.quick_tour import notice_text
+
+        # ภาษาที่บันทึกไว้พร้อมใช้งานหลังเปิดฐานข้อมูลครั้งแรก
+        self._msg_lbl.setText(translate_text(text))
+        notice = notice_text()
+        if self._notice.text() != notice:
+            self._notice.setText(notice)
+            self._fit_notice()
         QApplication.processEvents()
 
 
@@ -664,6 +668,7 @@ class MainWindow(QMainWindow):
         self.language_combo.addItem("English", ENGLISH)
         self.language_combo.setCurrentIndex(1 if get_language() == ENGLISH else 0)
         self.language_combo.currentIndexChanged.connect(self._language_changed)
+        self.language_combo.currentIndexChanged.connect(self.quick_tour.retranslate)
         sb_lay.addWidget(self.language_combo)
 
         # ─ Status Label ───────────────────────────────────────
