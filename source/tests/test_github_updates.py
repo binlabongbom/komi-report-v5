@@ -23,10 +23,10 @@ def published(version, payload=b"test only"):
 
 
 def test_selects_highest_stable_compatible_release():
-    rows = [published("5.3.3"), published("5.3.19"), published("5.2.99"), published("5.4.1"),
-            dict(published("5.3.19"), draft=True), dict(published("5.3.20"), prerelease=True)]
-    assert gh.latest_installer(rows).version == "5.3.19"
-    assert gh.latest_installer(rows, "5.3.19") is None
+    rows = [published("5.3.3"), published("5.3.20"), published("5.2.99"), published("5.4.1"),
+            dict(published("5.3.20"), draft=True), dict(published("5.3.21"), prerelease=True)]
+    assert gh.latest_installer(rows).version == "5.3.20"
+    assert gh.latest_installer(rows, "5.3.20") is None
     with pytest.raises(UpdateBlocked, match="github_installer_missing"):
         gh.latest_installer([*rows, dict(published("5.3.21"), assets=[])])
     broken = published("5.3.21")

@@ -160,13 +160,13 @@ def test_grant_lost_on_crash_clock_or_restart_and_recovers(friday, network, monk
     assert not b.maintenance.departing
 
 
-@pytest.mark.parametrize("installed,target", [("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), (APP_VERSION, NEXT_VERSION)])
+@pytest.mark.parametrize("installed,target", [("5.3.11", "5.3.12"), ("5.3.12", "5.3.13"), ("5.3.13", "5.3.14"), ("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19"), (APP_VERSION, NEXT_VERSION)])
 def test_rolling_setup_order_requires_fresh_web_after_each_transfer(friday, network, monkeypatch, installed, target):  # noqa: F811
     """ตรวจครบจากจุดตัดสินใจของแอปถึงการขอเปิด Setup โดยแทนที่เฉพาะตัวติดตั้ง"""
     _exercise_rolling(friday, network, monkeypatch, installed, target)
 
 
-@pytest.mark.parametrize("installed,target", [("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18")])
+@pytest.mark.parametrize("installed,target", [("5.3.14", "5.3.15"), ("5.3.15", "5.3.16"), ("5.3.16", "5.3.17"), ("5.3.17", "5.3.18"), ("5.3.18", "5.3.19")])
 def test_rolling_after_lost_publish_ack_preserves_one_read_and_install_order(
     friday, network, monkeypatch, installed, target  # noqa: F811
 ):
