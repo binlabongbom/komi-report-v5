@@ -4,6 +4,8 @@ import csv
 import io
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Literal
@@ -21,6 +23,18 @@ from .models import WebCounterValue
 
 MeterExportKind = Literal["User", "Track"]
 
+# ส่งเฉพาะไฟล์ที่ดาวน์โหลดเสร็จในงานอ่านนี้ ไม่ส่ง session หรือข้อมูลที่ใช้ร้องขอ
+_download_sink = ContextVar("komi_meter_download_sink", default=None)
+
+
+@contextmanager
+def observe_meter_downloads(sink):
+    token = _download_sink.set(sink)
+    try:
+        yield
+    finally:
+        _download_sink.reset(token)
+
 
 @dataclass(frozen=True)
 class MeterExportTable:
@@ -33,8 +47,7 @@ class MeterExportTable:
     track_print: tuple[tuple[str, int], ...] = ()
 
 
-def parse_meter_export(payload: bytes, kind: MeterExportKind) -> MeterExportTable:
-    """Decode and parse a firmware-dependent Meter Count export without writing it to disk."""
+def decode_meter_text(payload: bytes) -> tuple[str, str]:
     text = ""
     encoding = ""
     # Some firmware omits the UTF-16 BOM. Its ASCII metadata then decodes as
@@ -56,6 +69,12 @@ def parse_meter_export(payload: bytes, kind: MeterExportKind) -> MeterExportTabl
     if not encoding:
         text = payload.decode("latin-1")
         encoding = "latin-1"
+    return text, encoding
+
+
+def parse_meter_export(payload: bytes, kind: MeterExportKind) -> MeterExportTable:
+    """Decode and parse a firmware-dependent Meter Count export without writing it to disk."""
+    text, encoding = decode_meter_text(payload)
     if not text.strip():
         raise WebConnectionError("Meter Count export ไม่มีข้อมูล")
 
@@ -303,6 +322,13 @@ class MeterCountExportConnector:
                     "H_DLV": str(_nested(ready, "MFP.CustomParam", "")),
                 },
             )
+            sink = _download_sink.get()
+            if sink is not None:
+                try:
+                    sink(kind, payload)
+                except Exception:
+                    # งานวินิจฉัยล้มเหลวต้องไม่ข้ามการ parse, cleanup หรือ logout
+                    pass
             table = replace(parse_meter_export(payload, kind), track_print=track_print)
         except Exception as err:
             failure = err

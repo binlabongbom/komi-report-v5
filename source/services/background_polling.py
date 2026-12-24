@@ -1021,11 +1021,16 @@ class BackgroundPollingCoordinator(QObject):
                 if self._stopped or self.is_paused or not self._desktop_scope_matches(device):
                     raise WebRetryDeferred()
                 local_attempt = True
-                local_reading = self.reader.read(
-                    device.host,
-                    model=(probe_result.model if probe_result is not None else "") or device.model,
-                    serial=(probe_result.serial if probe_result is not None else "") or "",
-                ) if isinstance(self.reader, MeterReader) else self.reader.read(device.host)
+                if isinstance(self.reader, MeterReader):
+                    from services.raw_meter_archive import capture_downloads
+                    model = (probe_result.model if probe_result is not None else "") or device.model
+                    with capture_downloads(self.observations.path, device, observed_serial, model):
+                        local_reading = self.reader.read(
+                            device.host, model=model,
+                            serial=(probe_result.serial if probe_result is not None else "") or "",
+                        )
+                else:
+                    local_reading = self.reader.read(device.host)
                 return local_reading
             shared_result = None
             if self.shared_reads is not None:

@@ -8,8 +8,14 @@ class HistoryArchive:
         self.archives = (WebObservationArchive(database_path), ReportDetailArchive(database_path))
         self.next_kind = 0
         self._report_index_ready = False
+        self._meter_maintenance_day = None
 
     def archive_batch(self, *, today=None):
+        if today is not None and self._meter_maintenance_day != today:
+            # ใช้ worker เก็บประวัติเมื่อว่างชุดเดิม แม้วันนี้ยังไม่มีไฟล์ TXT ใหม่
+            from services.raw_meter_archive import maintain
+            maintain(self.archives[0].path)
+            self._meter_maintenance_day = today
         if not self._report_index_ready:
             from services.shared_report_index import backfill_batch
             indexed = backfill_batch(self.archives[0].path)

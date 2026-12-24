@@ -93,7 +93,9 @@ def read_web_and_account_print(device, credential_store, path):
         raise WebConnectionError("กรุณาตั้งรหัส Administrator สำหรับเครื่องนี้ใน V5.3")
     policy = TlsPolicy(mode=device.tls_mode, fingerprint_sha256=device.tls_fingerprint)
     epoch = _meter_epoch(path, device)
-    table, counters = MeterCountExportConnector(tls_policy=policy).collect_track_and_web(device.host, credential)
+    from services.raw_meter_archive import capture_downloads
+    with capture_downloads(path, device, device.serial, getattr(device, "model", "")):
+        table, counters = MeterCountExportConnector(tls_policy=policy).collect_track_and_web(device.host, credential)
     verify_report_serial(table, device.serial)
     counts = print_counts(table)
     if any(c.subject_type is not None or not math.isfinite(c.count) or c.count < 0 for c in counters):

@@ -865,6 +865,49 @@ def test_meter_count_export_downloads_to_memory_then_cleans_and_logs_out() -> No
     assert session.cleared is True
 
 
+@pytest.mark.parametrize("failure", ("none", "storage", "parse"))
+def test_archive_existing_download_only_and_logout_even_if_parse_fails(tmp_path, monkeypatch, failure):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from database import get_db_path
+    from komi_snmp_profiler import meter_export
+    from services import raw_meter_archive as archive
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache").mkdir()
+    path = Path(get_db_path())
+    device = SimpleNamespace(host="printer.test", slot=0)
+    session = FakeMeterExportSession(device.host)
+    connector = MeterCountExportConnector(session_factory=lambda *_args, **_kwargs: session)
+
+    def blocked(*_):
+        raise OSError("disk full")
+
+    def unreadable(*_):
+        raise ValueError("malformed counts")
+
+    if failure == "storage":
+        monkeypatch.setattr(archive, "atomic_write", blocked)
+    if failure == "parse":
+        monkeypatch.setattr(meter_export, "parse_meter_export", unreadable)
+    with archive.capture_downloads(path, device, "UNIT", "Model"):
+        credential = AdminCredential(password=secrets.token_urlsafe(18))
+        if failure == "parse":
+            with pytest.raises(ValueError, match="malformed counts"):
+                connector.collect(device.host, credential, "User")
+        else:
+            assert connector.collect(device.host, credential, "User").rows == (("operator-a", "42"),)
+    assert session.cleared and session.calls[-1] == ("POST_FORM", "a_user.cgi")
+    assert session.calls.count(("POST_DOWNLOAD", "a_meter.cgi")) == 1
+    entries = archive.available(path)
+    if failure == "storage":
+        assert not entries and archive.warning(path) == "storage_unavailable"
+    else:
+        assert len(entries) == 1 and archive.load_record(path, entries[0][0])[1] == b"User\tTotal\noperator-a\t42\n"
+
+
 def test_meter_count_export_stops_when_feature_is_disabled_but_logs_out() -> None:
     session = FakeMeterExportSession("10.0.0.5")
     session.auth_type = "None"
