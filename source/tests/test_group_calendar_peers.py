@@ -310,6 +310,58 @@ def test_names_of_user_and_account_with_equal_ids_stay_separate(tmp_path, group,
             assert sorted((r[0], r[-2]) for r in rows) == [("0018", expected), ("Staff", expected)]
 
 
+@pytest.mark.parametrize("readers", ["AAAABABA", "ABABABAB"])
+@pytest.mark.parametrize("increase", [0, 2])
+def test_carried_label_cannot_block_or_credit_a_later_id_only_day(tmp_path, readers, increase):
+    # เวลา 00:00 ในไทยเป็นวันก่อนของกลุ่ม UTC ชื่อท้ายวันเก่าค้างอยู่ในแคช
+    # แต่วันใหม่มีเพียงรหัส ยอดเครื่องต้องตรงกันและห้ามยกหน้าให้ชื่อเดิม
+    paths = _pair(tmp_path, readers=readers, names=["Team"] * 3 + [""] * 5,
+                  minutes=(-90, -30, -15, 0, 440, 500, 528, 560),
+                  steps=(0, 0, 1, 1, 1, 1 + increase, 1 + increase, 1 + increase))
+    for path in paths:
+        database.set_db_path(path)
+        summary, users = _http(FEB)
+        assert summary["totals"]["usage"] == increase
+        account, = users
+        assert account["latest_total"] == 6 + increase
+        assert account["needs_review"] and not account["usage_available"]
+        assert not account["usage"] and account["interval_usage"] is None
+        row, = _desktop_users(FEB)
+        assert row["review"] and not row["quantity_verified"] and not row["usage"]
+        book = tmp_path / f"carried-{path.stem}.xlsx"
+        _export(book, FEB, FEB)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            main, = wb.worksheets[0].iter_rows(min_row=5, values_only=True)
+            item, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            assert main[-3] == increase and item[-2:] == ("รอตรวจ", "ตรวจสอบ")
+
+
+@pytest.mark.parametrize("fault", ["different_case", "unseen_name", "missing", "rename", "reset"])
+def test_carried_label_requires_a_continuous_local_source(tmp_path, fault):
+    from services.report_source_consistency import ReportSourceAmbiguity
+
+    # รอบ 00:00 เป็นของผู้รับช่วง B ส่วนแคชของ A เริ่ม 00:01 แล้วยังอ่านตอน 07:20
+    names = ["Team"] * 3 + [""] * 5
+    steps = [0, 0, 1, 1, 1, 1, 1, 1]
+    if fault == "rename":
+        names[3] = "Other"
+    if fault == "reset":
+        steps[3] = 0
+    left, _ = _pair(tmp_path, readers="AAABAAAA", names=names, steps=steps,
+                    minutes=(-90, -30, -15, 0, 1, 440, 500, 560),
+                    aggregate_only=(3,) if fault == "missing" else ())
+    database.set_db_path(left)
+    if fault in {"different_case", "unseen_name"}:
+        with database._open() as conn:
+            conn.execute("UPDATE daily_raw_counter_records SET subject_name=? "
+                         "WHERE subject_type='account' AND record_date=?",
+                         ("team" if fault == "different_case" else "Other", str(FEB)))
+    target = tmp_path / "blocked-label.xlsx"
+    with pytest.raises(ReportSourceAmbiguity):
+        _export(target, FEB, FEB)
+    assert not target.exists()
+
+
 @pytest.mark.parametrize("readers", ["AAAAAAAA", "AABBBBAA"])
 def test_id_only_crossing_group_midnight_keeps_review_on_both_machines(tmp_path, readers):
     for path in _pair(tmp_path, group=THAI, hosts=(WEST, UTC), readers=readers, names=[""] * 8):

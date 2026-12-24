@@ -213,15 +213,36 @@ class _CalendarProof:
             return high - low
         return high - previous
 
+    def _carried_account_label(self, key, name, first):
+        """ตรวจว่าชื่อในแคชมาจากรอบของเครื่องนี้จริง โดยไม่ใช้ชื่อนั้นระบุเจ้าของยอด"""
+        if not name:
+            return False
+        values = self.proof.points[key]
+        labels = self.proof.account_names
+        current = first
+        # เดินย้อนประวัติเครื่องพิมพ์ใน epoch เดียวกัน รวมรอบของสมาชิกที่รับช่วง
+        # หากขาดจุดอ่าน เปลี่ยนชื่อ หรือตัวนับลดลง จะเชื่อมกับป้ายชื่อเดิมไม่ได้
+        while (before := self.proof.neighbors[current][0]) is not None:
+            label = labels.get((key[2], before))
+            if (label not in ("", name) or before not in values
+                    or before in self.proof.uncertain_readings or values[before] > values[current]):
+                return False
+            if label == name and before in self.local_times:
+                return True
+            current = before
+        return False
+
     def _id_only_day(self, key, name, times, window):
         # แคชอาจเก็บ ID เป็นป้ายแทนชื่อเมื่อไม่เคยพบชื่อจริง ตรวจทุกเหตุการณ์
         # ในกลุ่มก่อนรับเฉพาะยอดดิบ โดยยังบังคับให้ช่วงบัญชีนี้รอตรวจ
         _, kind, identity = key
         return (
-            kind == "account" and bool(identity) and name in ("", identity)
+            kind == "account" and bool(identity)
             and window is not None and not window.name and window.increase is None
             and not window.reportable and not window.preserve_allocation
             and all(self.proof.account_names.get((identity, at)) == "" for at in times)
+            # ชื่อเก่าที่แคชไว้ข้ามเที่ยงคืนเป็นเพียงป้ายแสดงผล วันกลุ่มนี้ยังรอตรวจ
+            and (name in ("", identity) or self._carried_account_label(key, name, times[0]))
         )
 
     def reconcile_day(self, slot, row, first, last, shared, start, end):
