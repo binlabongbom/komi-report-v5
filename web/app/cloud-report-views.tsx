@@ -13,8 +13,25 @@ function activateRow(event: KeyboardEvent, action: () => void) {
 }
 
 function identityName(identity: string, overview: Overview | null) {
-  const device = overview?.devices.find(item => item.device_identity === identity);
-  return device?.name || identity.replace(/^(serial|host):/, "") || "—";
+  const devices = overview?.devices ?? [];
+  const device = devices.find(item => item.device_identity === identity);
+  if (!device?.name) return identity.replace(/^(serial|host):/, "") || "—";
+  // เครื่องเก่าและใหม่อาจใช้ชื่อจุดติดตั้งและ ID เดียวกัน แสดงท้าย Serial แบบเดียวกับ Excel
+  const label = device.name.trim().toLowerCase();
+  const sameName = devices.filter(item => item.name.trim().toLowerCase() === label);
+  if (sameName.length < 2) return device.name;
+  const suffix = (item: DeviceUsage) => {
+    const serial = item.serial?.trim() || (item.device_identity.startsWith("serial:") ? item.device_identity.slice(7) : "");
+    return serial ? `••••${serial.slice(-4)}` : `Slot ${item.slot + 1}`;
+  };
+  const end = suffix(device);
+  const name = `${device.name} · ${end}`;
+  const tied = sameName.filter(item => suffix(item).toLowerCase() === end.toLowerCase());
+  if (tied.length === 1) return name;
+  // เลขกำกับคงเดิมแม้เปลี่ยนลำดับการแสดงยอด
+  const earlier = tied.filter(item => item.slot < device.slot ||
+    (item.slot === device.slot && item.device_identity < identity));
+  return `${name} · #${earlier.length + 1}`;
 }
 
 function usageTotal(device: DeviceUsage) {

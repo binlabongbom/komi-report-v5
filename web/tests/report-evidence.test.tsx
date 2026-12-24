@@ -194,6 +194,36 @@ test("รายงานผู้ใช้ให้เลือกสองโ�
   }
 });
 
+test("เปลี่ยนเครื่องที่จุดเดิมแล้วแยกที่มาของ ID เดียวกันทั้งกราฟและตารางผู้ใช้", () => {
+  const old = {...sample(5, 1, 0), name: "Finance", serial: "LAB-0001", device_identity: "serial:LAB-0001", is_current_identity: false};
+  const current = {...sample(4, 0.8, 0), name: "Finance", serial: "LAB-0002", device_identity: "serial:LAB-0002"};
+  const render = (devices: DeviceUsage[], language: Language, grouped: boolean) => {
+    const users = devices.map(d => ({
+      device_slot: d.slot, device_identity: d.device_identity, device_name_snapshot: d.name,
+      device_serial_snapshot: d.serial, subject_type: "user", subject_id: "123", subject_name: "AT1",
+      report_user_key: grouped ? "user:name:AT1" : undefined,
+      usage: d.usage.total, latest_total: null, needs_review: false, warnings: [],
+    }));
+    return renderToStaticMarkup(<CloudUsers users={users} overview={report(...devices)} language={language}/>);
+  };
+  for (const language of ["th", "en"] as const) {
+    for (const grouped of [true, false]) {
+      const html = render([old, current], language, grouped);
+      assert.deepEqual(kpis(html).slice(0, 2), [grouped ? "1" : "2", "9"]);
+      for (const label of ["Finance · ••••0001", "Finance · ••••0002"]) {
+        assert.ok(html.includes(`<strong>${label}</strong>`), label);
+        assert.ok(html.includes(`<div>${label} · ID 123</div>`), label);
+      }
+      assert.ok(!html.includes("LAB-"));
+    }
+    assert.ok(render([current], language, true).includes("<div>Finance · ID 123</div>"));
+    const another = {...current, serial: "NEW-0001", device_identity: "serial:NEW-0001"};
+    const matching = render([another, old], language, true);
+    assert.ok(matching.includes("Finance · ••••0001 · #1 · ID 123"));
+    assert.ok(matching.includes("Finance · ••••0001 · #2 · ID 123"));
+  }
+});
+
 test("three printers preserve priced rows and isolate unavailable cost", () => {
   const other = {...sample(3, 7, 1), device_identity:"serial:OTHER", slot:2, serial:"OTHER"};
   const [overview, printers] = views(report(posted, pending, other));
