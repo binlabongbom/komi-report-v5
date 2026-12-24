@@ -1,7 +1,6 @@
 """Legacy UI; owns its widgets and their lifecycle."""
 from __future__ import annotations
 
-import json
 import logging
 import os
 import platform
@@ -23,13 +22,12 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from config import APP_TITLE, APP_VER, DB_PATH, SLOT_NAMES
+from config import APP_VER, DB_PATH, SLOT_NAMES
 from database import (
     copy_database_for_first_run,
     get_billing_day,
@@ -40,13 +38,13 @@ from database import (
     get_waste_paper_pct,
     reset_db,
     reset_settings_to_default,
-    sanitize_filename,
     set_cfg,
     set_waste_paper_pct,
     verify_settings_password,
 )
 from i18n import tr
 from runtime_config import RUNTIME_SETTINGS, load_runtime_settings, save_runtime_database_path
+from services import raw_meter_archive
 from services.support_diagnostics import with_diagnostic
 from tools.check_parser import load_profiles
 from tools.db_recovery import backup_database, inspect_database
@@ -501,18 +499,39 @@ class PageSettings(QWidget):
         save_program.clicked.connect(self._save_program_preferences)
         preference_row.addWidget(retention_label)
         preference_row.addWidget(self.log_retention_days)
-        preference_row.addSpacing(10)
-        preference_row.addWidget(save_program)
         preference_row.addStretch()
         l_runtime.addLayout(preference_row)
 
+        txt_row = QHBoxLayout()
+        self.raw_retention_label = QLabel()
+        self.raw_retention_label.setProperty("i18n_data", True)
+        self.raw_retention_label.setFont(fnt(F_MD, True))
+        self.raw_retention_days = QSpinBox()
+        self.raw_retention_days.setRange(1, 365)
+        self.raw_retention_days.setValue(raw_meter_archive.retention_days(get_db_path()) or
+                                         raw_meter_archive.DEFAULT_DAYS)
+        txt_row.addWidget(self.raw_retention_label)
+        txt_row.addWidget(self.raw_retention_days)
+        txt_row.addSpacing(10)
+        txt_row.addWidget(save_program)
+        txt_row.addStretch()
+        l_runtime.addLayout(txt_row)
+        self.raw_retention_note = QLabel()
+        self.raw_retention_note.setProperty("i18n_data", True)
+        self.raw_retention_note.setWordWrap(True)
+        l_runtime.addWidget(self.raw_retention_note)
+
         # Two rows keep the English labels readable at the supported
         # 1024 px desktop width without forcing horizontal scrolling.
-        log_actions = QGridLayout()
+        self._support_actions = QFrame()
+        self._support_actions.setObjectName("support_actions")
+        log_actions = QGridLayout(self._support_actions)
+        log_actions.setContentsMargins(0, 0, 0, 0)
         log_actions.setSpacing(8)
         open_logs = btn("เปิดโฟลเดอร์ Log", "outline")
         open_logs.clicked.connect(self._open_log_folder)
-        export_logs = btn("ส่งออก Log สำหรับ Support", "outline")
+        export_logs = btn("Support Bundle", "outline")
+        export_logs.setObjectName("support_bundle_button")
         export_logs.clicked.connect(self._open_issue_log)
         clear_logs = btn("ล้าง Log เก่า", "outline")
         clear_logs.clicked.connect(self._clear_old_logs)
@@ -523,7 +542,7 @@ class PageSettings(QWidget):
         log_actions.addWidget(clear_logs, 1, 0)
         log_actions.addWidget(clear_cache, 1, 1)
         log_actions.setColumnStretch(2, 1)
-        l_runtime.addLayout(log_actions)
+        l_runtime.addWidget(self._support_actions)
         lay.addWidget(c_runtime)
 
         # ── 8. Data and reset actions.  Keep all destructive choices in one
@@ -1228,6 +1247,14 @@ class PageSettings(QWidget):
         window.activateWindow()
 
     def _refresh_runtime_info(self) -> None:
+        self.raw_retention_label.setText(tr("เก็บ TXT เครื่องพิมพ์ย้อนหลัง", "Keep printer TXT files for"))
+        self.raw_retention_days.setSuffix(tr(" วัน", " days"))
+        note = tr("เก็บ TXT ชุดแรกต่อเครื่องในแต่ละชั่วโมงที่มีไฟล์จริง สูงสุด 512 MiB เฉพาะคอมพิวเตอร์นี้",
+                  "Keeps the first available TXT set per printer each hour on this PC, up to 512 MiB.")
+        if raw_meter_archive.warning(get_db_path()):
+            note += tr(" · เก็บ TXT ไม่ครบ ตรวจพื้นที่ สิทธิ์โฟลเดอร์ และชนิดข้อมูล",
+                       " · Some TXT files are missing. Check storage, permissions and export type.")
+        self.raw_retention_note.setText(note)
         log_dir = RUNTIME_SETTINGS.log_dir.expanduser().resolve(strict=False)
         close_behavior = (
             tr(
@@ -1247,6 +1274,23 @@ class PageSettings(QWidget):
         )
 
     def _save_program_preferences(self) -> None:
+        days = self.raw_retention_days.value()
+        before = raw_meter_archive.retention_days(get_db_path())
+        if days != before:
+            if (before is None or days < before) and QMessageBox.question(
+                self, "KOMI Report", tr(
+                    "โปรแกรมจะลบเฉพาะ TXT ต้นฉบับในแคชที่เกินระยะใหม่ ยืนยันการลดระยะเวลาหรือไม่",
+                    "Older cached TXT originals will expire. Shorten the retention period?"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                raw_meter_archive.save_retention(get_db_path(), days)
+            except (OSError, KeyError, ValueError):
+                QMessageBox.warning(self, "KOMI Report",
+                                    tr("บันทึกระยะเก็บ TXT ไม่ได้", "Could not save TXT retention."))
+                return
         set_cfg("close_to_tray", "1" if self.close_to_tray.isChecked() else "0")
         set_cfg("log_retention_days", str(self.log_retention_days.value()))
         self._refresh_runtime_info()
@@ -1254,7 +1298,7 @@ class PageSettings(QWidget):
         QMessageBox.information(
             self,
             "บันทึกแล้ว",
-            "บันทึกพฤติกรรมการปิดโปรแกรมและระยะเวลาเก็บ Log แล้ว",
+            tr("บันทึกระยะเวลาเก็บ Log และ TXT แล้ว", "Log and TXT retention saved."),
         )
 
     @staticmethod
@@ -1499,137 +1543,15 @@ class PageSettings(QWidget):
         )
 
     def _open_issue_log(self):
-        """รวบรวม settings + 4 ไฟล์ .txt ล่าสุด + parsers + screenshots ทุกหน้า → ZIP ลง Downloads"""
-        import shutil
-        import sqlite3
-        import sys
-        import tempfile
-        import zipfile
-
-        from PyQt6.QtWidgets import QApplication
-
-        if QMessageBox.question(
-            self, "สร้าง Issue Log",
-            "โปรแกรมจะรวบรวมข้อมูลต่อไปนี้เป็นไฟล์ ZIP เก็บใน Downloads:\n\n"
-            "• การตั้งค่าและเวอร์ชันโปรแกรม\n"
-            "• ไฟล์ .txt 4 ไฟล์ล่าสุดที่นำเข้า\n"
-            "• Parser ที่ใช้ทุกตัว\n"
-            "• Snapshot ของทุกหน้าจอ\n\n"
-            "ดำเนินการต่อ?"
-        ) != QMessageBox.StandardButton.Yes:
+        from ui.settings.support_bundle import SupportBundleDialog
+        current = getattr(self, "_support_bundle_dialog", None)
+        if current is not None:
+            current.raise_()
             return
-
-        main_win = self.window()
-        ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-        zip_name = f"Issue log -Komi report v{APP_VER} {ts}.zip"
-        downloads = Path.home() / "Downloads"
-        downloads.mkdir(parents=True, exist_ok=True)
-        zip_path = downloads / zip_name
-
-        try:
-            with tempfile.TemporaryDirectory() as tmp_str:
-                tmp = Path(tmp_str)
-
-                # 1) info.txt — version + settings (mask password)
-                lines = [
-                    f"App        : {APP_TITLE}",
-                    f"Version    : v{APP_VER}",
-                    f"Generated  : {datetime.now().isoformat(timespec='seconds')}",
-                    f"Platform   : {sys.platform}",
-                    f"Python     : {sys.version.split()[0]}",
-                    "",
-                    "=== Settings ===",
-                ]
-                try:
-                    with sqlite3.connect(get_db_path()) as conn:
-                        rows = conn.execute(
-                            "SELECT key, value FROM settings ORDER BY key"
-                        ).fetchall()
-                    for k, v in rows:
-                        if "password" in k.lower():
-                            v = "***REDACTED***"
-                        lines.append(f"{k} = {v}")
-                except Exception as e:
-                    lines.append(f"(read settings failed: {e})")
-                (tmp / "info.txt").write_text("\n".join(lines), encoding="utf-8")
-
-                # 2) recent_txt/ — 4 ไฟล์ .txt ล่าสุดจาก imported folder
-                recent_dir = tmp / "recent_txt"
-                recent_dir.mkdir()
-                try:
-                    from database import get_activity_log
-                    acts = get_activity_log(4)
-                    custom_base = get_cfg("imported_path", "")
-                    base = Path(custom_base) if custom_base else Path(get_db_path()).parent / "imported"
-                    for act in acts:
-                        slot = act.get("slot", 0)
-                        fname = sanitize_filename(Path(act.get("file_name", "")).name)
-                        card_name = get_cfg(f"machine_name_{slot}", SLOT_NAMES[slot])
-                        src = base / sanitize_filename(card_name) / fname
-                        if src.exists():
-                            shutil.copy2(src, recent_dir / fname)
-                        else:
-                            (recent_dir / f"_missing_{fname}.txt").write_text(
-                                f"original path: {src}\n(ไฟล์สำรองหาย)", encoding="utf-8"
-                            )
-                except Exception as e:
-                    (recent_dir / "_error.txt").write_text(f"error: {e}", encoding="utf-8")
-
-                # 3) parsers/ — รวมทุก parser profile
-                parsers_dir = tmp / "parsers"
-                parsers_dir.mkdir()
-                try:
-                    profiles = load_profiles()
-                    (parsers_dir / "all_profiles.json").write_text(
-                        json.dumps(profiles, indent=2, ensure_ascii=False),
-                        encoding="utf-8",
-                    )
-                    from tools.check_parser import PROFILES_DIR as _PROF_DIR
-                    if _PROF_DIR.exists():
-                        for f in _PROF_DIR.glob("profile_*.json"):
-                            shutil.copy2(f, parsers_dir / f.name)
-                except Exception as e:
-                    (parsers_dir / "_error.txt").write_text(f"error: {e}", encoding="utf-8")
-
-                # 4) screenshots/ — grab ทุกหน้าใน stack (ไม่ต้องเปลี่ยนหน้าที่กำลังแสดง)
-                ss_dir = tmp / "screenshots"
-                ss_dir.mkdir()
-                try:
-                    stack = getattr(main_win, "stack", None)
-                    page_names = ["overview", "import", "history", "settings", "manual"]
-                    if stack is not None and stack.count() > 0:
-                        for i in range(stack.count()):
-                            w = stack.widget(i)
-                            # ถ้าหน้านี้ห่อด้วย QScrollArea → grab widget ข้างใน (เห็นเต็มหน้า)
-                            inner = w.widget() if isinstance(w, QScrollArea) else w
-                            inner.adjustSize()
-                            QApplication.processEvents()
-                            pix = inner.grab()
-                            name = page_names[i] if i < len(page_names) else f"page_{i}"
-                            pix.save(str(ss_dir / f"{i+1}_{name}.png"), "PNG")
-                    else:
-                        main_win.grab().save(str(ss_dir / "1_main.png"), "PNG")
-                except Exception as e:
-                    (ss_dir / "_error.txt").write_text(f"error: {e}", encoding="utf-8")
-
-                # 5) zip ทั้งหมด
-                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for root_dir, _, files in os.walk(tmp):
-                        for f in files:
-                            full = Path(root_dir) / f
-                            zf.write(full, arcname=str(full.relative_to(tmp)))
-
-            QMessageBox.information(
-                self, "สร้าง Issue Log สำเร็จ",
-                f"บันทึกไว้ที่:\n{zip_path}"
-            )
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(downloads)))
-        except Exception as e:
-            log.exception("issue log failed")
-            QMessageBox.critical(
-                self, "สร้าง Issue Log ไม่ได้",
-                with_diagnostic(f"{type(e).__name__}: {e}", e, "สร้าง Issue Log ไม่ได้")
-            )
+        dlg = SupportBundleDialog(self, get_db_path(), RUNTIME_SETTINGS.log_dir)
+        self._support_bundle_dialog = dlg
+        dlg.finished.connect(lambda _: setattr(self, "_support_bundle_dialog", None))
+        dlg.open()
 
     def _refresh_ui(self):
         """[V4.5] รีเฟรช UI fields — ลบ dead branches (type_dropdowns/multiplier_spins ว่างเสมอ)"""

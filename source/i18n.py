@@ -289,7 +289,6 @@ _EN: dict[str, str] = {
     " วัน": " days",
     "บันทึกการทำงานของโปรแกรม": "Save app behavior",
     "เปิดโฟลเดอร์ Log": "Open log folder",
-    "ส่งออก Log สำหรับ Support": "Export support logs",
     "ล้าง Log เก่า": "Clear old logs",
     "ล้างไฟล์ชั่วคราว": "Clear temporary files",
     "ยืนยัน": "Confirm",
