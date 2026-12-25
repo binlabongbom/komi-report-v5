@@ -278,8 +278,8 @@ def test_partial_report_counts_only_adjacent_increases_inside_the_same_day():
 
 @pytest.mark.parametrize("counts, label", [
     ((1, 0, 1, 2), "ช่วง +2"),
-    ((1, 2, 3, 4), "ช่วง +2"),
-    ((1, 2, 2, 2), "รอตรวจ"),
+    ((1, 2, 3, 4), 3),
+    ((1, 2, 2, 2), 1),
 ])
 def test_account_window_is_labelled_equally_on_screen_and_in_excel(tmp_path, counts, label):
     import database
@@ -308,7 +308,8 @@ def test_account_window_is_labelled_equally_on_screen_and_in_excel(tmp_path, cou
             assert table.item(0, 0).text() == "team"
             if label == "ช่วง +2":
                 assert "(+2)" in table.item(0, 0).toolTip()
-            assert table.item(0, table.columnCount() - 2).text() == label
+            assert table.item(0, table.columnCount() - 2).text() == str(label)
+            # ชุดนี้มีเฉพาะยอดรวมและสี จึงไม่ควรแสดงราคาที่ไม่มีหลักฐาน
             assert table.item(0, table.columnCount() - 1).text() == "—"
         legacy = load_report_snapshot(4, (str(day), str(day)), cache=DailyCacheStore(),
                                       subject_cache=SubjectDailyCacheStore(), repository=DeviceConfigRepository(),
@@ -318,7 +319,7 @@ def test_account_window_is_labelled_equally_on_screen_and_in_excel(tmp_path, cou
         view.legacy_view.setCurrentIndex(3)
         table = view.legacy_user_table
         assert table.item(0, 0).text() == "team (account)"
-        assert [table.item(0, i).text() for i in (1, 2)] == [label, label]
+        assert [table.item(0, i).text() for i in (1, 2)] == [str(label), str(label)]
     finally:
         view.close()
     outfile = tmp_path / "interval.xlsx"

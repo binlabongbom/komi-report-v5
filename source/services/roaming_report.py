@@ -10,7 +10,7 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from database import report_read_checkpoint, report_read_components
-from services.web_observations import _json
+from services.web_observations import VERIFIED_NUMERIC_NAMES, _json
 
 DROP = "lower_counter_or_clock_conflict"
 UNREVIEWED = "counter_without_reviewed_baseline"
@@ -30,6 +30,9 @@ class EpochHistory(NamedTuple):
     new_starts: dict | None = None
     # เวลาอ่านซ้ำหรือความน่าเชื่อถือของตัวเลขไม่พอ ใช้ยืนยันศูนย์รายวันไม่ได้
     uncertain_readings: frozenset = frozenset()
+    # อ่านเลข ID ที่ตรงกับชื่อจริงได้ต่อเมื่อการอ่านระบุที่มาของชื่อโดยตรง
+    verified_numeric_at: frozenset = frozenset()
+    incomplete_for_names: frozenset = frozenset()
 
     def allowed_holds(self, key):
         # ยอมรับคำเตือนเรื่องฐานเฉพาะตัวนับบัญชีที่ตรวจย้อนถึงรอบแรกได้
@@ -99,34 +102,42 @@ def _new_starts(proof, incomplete):
     return starts
 
 
-def history(conn, epoch, *, calendar_only=False):
+def history(conn, epoch, *, calendar_only=False, local_names_only=False):
     cache = report_read_components()
-    key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2], epoch["id"], calendar_only)
+    key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2],
+           epoch["id"], calendar_only, local_names_only)
     if cache is not None and key in cache:
         return cache[key]
-    result = _history(conn, epoch, calendar_only=calendar_only)
+    result = _history(conn, epoch, calendar_only=calendar_only, local_names_only=local_names_only)
     if cache is not None:
         cache[key] = result
     return result
 
 
-def _history(conn, epoch, *, calendar_only=False):
+def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
     # Do not substitute unbound peers, archived points or other serials.
     group = conn.execute("SELECT document FROM lan_peer_group").fetchone()
-    if not group:
-        return None
-    local = json.loads(group[0])["local_installation_id"]
-    members = dict(conn.execute("SELECT member_id,origin FROM lan_peer_members WHERE revoked=0"))
     origin = conn.execute("SELECT value FROM web_observation_state WHERE key='origin'").fetchone()
-    if local not in members or not origin or members[local] != origin[0]:
+    if not origin:
         return None
-    if calendar_only and len(set(members.values())) < 2:
+    if local_names_only:
+        # อ่านประวัติชื่อเครื่องเดียวได้เฉพาะเหตุการณ์ที่เครื่องนี้บันทึกเอง
+        members = {"local": origin[0]}
+    elif not group:
         return None
+    else:
+        local = json.loads(group[0])["local_installation_id"]
+        members = dict(conn.execute("SELECT member_id,origin FROM lan_peer_members WHERE revoked=0"))
+        if local not in members or members[local] != origin[0]:
+            return None
+        if calendar_only and len(set(members.values())) < 2:
+            return None
     base = epoch["document"]["baseline_event"]
     anchor = base["payload"]
     points = defaultdict(dict)
     account_names, user_names, observed = {}, {}, set()
     incomplete = set()
+    numeric_names = set()
     uncertain = set()
     drops, sources, seen = set(), set(), set()
     for event_id, source, stamp, raw in conn.execute(
@@ -158,6 +169,8 @@ def _history(conn, epoch, *, calendar_only=False):
             return None
         # รอบเก่าที่ไม่มีสถานะยังใช้ตรวจมิเตอร์ได้ แต่ยืนยันยอดตั้งต้นผู้ใช้ใหม่ไม่ได้
         reading = p["reading"]
+        if str(reading.get("source") or "").endswith(VERIFIED_NUMERIC_NAMES):
+            numeric_names.add(at)
         if at in observed or reading.get("auth_state") != "admin":
             uncertain.add(at)
         if at in uncertain or reading.get("warnings") != []:
@@ -183,7 +196,7 @@ def _history(conn, epoch, *, calendar_only=False):
         return None
     # ผู้รับอาจยังไม่เคยเป็นผู้อ่าน ใช้ประวัติกลุ่มตรวจวันและชื่อได้ตั้งแต่มีผู้อ่านคนแรก
     # สิทธิ์เทียบยอดจากหลายต้นทางและการจัดการยอดพักยังต้องผ่านเงื่อนไขเดิม
-    if not calendar_only and (len(sources) < 2 or origin[0] not in sources):
+    if not local_names_only and not calendar_only and (len(sources) < 2 or origin[0] not in sources):
         return None
     timestamps = {}
     for k, values in points.items():
@@ -192,8 +205,58 @@ def _history(conn, epoch, *, calendar_only=False):
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
     proof = EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
-                         _added_accounts(epoch, points), uncertain_readings=frozenset(uncertain))
+                         _added_accounts(epoch, points), uncertain_readings=frozenset(uncertain),
+                         verified_numeric_at=frozenset(numeric_names), incomplete_for_names=frozenset(incomplete))
     return proof._replace(new_starts=_new_starts(proof, incomplete)) if proof.added_accounts else proof
+
+
+def display_names(proof, zone, end):
+    """ใช้ชื่อท้ายช่วงกับ ID ต่อเนื่องเท่านั้น โดยไม่เปลี่ยนจุดอ่านจริงหรือฐานคิดเงิน"""
+    if not proof:
+        return proof
+    from komi_snmp_profiler.subject_identity import subject_name_is_placeholder
+
+    # การลดลงของตัวนับย่อยอาจเป็นการสร้างบัญชีใหม่ด้วย ID เดิม
+    first_drop = {}
+    for key in proof.drops:
+        _, kind, sid = key
+        if kind in ("user", "account"):
+            points = proof.points[key]
+            for a, b in zip(proof.timestamps[key], proof.timestamps[key][1:], strict=False):
+                if points[b] < points[a]:
+                    first_drop[kind, sid] = min(first_drop.get((kind, sid), b), b)
+                    break
+
+    def project(kind, original):
+        if not original:
+            return original
+        names = dict(original)
+        total = f"counter.{kind}.total.total"
+        for key, times in proof.timestamps.items():
+            field, subject, sid = key
+            if (field != total or subject != kind or not sid or sid.startswith("name:")):
+                continue
+            # เดินย้อนจากวันสิ้นสุด ไม่เอาการเปลี่ยนชื่อในอนาคตมาใส่รายงานเก่า
+            last = label = None
+            reset = first_drop.get((kind, sid))
+            for at in reversed(times):
+                if end and at.astimezone(zone).date() > end:
+                    continue
+                if reset and at >= reset:
+                    continue  # หลังเลขตก ยังใช้ ID อย่างเดียวรับรองการเปลี่ยนชื่อไม่ได้
+                name = original.get((sid, at))
+                if (at in proof.incomplete_for_names or subject_name_is_placeholder(
+                        sid, name, confirmed=at in proof.verified_numeric_at and bool(name and name.isdecimal()))):
+                    last = None
+                    continue
+                if last is None or last != proof.neighbors[at][1]:
+                    label = name
+                names[sid, at] = label
+                last = at
+        return names
+
+    return proof._replace(account_names=project("account", proof.account_names),
+                          user_names=project("user", proof.user_names))
 
 
 @dataclass(frozen=True)

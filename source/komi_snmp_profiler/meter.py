@@ -74,7 +74,7 @@ class MeterReader:
         self.allow_subject_export_fallback = allow_subject_export_fallback
         self.tls_policy = tls_policy
         self._subject_name_cache: dict[
-            tuple[str, MeterExportKind], tuple[tuple[str, str], dict[str, str]]
+            tuple[str, MeterExportKind], tuple[tuple[str, str], frozenset, dict[str, str]]
         ] = {}
         self.public_factory_credentials = (
             tuple(AdminCredential(password=value) for value in PUBLIC_FACTORY_ADMIN_PASSWORDS)
@@ -317,15 +317,23 @@ class MeterReader:
         allow_positional_names: bool = True,
     ) -> tuple[list, list[str]]:
         kinds: set[MeterExportKind] = set()
+        evidence = {"User": set(), "Track": set()}
         for counter in counters:
-            if not counter.subject_id:
+            if not counter.subject_id or counter.subject_type not in {"user", "account", "track"}:
                 continue
-            if not counter_name_is_placeholder(counter):
-                continue
-            if counter.subject_type == "user":
-                kinds.add("User")
-            elif counter.subject_type in {"account", "track"}:
-                kinds.add("Track")
+            kind = "User" if counter.subject_type == "user" else "Track"
+            missing = counter_name_is_placeholder(counter)
+            total = counter.count if counter.canonical_field.endswith(".total.total") else None
+            evidence[kind].add((counter.subject_id, total, None if missing else counter.subject_name))
+            if missing:
+                kinds.add(kind)
+        # ยกเลิกชื่อที่จำไว้ทันทีเมื่อเปลี่ยนเครื่อง รายชื่อ ยอด หรือชื่อจาก MFP
+        # ตรวจเฉพาะเมื่ออ่าน Web อยู่แล้ว ไม่สร้างรอบอ่านเพิ่มหรือใช้ตำแหน่งแถวจับคู่
+        for kind, values in evidence.items():
+            cache_key = host, kind
+            cached = self._subject_name_cache.get(cache_key)
+            if cached and (not allow_positional_names or cached[:2] != (scope, frozenset(values))):
+                self._subject_name_cache.pop(cache_key, None)
         if not kinds:
             return counters, []
         if scope is None:
@@ -339,8 +347,8 @@ class MeterReader:
         names_by_type: dict[str, dict[str, str]] = {}
         warnings: list[str] = []
         # The device's normal counter JSON may omit visible names. Long-lived
-        # polling callers may opt in to one bounded RAM Meter export per host/kind;
-        # the result is cached so every polling cycle does not create a new job.
+        # polling callers can opt in to a RAM Meter export. Reuse a positive
+        # mapping only while this printer's roster and counters remain unchanged.
         export_reader = self.export_reader
         if export_reader is None and self.allow_implicit_name_export:
             export_reader = self._export_source(tls_policy)
@@ -350,8 +358,8 @@ class MeterReader:
             subject_type = "user" if kind == "User" else "account"
             cache_key = (host, kind)
             cached = self._subject_name_cache.get(cache_key)
-            if cached and cached[0] == scope:
-                names_by_type[subject_type] = cached[1]
+            if cached:
+                names_by_type[subject_type] = cached[2]
                 continue
             try:
                 table = export_reader.read(host, kind)
@@ -365,7 +373,7 @@ class MeterReader:
                 warnings.append(f"RAM Meter export ไม่มีคู่ชื่อและ ID ของ {kind} ที่ยืนยันได้ จึงคง ID เดิม")
                 continue
             if scope is not None:
-                self._subject_name_cache[cache_key] = (scope, names)
+                self._subject_name_cache[cache_key] = (scope, frozenset(evidence[kind]), names)
             names_by_type[subject_type] = names
 
         enriched = []

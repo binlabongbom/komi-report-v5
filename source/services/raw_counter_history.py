@@ -16,7 +16,7 @@ from functools import lru_cache
 
 from database import _open
 from komi_snmp_profiler.models import MeterReading
-from komi_snmp_profiler.subject_identity import prefer_subject_name
+from komi_snmp_profiler.subject_identity import counter_name_is_placeholder, prefer_subject_name
 from services.counter_evidence import require_consistent_counters
 from services.observation_time import compare_observation_time, observation_stamp
 from services.roaming_report import AccountWindow
@@ -296,7 +296,8 @@ class RawCounterHistoryStore:
                     ).fetchone()
                     opening = float(previous_day[0]) if previous_day else value
                     review = json.loads(previous_day[1]) if previous_day else None
-                    if subject_type and previous_day and value >= opening and not review:
+                    if (subject_type and previous_day and value >= opening and not review
+                            and counter_name_is_placeholder(counter)):
                         subject_name = prefer_subject_name(subject_id, previous_day[3], subject_name)
                     from services.slot_cache_bridge import raw_baseline_after_gap
                     resolved = raw_baseline_after_gap(epoch, counter, previous_day[2] if previous_day else None)
@@ -361,7 +362,7 @@ class RawCounterHistoryStore:
                 previous = float(closing)
                 if ordering == 0:
                     continue
-                if subject_type and value >= previous and not review:
+                if subject_type and value >= previous and not review and counter_name_is_placeholder(counter):
                     subject_name = prefer_subject_name(subject_id, previous_name, subject_name)
                 if review:
                     next_delta = float(delta)

@@ -136,6 +136,12 @@ class PrinterAccessDialog(QDialog):
         self.hint.setStyleSheet(text_styles.label(C_TEXT2))
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
+        if manual_retry:
+            from ui.setup.web_access_guide import admin_advice
+            advice = QLabel(admin_advice())
+            advice.setWordWrap(True)
+            advice.setStyleSheet(text_styles.label(C_TEXT2))
+            layout.addWidget(advice)
         self.replace_existing = QCheckBox(tr("ใช้รหัสรวมกันสำหรับเครื่องที่เลือก",
                                             "Use the same password for the selected printers"))
         self.replace_existing.setChecked(True)
@@ -290,6 +296,10 @@ class PrinterAccessDialog(QDialog):
             self.title.setText(tr(f"ตรวจสอบไม่ผ่าน {total - passed} เครื่อง", f"Failed checks · {total - passed}"))
             self.hint.setText(tr("ดูสาเหตุที่แถวสีแดง หรือปิดเพื่อดูรายละเอียดในตาราง",
                                  "Review the red messages or close to see details in the table."))
+            if any(account_rejected(result) for result in results.values()):
+                from ui.setup.web_access_guide import admin_advice
+                self.hint.setText(self.hint.text() + "\n" + admin_advice())
+                self.hint.show()
             self.cancel.setText(tr("ปิด", "Close"))
             self.verify.setText(tr("กลับไปแก้ไข", "Back to edit"))
             self.verify.setDefault(False)

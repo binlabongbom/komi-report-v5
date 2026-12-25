@@ -117,7 +117,7 @@ def test_local_signed_fixture_rejects_bad_approval_and_unsigned_executable(tmp_p
 
 def test_private_build_retains_version_and_contract_checks():
     assert_current_version_alignment()
-    assert VERSION == "5.3.21"
+    assert VERSION == "5.3.22"
     assert updates.TRUSTED_POLICY_SHA256 is None
 
 
@@ -260,7 +260,7 @@ def test_enrolled_real_check_entry(tmp_path, monkeypatch):
 
     from services import signed_channel as channel
 
-    target = "5.3.22"
+    target = "5.3.23"
     name = updates._filename({"version": target})
     item = channel.EnrolledInstaller(target, name, len(DATA), hashlib.sha256(DATA).hexdigest(),
                                     "abcd"*128, "first", "https://fixture.example.org/test", 4102444800)
@@ -378,7 +378,7 @@ def test_enrolled_fast_check(group, monkeypatch, tmp_path):
     from services import signed_channel as channel
     from ui.update_panel import ReleaseChecks
 
-    target = "5.3.22"
+    target = "5.3.23"
     name = updates._filename({"version": target})
     item = channel.EnrolledInstaller(target, name, len(DATA), hashlib.sha256(DATA).hexdigest(),
                                     "abcd"*128, group, "https://fixture.example.org/test", 4102444800)

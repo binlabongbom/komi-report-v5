@@ -397,14 +397,26 @@ def test_group_day_matching_local_day_still_preserves_pending_identity(tmp_path,
             assert subject[1] == "รอตรวจ"
 
 
-@pytest.mark.parametrize("bad_name", ["", "STAFF", "Team"])
-def test_user_counter_never_inherits_an_account_label_or_skips_a_rename(tmp_path, bad_name):
+@pytest.mark.parametrize("bad_name", ["", "1"])
+def test_user_counter_never_inherits_an_account_label_when_its_own_name_is_missing(tmp_path, bad_name):
     from services.report_source_consistency import ReportSourceAmbiguity
 
     left, _ = _pair(tmp_path, user_names=["Staff"] * 3 + [bad_name] + ["Staff"] * 4)
     database.set_db_path(left)
     with pytest.raises(ReportSourceAmbiguity):
         require_comparable_report_sources([0], FEB, FEB)
+
+
+@pytest.mark.parametrize("temporary_name", ["STAFF", "Team"])
+def test_verified_user_rename_back_keeps_id_separate_from_account_at_midnight(tmp_path, temporary_name):
+    for path in _pair(tmp_path, user_names=["Staff"] * 3 + [temporary_name] + ["Staff"] * 4):
+        database.set_db_path(path)
+        for day, name, delta in ((FEB - timedelta(days=1), temporary_name, 3), (FEB, "Staff", 5)):
+            summary, rows = _http(day)
+            assert summary["totals"]["usage"] == delta
+            assert sorted((r["subject_type"], r["subject_name"], r["usage"]) for r in rows) == [
+                ("account", "Team", delta), ("user", name, delta),
+            ]
 
 
 @pytest.mark.parametrize("kind,usage,label", [

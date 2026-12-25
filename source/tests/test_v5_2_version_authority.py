@@ -28,7 +28,7 @@ from tools.version_gate import assert_current_version_alignment, assert_v5_2_ver
 
 
 def test_current_version_and_legacy_build_isolation():
-    assert APP_VERSION == "5.3.21"
+    assert APP_VERSION == "5.3.22"
     assert_current_version_alignment()
     with pytest.raises(RuntimeError, match="Legacy V5.2"):
         assert_v5_2_version_alignment()
@@ -38,10 +38,10 @@ def test_native_build_identity_is_derived_from_current_version_authority():
     assert WINDOWS_VERSION == APP_VERSION
     assert MACOS_VERSION == APP_VERSION
     assert DELIVERY_VERSION == APP_VERSION
-    assert PAYLOAD_NAME == "KOMI Report V5.3.21"
-    assert MACOS_APP_NAME == "KOMI Report V5.3.21"
-    assert INSTALLER_NAME == "KOMI_Report_V5_3_21_Windows_x64_RC.exe"
-    assert CUSTOMER_INSTALLER_NAME == "KOMI_Report_V5_3_21_Windows_x64_Online_Installer.exe"
+    assert PAYLOAD_NAME == "KOMI Report V5.3.22"
+    assert MACOS_APP_NAME == "KOMI Report V5.3.22"
+    assert INSTALLER_NAME == "KOMI_Report_V5_3_22_Windows_x64_RC.exe"
+    assert CUSTOMER_INSTALLER_NAME == "KOMI_Report_V5_3_22_Windows_x64_Online_Installer.exe"
 
 
 def test_v5_2_version_authority_rejects_old_new_build_metadata():
@@ -72,7 +72,7 @@ def test_joint_e2e_evidence_is_missing_hold_or_exact_identity_verified(tmp_path)
         """
 {
   "schema_version": 1,
-  "product_version": "5.3.21",
+  "product_version": "5.3.22",
   "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "contract_version": "v5.2-shared-2026-08-25-r2",
   "contract_sha256": "4884a4a6fb798ef0c36c88daca09cf2ae5df66ff609139f812880ab7322413bd",

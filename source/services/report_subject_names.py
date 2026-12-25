@@ -75,6 +75,7 @@ class SubjectNameIndex:
     slot_identities: dict
     pending: frozenset = frozenset()
     split_by_device: bool = False
+    verified_numeric: frozenset = frozenset()
 
     def by_printer(self):
         """ใช้หลักฐานชื่อชุดเดิม เปลี่ยนเฉพาะวิธีแบ่งแถวในรายงาน"""
@@ -130,7 +131,7 @@ class SubjectNameIndex:
         elif key in self.pending:
             # ชื่อที่ยังต้องตรวจไม่ใช้จับคู่ข้ามบัญชีหรือข้ามเครื่อง แม้สะกดเหมือนกัน
             group = f"pending:{key!r}"
-        elif not subject_name_is_placeholder(subject_id, name):
+        elif key in self.verified_numeric or not subject_name_is_placeholder(subject_id, name):
             # รวมเฉพาะตัวสะกดตรงกัน ชื่อ AT1 และ at1 แยกกันตามหน้าตั้งค่าของเครื่อง
             group = f"{kind}:name:{name}"
         else:
@@ -152,6 +153,7 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     names, identities, physical = {}, {}, {}
     pending = set()
     window_names = {}
+    verified_numeric = {}
     for source_rank, records in ((1, subjects), (0, raw_records)):
         previous_witness = None
         for index, record in enumerate(records):
@@ -170,6 +172,10 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
                 pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()
             observed = _name_observation(record)
+            if getattr(record, "confirmed_numeric_name", False) and name.isdecimal():
+                rank = (str(observed)[:10], source_rank)
+                if key not in verified_numeric or rank >= verified_numeric[key][1]:
+                    verified_numeric[key] = name, rank
             # คงศูนย์นำหน้าเฉพาะชื่อเลขที่พบในหลักฐานของช่วงเดียวกัน
             # รหัสสำรองที่เติมศูนย์เองไม่ยืนยันชื่อ และไม่ใช้รวมข้ามเครื่อง
             if name.isdecimal() and key in pending:
@@ -207,4 +213,14 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
         target = slot, identity, kind, subject_id
         if rank >= resolved[target][1]:
             resolved[target] = name, rank
-    return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities, frozenset(isolated))
+    verified = set()
+    for key, (name, rank) in verified_numeric.items():
+        slot, identity, kind, subject_id = key
+        if identity == f"slot:{slot}":
+            identity = slot_identities.get(slot, identity)
+        target = slot, identity, kind, subject_id
+        if rank >= resolved[target][1]:
+            resolved[target] = name, rank
+            verified.add(target)
+    return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities,
+                            frozenset(isolated), verified_numeric=frozenset(verified))

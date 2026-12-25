@@ -216,7 +216,12 @@ def test_offline_weekend_rejoin_counts_interval_once_while_other_keeps_reading(t
 
 
 @pytest.mark.parametrize("new_name", ["  Team  ", "001", "123"])
-def test_cosmetic_spacing_and_numeric_rename_keep_separate_printer_history(tmp_path, new_name):
+def test_cosmetic_spacing_and_numeric_rename_keep_separate_printer_history(tmp_path, new_name, monkeypatch):
+    subject = _subject
+
+    def named(*args):
+        return [replace(c, subject_name_source="registration") for c in subject(*args)]
+    monkeypatch.setattr("test_roster_fleet._subject", named)
     a = [(-1440, 10, [(1, "Team", 10)]), (-1410, 11, [(1, "Team", 11)]),
          (0, 11, [(1, new_name, 11)]), (20, 12, [(1, new_name, 12)])]
     b = [(-1440, 20, [(1, "Other", 20)]), (0, 20, [(1, "Other", 20)]),
@@ -233,16 +238,13 @@ def test_cosmetic_spacing_and_numeric_rename_keep_separate_printer_history(tmp_p
         assert not rows[1]["needs_review"]
         row = rows[0]
         assert row["subject_name"] == new_name.strip() and row["latest_total"] == 12
-        if new_name.strip() == "Team":
-            assert row["usage"] == 1 and not row["needs_review"]
-        else:
-            assert row["needs_review"] and row["usage"] <= 1
+        assert row["usage"] == 1 and not row["needs_review"]
         models = {m["name"]: m for m in peers._desktop_users(DAY)}
         assert models["Other"]["usage"] == 2 and models[new_name.strip()]["usage"] == row["usage"]
         _, sheet = _book(tmp_path / f"rename-{path.stem}.xlsx", DAY)
         cells = {r[0]: r for r in sheet}
         assert cells["Other"][-2:] == (2, "พร้อมใช้")
-        assert cells[new_name.strip()][-1] == ("ตรวจสอบ" if row["needs_review"] else "พร้อมใช้")
+        assert cells[new_name.strip()][-2:] == (1, "พร้อมใช้")
 
 
 def test_ten_to_fifty_and_remove_only_on_a_preserves_b_and_c_on_both_peers(tmp_path):

@@ -343,6 +343,9 @@ def main(
     if with_tray:
         from ui.agent_tray import AgentTray
         tray = AgentTray(agent.stop, parent=agent)
+        from ui.rename_notice import RenameNotice
+        tray.rename_notice = RenameNotice(tray, tray.tray)
+        agent.polling.subject_renamed.connect(tray.rename_notice.show)
         tray.tray.show()
     application.aboutToQuit.connect(agent.stop)
     wait_timer = QTimer()

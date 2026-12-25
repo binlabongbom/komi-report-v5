@@ -113,11 +113,12 @@ class SubjectDailyRecord:
     account_window: AccountWindow | None = None
     gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
     allocated_gap_usage: float = 0.0
+    confirmed_numeric_name: bool = False
 
 
 # Report aggregation only needs immutable attribute access. Keep its temporary
 # daily rows compact without changing the public dataclass used by collectors.
-_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0))
+_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0, False))
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,7 @@ class SubjectPeriodUsage:
     observed_usage: float | None = None
     gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
     allocated_gap_usage: float = 0.0
+    confirmed_numeric_name: bool = False
 
     @property
     def needs_review(self) -> bool:
@@ -914,10 +916,15 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
         bucket["warnings"].update(record.warnings)
         if record.closing_total is not None:
             # ชื่อเลขจากหลักฐานของรอบนี้อาจมีศูนย์นำหน้า ไม่ใช้เลข ID ตัดทอนชื่อ
-            if (window and window.name == record.subject_name and window.name.isdecimal()
+            if (getattr(record, "confirmed_numeric_name", False) and record.record_date >= bucket["latest_date"]):
+                bucket["name"] = bucket["confirmed_numeric_name"] = record.subject_name
+                bucket["_name_date"] = record.record_date.isoformat()
+            elif (window and window.name == record.subject_name and window.name.isdecimal()
                     and record.record_date >= bucket["latest_date"]):
                 bucket["name"] = window.name
-            else:
+            elif (bucket.get("confirmed_numeric_name") != bucket["name"]
+                  or (record.record_date >= bucket["latest_date"]
+                      and not subject_name_is_placeholder(record.subject_id, record.subject_name))):
                 update_subject_bucket_name(bucket, record.subject_id, record.subject_name, record.record_date)
         if record.closing_total is not None and (record.record_date >= bucket["latest_date"] or bucket['latest_total'] is None):
             bucket["latest_date"] = record.record_date
@@ -942,6 +949,7 @@ def subject_period_results(buckets):
             subject_type=subject_type,
             subject_id=subject_id,
             subject_name=bucket["name"],
+            confirmed_numeric_name=bucket.get("confirmed_numeric_name") == bucket["name"],
             latest_total=bucket["latest_total"],
             period_usage=bucket["period_usage"],
             reset_count=bucket["reset_count"],

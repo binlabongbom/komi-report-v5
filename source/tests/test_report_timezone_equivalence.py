@@ -112,7 +112,8 @@ def _group(day, *, fault=None, prior_hold=False, increase_at=None, early=False, 
                 continue
             web.record(0, _reading(utc, **counts), at=utc, serial=SERIAL, printer_name="Office", epoch_id=epoch)
             continue
-        changes = {"gap": {"account": None}, "reset": {"account": 1}, "rename": {"name": "TEAM"}}
+        changes = {"gap": {"account": None}, "reset": {"account": 1},
+                   "rename": {"name": "TEAM"}, "unconfirmed-name": {"name": "1"}}
         if hour == (2 if early else 9):
             counts.update(changes.get(fault, {}))
         counts["total"] = {0: 99, 18: 101 + step}.get(hour, counts["total"])
@@ -200,7 +201,7 @@ def test_constant_thai_day_preserves_account_review_from_an_earlier_reset():
         "wrong-count",
         "gap",
         "reset",
-        "rename",
+        "unconfirmed-name",
         "local-reset",
         "incomplete",
         "opening",
@@ -280,7 +281,20 @@ def test_indexed_peer_read_after_last_local_is_not_lost_or_added_to_the_account(
     assert datetime.fromisoformat(total.last_success).astimezone(THAI).hour == 18
 
 
-@pytest.mark.parametrize("fault", ["gap", "reset", "rename", "stale", "incomplete", "duplicate", "after-unindexed"])
+@pytest.mark.parametrize("early,increase_at", [(False, None), (False, 15), (True, None)])
+def test_verified_name_change_on_peer_preserves_id_baseline_and_returns_to_last_name(early, increase_at):
+    from test_group_calendar_peers import _http
+
+    day = date(2026, 10, 1)
+    _group(day, early=early, increase_at=increase_at, fault="rename")
+    require_comparable_report_sources([0], day, day)
+    summary, rows = _http(day - timedelta(days=1), day)
+    expected = int(increase_at is not None)
+    assert summary["totals"]["usage"] == expected
+    assert [(r["subject_name"], r["usage"]) for r in rows] == [("Team", expected)]
+
+
+@pytest.mark.parametrize("fault", ["gap", "reset", "unconfirmed-name", "stale", "incomplete", "duplicate", "after-unindexed"])
 def test_increase_does_not_hide_a_gap_or_unconfirmed_identity(fault):
     day = date(2026, 10, 1)
     _group(day, fault=fault, increase_at=15)
@@ -304,7 +318,7 @@ def test_flat_early_cache_is_not_a_second_group_day(early, prior_use):
 
 
 @pytest.mark.parametrize("fault", [
-    "gap", "reset", "rename", "local-reset", "incomplete", "wrong-count", "name",
+    "gap", "reset", "unconfirmed-name", "local-reset", "incomplete", "wrong-count", "name",
     "pending-empty", "missing-first", "delta", "closing", "identity", "duplicate", "before",
 ])
 def test_flat_early_cache_does_not_excuse_invalid_evidence(fault):
@@ -502,7 +516,7 @@ def test_inflight_local_projection_is_rechecked_once_before_returning(entry, tmp
         assert len(pending) == 1 and pending[0].result() > 0
 
 
-@pytest.mark.parametrize("fault", ["rename", "missing-last", "unfinished"])
+@pytest.mark.parametrize("fault", ["unconfirmed-name", "missing-last", "unfinished"])
 def test_users_http_does_not_publish_an_ambiguous_report(fault):
     from contextlib import closing
 

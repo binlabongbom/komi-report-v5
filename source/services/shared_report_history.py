@@ -194,6 +194,15 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
         if UNREVIEWED in epoch_issues and names_proof and names_proof.added_accounts:
             added_accounts = names_proof.added_accounts
             epoch_issues.remove(UNREVIEWED)
+        original_names = names_proof
+        if report_only and kind != 'device':
+            from services.roaming_report import display_names
+            if names_proof is None and not conn.execute("SELECT 1 FROM lan_peer_group").fetchone():
+                local = history(conn, epoch, local_names_only=True)
+                if local:
+                    # การอนุมัติวันเริ่มเก็บและยอดย้อนหลังยังใช้เงื่อนไขเดิมของกลุ่ม
+                    names_proof = local._replace(added_accounts=frozenset(), new_starts={})
+            names_proof = display_names(names_proof, zone, end)
         day_names = account_day_names(names_proof, zone)
         user_day_names = account_day_names(names_proof, zone, "user")
         offset = int(zone.utcoffset(None).total_seconds())
@@ -316,6 +325,10 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # they never invent an opening/closing read or sample timestamp.
                 metadata_item = item or next((entry for d, entry, _ in days if d > day), days[-1][1])
                 metadata = metadata_item['metadata']
+                if (names_proof and item and subject_type in ('account', 'user')
+                        and (metadata.get('subject_name') or '').isdecimal()
+                        and datetime.fromisoformat(item['last']['at']) in names_proof.verified_numeric_at):
+                    metadata = dict(metadata, confirmed_numeric_name=True)
                 flags = holds | set(projection.issues) | issues
                 closing = _number(item['high']['value']) if item else None
                 # ผูกช่วงที่อ่านได้กับวันและบัญชีจริงเท่านั้น ยอดตามบัญชีเรียกเก็บยังคงเดิม
@@ -353,7 +366,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # ธงการรีเซ็ตเก่ายังคงอยู่ที่ต้นทางและวันเดิม ยืนยันเฉพาะศูนย์ที่อ่านครบในวันที่แสดง
                 if (complete_day and not observed_zero_origin and closing == amount == 0
                         and flags <= SUBJECT_HOLDS and (flags or window)):
-                    observed_zero_origin = continuous_day_zero(names_proof, counter, zone, day, item)
+                    observed_zero_origin = continuous_day_zero(original_names, counter, zone, day, item)
                 first_usage = Fraction()
                 if (observed_zero_origin and initial_usage
                         and day == names_proof.timestamps[counter][0].astimezone(zone).date()):
@@ -452,6 +465,7 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         sample_count=r.count, first_success=r.first_at, last_success=r.last_at,
         incomplete=bool(r.issues or r.account_window), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
         account_window=r.account_window,
+        confirmed_numeric_name=r.metadata.get('confirmed_numeric_name', False),
         gap_intervals=tuple(
             (gap.start.at.isoformat(), gap.end.at.isoformat(), float(gap.amount), r.serial)
             for gap in r.gaps

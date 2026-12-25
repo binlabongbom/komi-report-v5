@@ -21,6 +21,25 @@ from services.peer_change_events import notify_local_change
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 MAX_PAGE_BYTES = 8 * 1024 * 1024
 
+# ระบุที่มาของชื่อในช่อง source เดิมของหลักฐาน Web เท่านั้น เพื่อนรุ่นก่อนจึงยัง
+# ตรวจแฮชและรับ v1/v2 ได้ ไม่เขียนทับชื่อ เลขประจำตัว หรือเหตุการณ์ย้อนหลัง
+VERIFIED_NUMERIC_NAMES = "+verified-numeric-names"
+
+
+def _reading_source(reading):
+    from komi_snmp_profiler.subject_identity import counter_name_is_placeholder, subject_name_is_placeholder
+
+    source = reading.source
+    if source.endswith(VERIFIED_NUMERIC_NAMES):
+        return source  # อ่านหลักฐานเดิมกลับมา ต้องคงแฮชเดิม
+    ambiguous = [c for c in reading.counters if c.subject_type in ("user", "account")
+                 and c.subject_id and str(c.subject_name or "").strip().isdecimal()
+                 and subject_name_is_placeholder(c.subject_id, c.subject_name)]
+    if (ambiguous and all(not counter_name_is_placeholder(c) for c in ambiguous)
+            and len(source) + len(VERIFIED_NUMERIC_NAMES) <= 256):
+        return source + VERIFIED_NUMERIC_NAMES
+    return source
+
 
 def _json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
@@ -198,6 +217,7 @@ class WebObservationStore:
         conn.execute("INSERT OR IGNORE INTO web_observation_state VALUES('origin',?)", (origin,))
         # The local observation origin is not company membership proof.
         reading_dict = reading.to_dict()
+        reading_dict["source"] = _reading_source(reading)
         reading_dict["counters"] = list(reading_dict["counters"])
         reading_dict["warnings"] = list(reading_dict["warnings"])
         payload = {"format": "komi.web.observation.v1", "origin": origin,

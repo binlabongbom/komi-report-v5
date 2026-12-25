@@ -61,6 +61,7 @@ if ($PrinterCertificates) {
 & $Python -m PyInstaller @issuerOptions @printerOptions --noconfirm --name 'KOMI Report V5.3' --onedir --windowed --noupx @(
     '--icon', "$source\Logo.ico",
     '--add-data', "$source/logo.png:.", '--add-data', "$source/Logo.ico:.",
+    '--add-data', "$source/../docs/web-connection-ssl-setting-c554e.png:docs",
     '--add-data', "$source/tools/default_profiles.json:tools",
     '--add-data', "$source/services/upgrade_baseline_catalog.json:services",
     '--collect-submodules', 'pysnmp', '--collect-submodules', 'uvicorn',

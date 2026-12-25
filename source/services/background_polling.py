@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 class BackgroundPollingCoordinator(QObject):
     device_updated = pyqtSignal(int)
     reading_saved = pyqtSignal(int)
+    subject_renamed = pyqtSignal(object)
     activity_changed = pyqtSignal()
     shared_settings_applied = pyqtSignal()
 
@@ -1389,6 +1390,15 @@ class BackgroundPollingCoordinator(QObject):
                 state.web_recovery = None
             if shared_result is not None and not shared_result.local:
                 return self._poll_result(device.slot, "peer_read_received", saved=True)
+            # read_printer() เท่านั้นที่ตั้ง local_reading การอ่านซ้ำหลังเปิดโปรแกรมหรือรับจากเพื่อนไม่แจ้งซ้ำ
+            if saved_event and reading is local_reading and not stale_view and raw_counter_count:
+                try:
+                    from services.subject_rename_notice import committed_renames
+                    changes = committed_renames(self.observations.path, saved_event)
+                    if changes:
+                        self.subject_renamed.emit(changes)
+                except Exception:
+                    log.warning("Unable to show the saved account rename notice")
             return True
         except WebRetryDeferred:
             return self._poll_result(device.slot, "poll_skipped_web_retry")

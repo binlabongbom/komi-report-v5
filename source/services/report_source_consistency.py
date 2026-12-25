@@ -104,6 +104,8 @@ class _CalendarProof:
         self.local_times = []
         self.extra = {}
         if proof and origin:
+            from services.roaming_report import display_names
+            self.identity_proof = display_names(proof, zone, None)
             for stamp in sorted(proof.neighbors):
                 self.by_day[stamp.astimezone(zone).date()].append(stamp)
             self.local_times = sorted(_stamp(s) for s, in conn.execute(
@@ -144,10 +146,20 @@ class _CalendarProof:
                 self.conn, [slot], start=left, end=right, report_only=True))
         return self.extra[left, right]
 
-    def _same_name(self, key, name, times):
+    def _same_name(self, key, name, times, *, local_end=None):
         _, kind, identity = key
         labels = self.proof.user_names if kind == "user" else self.proof.account_names
-        return labels is not None and all(labels.get((identity, at)) == name for at in times)
+        if labels is None:
+            return False
+        if all(labels.get((identity, at)) == name for at in times):
+            return True
+        # ชื่อในแคชต้องตรงกับจุดอ่านสุดท้ายบนเครื่องนั้นจริง ก่อนเทียบชื่อที่เปลี่ยนในวันกลุ่ม
+        # คงการตรวจเวลา ตัวนับ รหัสและยอดรวมทุกจุดตามเดิม ไม่ยืมชื่อจากรอบไร้ชื่อ
+        if not name or local_end is None or labels.get((identity, local_end)) != name:
+            return False
+        aliases = self.identity_proof.user_names if kind == "user" else self.identity_proof.account_names
+        current = aliases.get((identity, local_end))
+        return bool(current and all(aliases.get((identity, at)) == current for at in times))
 
     def _account_suffix(self, key, times, name, witness):
         """ต้นวันมีเฉพาะมิเตอร์รวม ใช้เฉพาะช่วงบัญชีที่มีชื่อตรงกันต่อเนื่องจนจบวัน"""
@@ -192,7 +204,7 @@ class _CalendarProof:
                 and len(gap.covered_days) == (current - prior).days
                 and gap.covered_days[0] == prior + timedelta(days=1) and gap.covered_days[-1] == current)
 
-    def _day_delta(self, key, start, first, low, high, name, *, id_only, gap_check):
+    def _day_delta(self, key, start, first, low, high, name, *, id_only, gap_check, local_end):
         """ตรวจส่วนเพิ่มที่จุดแรกกับจุดสุดท้ายของวันกลุ่มก่อนหน้าเท่านั้น"""
         before = self.proof.neighbors[start][0]
         if (before is None or key in self.proof.drops
@@ -205,7 +217,7 @@ class _CalendarProof:
         if previous is None or previous > low or prior_day.isoformat() in self.frozen:
             raise ReportSourceAmbiguity()
         # ตัวเลขของรอบไร้ชื่อใช้ตรวจความต่อเนื่องได้เท่านั้น ห้ามยกเป็นยอดบัญชี
-        if key[1] and not self._same_name(key, "" if id_only else name, (before, first)):
+        if key[1] and not self._same_name(key, "" if id_only else name, (before, first), local_end=local_end):
             raise ReportSourceAmbiguity()
         if first.astimezone(self.zone).date() != prior_day + timedelta(days=1):
             if not gap_check(before, first, low - previous):
@@ -344,7 +356,7 @@ class _CalendarProof:
                 raise ReportSourceAmbiguity()
             id_only = self._id_only_day(key, comparison_name, times, witness.account_window)
             expected = self._day_delta(key, start_of_day, times[0], low, high, comparison_name,
-                                       id_only=id_only, gap_check=gap_check)
+                                       id_only=id_only, gap_check=gap_check, local_end=last)
             # เครื่องที่ไม่เคยอ่านช่วงรีเซ็ตอาจบันทึกส่วนต่างเต็มจำนวน
             # ยอมรับเฉพาะศูนย์ที่กลุ่มพักไว้เมื่อมียอดสูงเดิมและคำเตือนครบทุกวัน
             all_days_flagged = all_days_flagged and DROP in witness.issues
@@ -378,12 +390,13 @@ class _CalendarProof:
             if kind == "user":
                 # หลักฐานผู้ใช้ต้องครบทุกจุด ไม่มีการยืมชื่อหรือสถานะของบัญชีเลขเดียวกัน
                 if (not identity or not comparison_name or other_issues or hold is not None
-                        or key in self.proof.drops or not self._same_name(key, comparison_name, times)):
+                        or key in self.proof.drops or not self._same_name(key, comparison_name, times, local_end=last)):
                     raise ReportSourceAmbiguity()
             elif kind:
                 if (kind != "account" or not identity or (not comparison_name and not id_only)
                         or other_issues - self.proof.allowed_holds(key)
-                        or (not id_only and partial is None and not self._same_name(key, comparison_name, times))):
+                        or (not id_only and partial is None and not self._same_name(
+                            key, comparison_name, times, local_end=last))):
                     raise ReportSourceAmbiguity()
                 # คงคำเตือนเดิมของบัญชีไว้ ห้ามสรุปว่าได้รับการตรวจแล้ว
                 if hold is not None and (

@@ -187,6 +187,8 @@ class SetupWizardV5(QDialog):
         # from querying a wrapper that Python has already released.
         self._wizard_child_dialogs: list[QDialog] = []
         self._access_prompt: PrinterAccessDialog | None = None
+        self._web_guide = None
+        self._web_checks = set()
         self._thread: QThread | None = None
         self._scan_thread: QThread | None = None
         self._worker: DeviceTestWorker | None = None
@@ -2392,6 +2394,7 @@ class SetupWizardV5(QDialog):
         self._auto_advance_pending = False
         self._test_generation += 1
         self._password_retry_target = None
+        self._web_checks.clear()
         generation = self._test_generation
         if only_host:
             slot = devices[0].slot
@@ -2476,6 +2479,7 @@ class SetupWizardV5(QDialog):
             if current is None or device_test_key(current) != report.connection_key:
                 return
         entry["result"] = payload
+        self._web_checks.add(report.host)
         entry["model"] = payload.get("model") or entry["model"]
         entry["serial"] = payload.get("serial") or entry["serial"]
         if entry.get("name_is_default"):
@@ -2536,6 +2540,36 @@ class SetupWizardV5(QDialog):
             self._access_prompt.show_result(report.host, payload)
         self._update_device_actions()
 
+    def _show_web_guide(self, checked):
+        from ui.setup.web_access_guide import WebAccessGuide, needs_guide
+
+        failed = [e for e in self._selected_entries() if e["host"] in checked and not e.get("is_virtual")
+                  and needs_guide(e["result"]) and not account_rejected(e["result"])]
+        if not failed or self._web_guide is not None:
+            return False
+        targets = tuple(PrinterTarget.from_entry(e) for e in failed)
+        generation = self._test_generation
+        guide = WebAccessGuide(self, [(e["name"], e["result"]) for e in failed])
+        self._web_guide = guide
+
+        def finished(result):
+            self._web_guide = None
+            if (result != int(QDialog.DialogCode.Accepted) or generation != self._test_generation
+                    or self._thread is not None or self._scan_thread is not None):
+                return
+            current = {e["host"]: PrinterTarget.from_entry(e) for e in self._selected_entries()}
+            if any(current.get(t.host) != t for t in targets):
+                return
+            # ใช้การตรวจปกติเท่านั้น รหัสที่ถูกปฏิเสธต้องให้ผู้ใช้ระบุใหม่
+            retry = next((PrinterTarget.from_entry(e) for e in failed if e["result"].get("credential_required")), None)
+            if retry and not retry.public_only:
+                self._confirm_printer_access(retry=retry)
+            else:
+                self._test_all(only_host=targets[0].host if len(targets) == 1 else None, allow_restore=True)
+
+        self._open_wizard_child(guide, finished)
+        return True
+
     def _test_finished(self) -> None:
         self._thread = None
         self._worker = None
@@ -2560,15 +2594,27 @@ class SetupWizardV5(QDialog):
                     QTimer.singleShot(0, lambda: self._confirm_printer_access(retry=target))
                 return
         retry, self._password_retry_target = self._password_retry_target, None
+        checked, self._web_checks = self._web_checks, set()
         if self._access_prompt is not None and self._access_prompt.checking:
             previous = self._access_prompt
             previous.finish_checks({e["host"]: e["result"] for e in self._selected_entries()})
+            if previous.reviewing and retry is None and checked:
+                from ui.setup.web_access_guide import needs_guide
+                if any(e["host"] in checked and needs_guide(e["result"]) and not account_rejected(e["result"])
+                       and not e.get("is_virtual")
+                       for e in self._selected_entries()):
+                    previous.reject()
+                    self._show_web_guide(checked)
+                    return
             if retry is None or not previous.reviewing:
                 return
             previous.reject()
         if retry is not None:
             self._secondary_auto_review = False
             self._confirm_printer_access(retry=retry)
+            return
+        if checked and self._show_web_guide(checked):
+            self._secondary_auto_review = False
             return
         try:
             self._configs()
