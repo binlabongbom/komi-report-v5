@@ -157,6 +157,10 @@ def test_modeless_rename_notice_shows_interval_not_a_fictitious_split(language):
         assert presenter.timer.isActive() and presenter.timer.isSingleShot()
         presenter.timer.timeout.emit()
         assert not label.isVisible()
+        window.hide()
+        presenter.show((("Printer 2", "user", "7", "001", "Team", fleet.START,
+                         fleet.START + timedelta(minutes=5), 10, 11),))
+        assert not window.isVisible() and not label.isVisible()
     finally:
         window.close()
         i18n.set_language(previous)

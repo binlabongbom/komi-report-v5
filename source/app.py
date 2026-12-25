@@ -486,7 +486,7 @@ class MainWindow(QMainWindow):
         self.pg_overview.sync_requested.connect(self._request_manual_poll)
         self._build_tray()
         from ui.rename_notice import RenameNotice
-        self.rename_notice = RenameNotice(self, self.tray, self)
+        self.rename_notice = RenameNotice(self, getattr(self, "tray", None), self)
         self.polling.subject_renamed.connect(self.rename_notice.show)
         QApplication.instance().commitDataRequest.connect(self._session_shutdown)
         self.registration.status_changed.connect(self._registration_status_changed)

@@ -17,7 +17,8 @@ class RenameNotice(QObject):
         title = tr("ตรวจพบการเปลี่ยนชื่อ", "Name change detected")
         message = notice_text(changes)
         if not self.window or not self.window.isVisible() or self.window.isMinimized():
-            self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 10000)
+            if self.tray is not None:
+                self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 10000)
             return
         if self.banner is None:
             label = self.banner = QLabel(self.window)
