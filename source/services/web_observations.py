@@ -24,14 +24,20 @@ MAX_PAGE_BYTES = 8 * 1024 * 1024
 # ระบุที่มาของชื่อในช่อง source เดิมของหลักฐาน Web เท่านั้น เพื่อนรุ่นก่อนจึงยัง
 # ตรวจแฮชและรับ v1/v2 ได้ ไม่เขียนทับชื่อ เลขประจำตัว หรือเหตุการณ์ย้อนหลัง
 VERIFIED_NUMERIC_NAMES = "+verified-numeric-names"
+TRACK_REGISTRATION = "+track-registration"
 
 
 def _reading_source(reading):
     from komi_snmp_profiler.subject_identity import counter_name_is_placeholder, subject_name_is_placeholder
 
     source = reading.source
-    if source.endswith(VERIFIED_NUMERIC_NAMES):
+    if source.endswith((VERIFIED_NUMERIC_NAMES, TRACK_REGISTRATION)):
         return source  # อ่านหลักฐานเดิมกลับมา ต้องคงแฮชเดิม
+    accounts = [c for c in reading.counters if c.subject_type == "account"]
+    if (accounts and all(getattr(c, "subject_name_source", None) == "registration"
+                         and c.subject_id and c.subject_name for c in accounts)
+            and len(source) + len(TRACK_REGISTRATION) + len(VERIFIED_NUMERIC_NAMES) <= 256):
+        source += TRACK_REGISTRATION
     ambiguous = [c for c in reading.counters if c.subject_type in ("user", "account")
                  and c.subject_id and str(c.subject_name or "").strip().isdecimal()
                  and subject_name_is_placeholder(c.subject_id, c.subject_name)]

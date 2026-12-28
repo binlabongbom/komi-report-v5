@@ -326,10 +326,19 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # they never invent an opening/closing read or sample timestamp.
                 metadata_item = item or next((entry for d, entry, _ in days if d > day), days[-1][1])
                 metadata = metadata_item['metadata']
+                # An allocation-only day has no roster of its own. A registration
+                # from a later read must not move a gap into a named bucket.
+                if report_only and kind == 'subject' and not item and original_names and subject_type == 'account':
+                    observed = datetime.fromisoformat(metadata_item['last']['at'])
+                    if (subject_id, observed) in (original_names.registration_labels or {}):
+                        metadata = dict(metadata, subject_name="")
                 if report_only and kind == 'subject' and original_names and item and subject_type == 'account':
                     at = datetime.fromisoformat(item['last']['at'])
                     label = original_names.account_names.get((subject_id, at))
-                    if (label and counter not in original_names.drops and at not in original_names.incomplete_for_names
+                    registered = (original_names.registration_labels or {}).get((subject_id, at))
+                    if registered:
+                        metadata = dict(metadata, current_account_label=registered)
+                    elif (label and counter not in original_names.drops and at not in original_names.incomplete_for_names
                             and (not label.isdecimal() or at in original_names.verified_numeric_at)):
                         metadata = dict(metadata, current_account_label=label)
                 if (names_proof and item and subject_type in ('account', 'user')

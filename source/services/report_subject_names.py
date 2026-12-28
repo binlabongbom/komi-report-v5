@@ -176,8 +176,8 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None, registra
                     current_labels[key] = label
             if any(getattr(w, "id_print_usage", 0) for w in getattr(record, "account_windows", ())):
                 id_only_usage.add(key)
-                if source_rank and kind == "account" and getattr(record, "current_account_label", None):
-                    current_labels[key] = record.current_account_label
+            if source_rank and kind == "account" and getattr(record, "current_account_label", None):
+                current_labels[key] = record.current_account_label
             if getattr(record, "account_window", None) or getattr(record, "account_windows", ()):
                 pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()

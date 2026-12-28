@@ -200,7 +200,8 @@ class MeterReader:
                 if (self.allow_subject_export_fallback and result.missing_subject_exports
                         and result.auth_state == WebAuthState.ADMIN and profile.web_scheme == "https"
                         and serial and serial.strip()):
-                    self._recover_subjects(host, serial, result.missing_subject_exports, counters, tls_policy, notes)
+                    self._recover_subjects(host, serial, result.missing_subject_exports, counters, tls_policy, notes,
+                                           track_directory=getattr(result, "track_directory", ()))
                 return self._reading_from_collection(
                     host, counters, result, notes,
                 )
@@ -286,7 +287,7 @@ class MeterReader:
             self.credential_store, connector=MeterCountExportConnector(tls_policy=tls_policy),
         )
 
-    def _recover_subjects(self, host, serial, missing_exports, counters, tls_policy, notes):
+    def _recover_subjects(self, host, serial, missing_exports, counters, tls_policy, notes, *, track_directory=()):
         """Keep the successful machine reading if the optional official export is unavailable."""
         source = self._export_source(tls_policy)
         for kind in dict.fromkeys(missing_exports):
@@ -300,6 +301,9 @@ class MeterReader:
                 if table.kind != kind:
                     raise ValueError("Unexpected meter export type")
                 recovered = subject_export_counters(table, serial)
+                if kind == "Track" and track_directory:
+                    recovered = AuthenticatedWebConnectionCounterConnector._attach_track_names(
+                        recovered, dict(track_directory))
             except (CredentialStoreError, WebConnectionError, ValueError, OSError, csv.Error) as error:
                 notes.append(f"{kind}: อ่านรายงาน Meter Count ไม่สำเร็จ ({type(error).__name__})")
             else:

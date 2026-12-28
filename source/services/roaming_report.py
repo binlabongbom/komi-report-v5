@@ -10,7 +10,7 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from database import report_read_checkpoint, report_read_components
-from services.web_observations import VERIFIED_NUMERIC_NAMES, _json
+from services.web_observations import TRACK_REGISTRATION, VERIFIED_NUMERIC_NAMES, _json
 
 DROP = "lower_counter_or_clock_conflict"
 UNREVIEWED = "counter_without_reviewed_baseline"
@@ -33,6 +33,7 @@ class EpochHistory(NamedTuple):
     # อ่านเลข ID ที่ตรงกับชื่อจริงได้ต่อเมื่อการอ่านระบุที่มาของชื่อโดยตรง
     verified_numeric_at: frozenset = frozenset()
     incomplete_for_names: frozenset = frozenset()
+    registration_labels: dict | None = None
 
     def allowed_holds(self, key):
         # ยอมรับคำเตือนเรื่องฐานเฉพาะตัวนับบัญชีที่ตรวจย้อนถึงรอบแรกได้
@@ -102,6 +103,30 @@ def _new_starts(proof, incomplete):
     return starts
 
 
+def _registration_labels(names, registered, incomplete, zone):
+    """Keep the directory label separate from the owner of earlier ID-only prints.
+
+    A counter day that opened without a name remains ID-only for accounting.
+    A single, consistent registration may label it, never certify its charges.
+    Do not collapse conflicting names or incomplete observations.
+    """
+    groups = defaultdict(list)
+    labels = {}
+    for (sid, at), name in names.items():
+        groups[sid, at.astimezone(zone).date()].append(at)
+        if name and at in registered and at not in incomplete:
+            labels[sid, at] = name
+    for (sid, _), times in groups.items():
+        if names[sid, min(times)] != "":
+            continue
+        named = [t for t in times if names[sid, t] != ""]
+        if (named and all((sid, t) in labels for t in named)
+                and len({labels[sid, t] for t in named}) == 1):
+            for t in named:
+                names[sid, t] = ""
+    return labels
+
+
 def history(conn, epoch, *, calendar_only=False, local_names_only=False):
     cache = report_read_components()
     key = ("group-report-evidence", conn.execute("pragma database_list").fetchone()[2],
@@ -138,6 +163,7 @@ def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
     account_names, user_names, observed = {}, {}, set()
     incomplete = set()
     numeric_names = set()
+    registered = set()
     uncertain = set()
     drops, sources, seen = set(), set(), set()
     # Hundreds of thousands of meter fields often carry just a few values.
@@ -172,8 +198,11 @@ def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
             return None
         # รอบเก่าที่ไม่มีสถานะยังใช้ตรวจมิเตอร์ได้ แต่ยืนยันยอดตั้งต้นผู้ใช้ใหม่ไม่ได้
         reading = p["reading"]
-        if str(reading.get("source") or "").endswith(VERIFIED_NUMERIC_NAMES):
+        source_name = str(reading.get("source") or "")
+        if source_name.endswith(VERIFIED_NUMERIC_NAMES):
             numeric_names.add(at)
+        if source_name.removesuffix(VERIFIED_NUMERIC_NAMES).endswith(TRACK_REGISTRATION):
+            registered.add(at)
         if at in observed or reading.get("auth_state") != "admin":
             uncertain.add(at)
         if at in uncertain or reading.get("warnings") != []:
@@ -211,8 +240,13 @@ def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
         times = timestamps[k] = sorted(values)
         if any(values[x] > values[y] for x, y in zip(times, times[1:], strict=False)):
             drops.add(k)
+    registration_labels = {}
+    if registered:
+        from services.shared_report_index import epoch_calendar
+        registration_labels = _registration_labels(account_names, registered, incomplete, epoch_calendar(conn, epoch))
     proof = EpochHistory(points, drops, timestamps, account_names, read_neighbors(observed), user_names,
                          _added_accounts(epoch, points), uncertain_readings=frozenset(uncertain),
+                         registration_labels=registration_labels,
                          verified_numeric_at=frozenset(numeric_names), incomplete_for_names=frozenset(incomplete))
     return proof._replace(new_starts=_new_starts(proof, incomplete)) if proof.added_accounts else proof
 
@@ -504,8 +538,13 @@ def account_windows(proof, key, zone, *, day_names=None):
         value = values[at]
         before, after = proof.neighbors[at]
         new_day = previous is None or previous.astimezone(zone).date() != day
+        previous_name = names.get((key[2], previous))
+        # The previous day's ID-only interval stays unassigned, but the actual
+        # closing registration is valid evidence for the next opening pair.
+        if new_day and key[1] == "account" and previous_name == "" and name:
+            previous_name = (proof.registration_labels or {}).get((key[2], previous), "")
         changed = previous is not None and (
-            not name or name != names.get((key[2], previous)) or value < values[previous]
+            not name or name != previous_name or value < values[previous]
         )
         skipped = previous is not None and before != previous
         if new_day:

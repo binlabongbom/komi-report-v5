@@ -7,7 +7,7 @@ import socket
 import ssl
 import warnings
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from http.cookiejar import Cookie, CookieJar
 from typing import Protocol
@@ -124,6 +124,8 @@ class WebCounterCollection:
     schema_version: str = "komi.meter.reading.v1"
     # Enabled subject directories whose counter response was empty or unsupported.
     missing_subject_exports: tuple[str, ...] = ()
+    # Only used within this read if the device supplied a name-only TXT instead.
+    track_directory: tuple[tuple[str, str], ...] = field(default=(), repr=False, compare=False)
 
 
 EMPTY_SUBJECT_DIRECTORY = {
@@ -940,7 +942,8 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 )
             counters = self.read_device_counters(session)
             missing_exports: list[str] = []
-            attributed, warnings = self._collect_attributed(session, common, missing_exports)
+            directory = {}
+            attributed, warnings = self._collect_attributed(session, common, missing_exports, directory)
             counters.extend(attributed)
             schema_version = "komi.meter.reading.v1"
             if is_950i_model(self.mono_950i_model) and attributed:
@@ -956,6 +959,7 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 tuple(warnings),
                 schema_version=schema_version,
                 missing_subject_exports=tuple(missing_exports),
+                track_directory=tuple(directory.items()) if "Track" in missing_exports else (),
             )
         except Exception as err:
             failure = err
@@ -1021,6 +1025,7 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
         session: ReadOnlyWebConnectionSession,
         common: dict[str, object],
         missing_exports: list[str] | None = None,
+        track_directory: dict[str, str] | None = None,
     ) -> tuple[list[WebCounterValue], list[str]]:
         counters: list[WebCounterValue] = []
         warnings: list[str] = []
@@ -1074,6 +1079,8 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                         and auth_type != "DeviceAndExtServer"):
                     try:
                         registered = self._track_registration(session, token, max_track)
+                        if track_directory is not None:
+                            track_directory.update(registered)
                     except (TypeError, ValueError, WebConnectionError, OSError):
                         # A directory is optional. Do not persist the response, exception
                         # text, credentials or a previous read's names on failure.
@@ -1165,13 +1172,25 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
 
         # A concurrent rename or disagreement must not replace what the
         # counter endpoint actually returned. Never join by order or total.
-        conflicts = {c.subject_id for c in counters if c.subject_id in names
-                     and not counter_name_is_placeholder(c)
-                     and c.subject_name != names[c.subject_id]}
-        return [replace(c, subject_name=names[c.subject_id], subject_name_source="registration")
-                if c.subject_type == "account" and c.subject_id in names
-                and c.subject_id not in conflicts and counter_name_is_placeholder(c)
-                else c for c in counters]
+        by_name = {}
+        for sid, name in names.items():
+            # Keep text exact, including leading zeroes. A malformed directory
+            # is never resolved by the order of its entries.
+            by_name[name] = sid if name not in by_name else None
+        conflicts = set()
+        for row in counters:
+            if row.subject_type != "account" or not row.subject_id or counter_name_is_placeholder(row):
+                continue
+            if names.get(row.subject_id) != row.subject_name:
+                conflicts.update((row.subject_id, by_name.get(row.subject_name)))
+        result = []
+        for row in counters:
+            sid = row.subject_id or by_name.get(row.subject_name)
+            if (row.subject_type == "account" and sid in names and sid not in conflicts
+                    and by_name[names[sid]] == sid):
+                row = replace(row, subject_id=sid, subject_name=names[sid], subject_name_source="registration")
+            result.append(row)
+        return result
 
     @staticmethod
     def _registered_user_names(payload: dict[str, object]) -> dict[str, str]:
@@ -1306,7 +1325,7 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 subject_id = str(item.get("AuthNo", ""))
                 fields = ("UserName", "AuthUserName")
             else:
-                subject_id = str(item.get("TrackID", ""))
+                subject_id = str(item["TrackID"]) if item.get("TrackID") is not None else ""
                 fields = ("TrackName", "TrackInfo")
             # รับชื่อจากช่องชื่อเท่านั้น ค่า null หรือโครงสร้างข้อมูลไม่ใช่ชื่อ
             subject_name = next((str(item[k]).strip() for k in fields

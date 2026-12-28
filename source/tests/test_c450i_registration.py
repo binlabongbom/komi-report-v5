@@ -126,6 +126,120 @@ def test_directory_returns_after_id_only_prints_on_both_reports(tmp_path):
             assert (account[0], account[-3], account[-2]) == ("Current", None, 3)
 
 
+def test_directory_looks_up_exact_names_and_ids_without_using_row_position():
+    from komi_snmp_profiler.models import WebCounterValue
+
+    def counter(sid, label):
+        return WebCounterValue("counter.account.print.total", "Print", 7, "Track", "test",
+                               subject_type="account", subject_id=sid, subject_name=label,
+                               subject_name_source="counter" if label else None)
+
+    rows = [counter(None, "001"), counter(None, "1"), counter("11", ""),
+            counter(None, "team"), counter(None, "Other")]
+    for mapping in ({"11": "Team", "7": "1", "12": "001"}, {"12": "001", "11": "Team", "7": "1"}):
+        result = Admin._attach_track_names(rows, mapping)
+        assert [(r.subject_id, r.subject_name) for r in result] == [
+            ("12", "001"), ("7", "1"), ("11", "Team"), (None, "team"), (None, "Other")]
+        assert [r.count for r in result] == [7] * 5
+    assert Admin._attach_track_names(rows, {"3": "001", "4": "001"}) == rows
+    conflict = [counter("2", "Old"), counter(None, "New")]
+    assert Admin._attach_track_names(conflict, {"2": "New"}) == conflict
+
+
+def test_name_only_track_export_uses_only_same_read_directory_and_matching_serial():
+    import test_meter_coverage as coverage
+    from komi_snmp_profiler.connectors import WebCounterCollection
+    from komi_snmp_profiler.models import WebAuthState
+
+    source = Mock()
+    result = WebCounterCollection((coverage.MACHINE_TOTAL,), "fixture", WebAuthState.ADMIN,
+                                  missing_subject_exports=("Track",), track_directory=(("7", "001"), ("8", "1")))
+    reader = coverage.reader(result, source)
+    source.read.return_value = coverage.export(kind="Track", name="001")
+    reading = reader.read(coverage.HOST, model="C450i", serial="S1")
+    assert len(reading.counters) == 5
+    assert {(r.subject_id, r.subject_name) for r in reading.counters[1:]} == {("7", "001")}
+    assert reader.read(coverage.HOST, model="C450i", serial="S2").counters == (coverage.MACHINE_TOTAL,)
+
+
+@pytest.fixture
+def registered_peers(monkeypatch):
+    from dataclasses import replace
+    import test_group_calendar_peers as peers
+
+    make_reading = peers._reading
+
+    def registered_reading(*args, **kwargs):
+        label = kwargs.pop("name")
+        value = make_reading(*args, name="", **kwargs)
+        if not label:
+            return value
+        return replace(value, counters=tuple(Admin._attach_track_names(value.counters, {"1": label})))
+
+    monkeypatch.setattr(peers, "_reading", registered_reading)
+    return peers
+
+
+@pytest.mark.parametrize("label", ["Current", "001"])
+def test_roster_after_missing_labels_does_not_block_or_lose_id_prints(tmp_path, registered_peers, label):
+    from contextlib import closing
+    import database
+    from openpyxl import load_workbook
+
+    peers = registered_peers
+    paths = peers._pair(tmp_path, readers="ABAAB", names=["", "", "", label, label],
+                        minutes=(510, 520, 530, 540, 550), steps=(0, 1, 2, 3, 3), account_print=True)
+    for path in paths:
+        database.set_db_path(path)
+        summary, users = peers._http(peers.FEB)
+        assert summary["totals"]["usage"] == 3
+        user, = users
+        assert (user["subject_name"], user["usage"], user["latest_total"]) == (label, 3, 8)
+        row, = peers._desktop_users(peers.FEB)
+        assert (row["name"], row["usage"], row["review"]) == (label, 3, True)
+        book = tmp_path / f"{path.stem}-registered.xlsx"
+        peers._export(book, peers.FEB, peers.FEB)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            account, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            assert (account[0], account[-3], account[-2]) == (label, None, 3)
+
+
+def test_new_directory_does_not_assign_yesterdays_missing_read_to_a_name(tmp_path, registered_peers):
+    from datetime import date
+    import database
+
+    peers = registered_peers
+    day = date(2026, 12, 28)
+    paths = peers._pair(tmp_path, day=day, readers="AABBBBBA", names=[""] * 7 + ["Current"],
+                        minutes=(-3*1440+620, -3*1440+700, -2*1440+660, -2*1440+694,
+                                 -2*1440+970, 509, 537, 540),
+                        aggregate_only=(0,), steps=(0, 0, 0, 1, 1, 2, 3, 3))
+    for path in paths:
+        database.set_db_path(path)
+        for start, pages in ((day, 1), (day.replace(day=1), 3)):
+            summary, users = peers._http(start, day)
+            assert summary["totals"]["usage"] == pages
+            user, = users
+            assert user["subject_name"] == "Current" and user["latest_total"] == 8
+            assert user["needs_review"] and not user["usage_available"]
+        with database._open(commit=False) as conn:
+            assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+
+
+def test_registered_last_read_is_the_next_days_opening_after_handoff(tmp_path, registered_peers):
+    import database
+
+    peers = registered_peers
+    paths = peers._pair(tmp_path, readers="AABA", names=["", "Current", "Current", "Current"],
+                        minutes=(380, 400, 430, 440), steps=(0, 1, 2, 3), account_print=True)
+    for path in paths:
+        database.set_db_path(path)
+        summary, users = peers._http(peers.FEB)
+        assert summary["totals"]["usage"] == 2
+        user, = users
+        assert (user["subject_name"], user["latest_total"], user["usage"]) == ("Current", 8, 2)
+
+
 def test_registration_preview_requires_explicit_columns_and_same_read():
     from services.account_registration import match_registration
     from komi_snmp_profiler.meter_export import parse_meter_export

@@ -210,7 +210,7 @@ class _CalendarProof:
         current = aliases.get((identity, local_end))
         return bool(current and all(aliases.get((identity, at)) == current for at in times))
 
-    def _account_suffix(self, key, times, name, witness):
+    def _account_suffix(self, key, times, name, witness, local_end):
         """ต้นวันมีเฉพาะมิเตอร์รวม ใช้เฉพาะช่วงบัญชีที่มีชื่อตรงกันต่อเนื่องจนจบวัน"""
         values = self.proof.points[key]
         window = witness.account_window
@@ -226,7 +226,7 @@ class _CalendarProof:
         # รอบแรกของบัญชีใหม่ที่ส่งมาเฉพาะ ID พิสูจน์ได้เพียงค่าดิบ
         # ให้ตรวจเวลาและจำนวนตัวอย่างต่อ แต่คงสถานะรอตรวจ ไม่ตั้งยอดเปิดเป็นศูนย์
         if (key in self.proof.added_accounts and observed[0] == self.proof.timestamps[key][0]
-                and self._id_only_day(key, name, observed, window)):
+                and self._id_only_day(key, name, observed, window, local_end)):
             return observed
         if (len(observed) < 2 or not name or window.name != name or not window.reportable
                 or not self._same_name(key, name, observed)
@@ -278,7 +278,13 @@ class _CalendarProof:
         if previous is None or previous > low or prior_day.isoformat() in self.frozen:
             raise ReportSourceAmbiguity()
         # ตัวเลขของรอบไร้ชื่อใช้ตรวจความต่อเนื่องได้เท่านั้น ห้ามยกเป็นยอดบัญชี
-        if key[1] and not self._same_name(key, "" if id_only else name, (before, first), local_end=local_end):
+        registered_close = (
+            key[1] == "account" and not id_only and bool(name)
+            and (self.proof.registration_labels or {}).get((key[2], before)) == name
+            and self.proof.account_names.get((key[2], first)) == name
+        )
+        if key[1] and not registered_close and not self._same_name(
+                key, "" if id_only else name, (before, first), local_end=local_end):
             raise ReportSourceAmbiguity()
         if first.astimezone(self.zone).date() != prior_day + timedelta(days=1):
             if not gap_check(before, first, low - previous):
@@ -328,7 +334,7 @@ class _CalendarProof:
                 return label == name and at in self.local_times
         return False
 
-    def _id_only_day(self, key, name, times, window):
+    def _id_only_day(self, key, name, times, window, local_end):
         # แคชอาจเก็บ ID เป็นป้ายแทนชื่อเมื่อไม่เคยพบชื่อจริง ตรวจทุกเหตุการณ์
         # ในกลุ่มก่อนรับเฉพาะยอดดิบ โดยยังบังคับให้ช่วงบัญชีนี้รอตรวจ
         _, kind, identity = key
@@ -338,7 +344,9 @@ class _CalendarProof:
             and not window.reportable and not window.preserve_allocation
             and all(self.proof.account_names.get((identity, at)) == "" for at in times)
             # ชื่อเก่าที่แคชไว้ข้ามเที่ยงคืนเป็นเพียงป้ายแสดงผล วันกลุ่มนี้ยังรอตรวจ
-            and (name in ("", identity) or self._carried_account_label(key, name, times[0])
+            and (name in ("", identity)
+                 or (self.proof.registration_labels or {}).get((identity, local_end)) == name
+                 or self._carried_account_label(key, name, times[0])
                  or self._historical_label_only(key, name, times[0]))
         )
 
@@ -427,13 +435,13 @@ class _CalendarProof:
             # ไม่ให้หน้าที่เกิดก่อนทราบชื่อถูกคิดเป็นยอดของบัญชีนั้น
             missing_at_start = start_of_day not in points
             if missing_at_start:
-                times = self._account_suffix(key, times, comparison_name, witness)
+                times = self._account_suffix(key, times, comparison_name, witness, last)
             # ใช้จุดแรกและสุดท้ายของวันกลุ่มตามบันทึกจริง ไม่แบ่งผลต่างของแคชตามเวลา
             # วันที่ไม่มีจุดจริงไม่สร้างยอดศูนย์ ส่วนยอดข้ามเส้นแบ่งที่พิสูจน์ไม่ได้ยังถูกกันไว้
             low, high = points.get(times[0]), points.get(times[-1])
             if low is None or high is None:
                 raise ReportSourceAmbiguity()
-            id_only = self._id_only_day(key, comparison_name, times, witness.account_window)
+            id_only = self._id_only_day(key, comparison_name, times, witness.account_window, last)
             expected = self._day_delta(key, start_of_day, times[0], low, high, comparison_name,
                                        id_only=id_only, gap_check=gap_check, local_end=last)
             # เครื่องที่ไม่เคยอ่านช่วงรีเซ็ตอาจบันทึกส่วนต่างเต็มจำนวน
