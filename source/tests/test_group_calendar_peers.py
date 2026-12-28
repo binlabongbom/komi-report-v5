@@ -28,7 +28,7 @@ WEST = timezone(timedelta(hours=-5))
 
 def _pair(tmp_path, *, day=FEB, group=UTC, hosts=(THAI, THAI), readers="AAAAAAAA",
           steps=(0, 0, 3, 3, 3, 8, 8, 8), minutes=(-60, -10, 15, 419, 420, 435, 500, 510),
-          names=None, user_names=None, aggregate_only=()):
+          names=None, user_names=None, aggregate_only=(), account_print=False):
     """ส่งเฉพาะหลักฐาน Web ไม่ส่งแคช แล้วส่งซ้ำย้อนลำดับเหมือนหลังกลับมาออนไลน์"""
     start = datetime.combine(day, time.min, THAI)
     paths = {"A": database.get_db_path(), "B": tmp_path / "receiver.sqlite3"}
@@ -41,6 +41,9 @@ def _pair(tmp_path, *, day=FEB, group=UTC, hosts=(THAI, THAI), readers="AAAAAAAA
     def reading_at(at, index):
         n = steps[index]
         reading = _reading(at, total=100 + n, account=None if index in aggregate_only else 5 + n, name=names[index])
+        if account_print and index not in aggregate_only:
+            counter = replace(reading.counters[-1], canonical_field="counter.account.print.total")
+            reading = replace(reading, counters=(*reading.counters, counter))
         if user_names is None:
             return reading
         user = replace(reading.counters[-1], canonical_field="counter.user.total.total",
@@ -208,6 +211,28 @@ def test_returning_reader_cannot_skip_a_missing_intermediate_group_day(tmp_path)
     with database._open(commit=False) as conn:
         assert conn.execute("SELECT COUNT(*) FROM web_observations").fetchone() == (7,)
         assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+
+
+def test_id_print_delta_is_visible_without_attributing_a_name_or_charge(tmp_path):
+    # Same account ID on consecutive group reads. A weekend is not a daily interval.
+    paths = _pair(tmp_path, readers="ABAAB", names=[""] * 5, account_print=True,
+                  minutes=(-3 * 1440 + 600, 510, 553, 823, 851), steps=(0, 1, 2, 2, 3))
+    for path in paths:
+        database.set_db_path(path)
+        summary, users = _http(FEB)
+        item, = users
+        assert summary["totals"]["usage"] == 2
+        assert item["latest_total"] == 8 and item["subject_name"] == "1"
+        assert item["usage_available"] and item["usage"] == 2 and item["needs_review"]
+        row, = _desktop_users(FEB)
+        assert row["usage"] == 2 and row["review"] and not row["quantity_verified"]
+        book = tmp_path / f"{path.stem}-by-id.xlsx"
+        _export(book, FEB, FEB)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            account, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            assert account[-3:] == (None, 2, "ข้อมูลไม่ครบ")
+        with database._open(commit=False) as conn:
+            assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
 
 
 def test_peer_work_with_a_gap_keeps_id_only_counters_out_of_daily_charges(tmp_path):

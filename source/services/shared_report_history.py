@@ -14,7 +14,7 @@ from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
 from services.roaming_report import (
     SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, continuous_day_zero,
-    first_print_usage, measured_from_zero,
+    first_print_usage, id_print_deltas, measured_from_zero,
 )
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
@@ -195,6 +195,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             added_accounts = names_proof.added_accounts
             epoch_issues.remove(UNREVIEWED)
         original_names = names_proof
+        id_prints = id_print_deltas(original_names, zone) if kind == 'subject' and report_only else {}
         if report_only and kind != 'device':
             from services.roaming_report import display_names
             if names_proof is None and not conn.execute("SELECT 1 FROM lan_peer_group").fetchone():
@@ -338,6 +339,12 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     holds_allowed = names_proof.allowed_holds(counter) if names_proof else SUBJECT_HOLDS
                     if window.reportable and (not billing_safe or flags - holds_allowed):
                         window = replace(window, reportable=False)
+                    by_id = id_prints.get((subject_id, day), 0) if subject_type == "account" else 0
+                    if (by_id and not window.reportable and not window.name and not window.preserve_allocation
+                            and billing_safe and not estimated and not (flags - holds_allowed)
+                            and by_id <= _number(item['last']['value']) - _number(item['first']['value'])):
+                        window = replace(window, id_print_usage=by_id,
+                                         note="นับเฉพาะหน้าพิมพ์ที่ยืนยันตาม ID ภายในวัน ยังไม่ยืนยันชื่อและราคา")
                     closing = _number(item['last']['value'])
                     remarks = remarks | {window.note}
                 elif proof and subject_type and DROP in flags and item:

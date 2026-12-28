@@ -152,6 +152,7 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     """
     names, identities, physical = {}, {}, {}
     pending = set()
+    id_only_usage = set()
     window_names = {}
     verified_numeric = {}
     for source_rank, records in ((1, subjects), (0, raw_records)):
@@ -168,6 +169,8 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
             if not kind or not subject_id:
                 continue
             key = slot, identity, kind, subject_id
+            if any(getattr(w, "id_print_usage", 0) for w in getattr(record, "account_windows", ())):
+                id_only_usage.add(key)
             if getattr(record, "account_window", None) or getattr(record, "account_windows", ()):
                 pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()
@@ -222,5 +225,9 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
         if rank >= resolved[target][1]:
             resolved[target] = name, rank
             verified.add(target)
+    # A historical label is not proof of who printed on a later ID-only interval.
+    for key in id_only_usage:
+        resolved[key] = key[-1], None
+        verified.discard(key)
     return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities,
                             frozenset(isolated), verified_numeric=frozenset(verified))

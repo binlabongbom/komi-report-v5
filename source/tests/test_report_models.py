@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import date
 from threading import Event
@@ -88,7 +90,12 @@ def test_users_snapshot_does_not_retain_raw_and_legacy_cache_is_scoped(monkeypat
         public_rows[0]['by_slot'][0]['total'] = 999
     with pytest.raises(TypeError):
         legacy.data['prepared_models']['legacy_raw'] = ()
-    load_report_snapshot(4, period, database_path=tmp_path / 'other.db', **kwargs)
+    # Group revision checks open the selected DB read-only before the mocked loaders run.
+    other = tmp_path / "other.db"
+    assert get_db_path().parent == tmp_path
+    with closing(sqlite3.connect(get_db_path())) as source, closing(sqlite3.connect(other)) as target:
+        source.backup(target)
+    load_report_snapshot(4, period, database_path=other, **kwargs)
     assert len(calls) == 2 and calls[0] != calls[1]
     kwargs['shared'] = SnapshotDataCache()
     load_report_snapshot(4, period, **kwargs)

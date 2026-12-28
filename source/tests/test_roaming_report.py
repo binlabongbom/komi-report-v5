@@ -10,6 +10,46 @@ from services.roaming_report import _history, accepts_local, interval_note
 from services.web_observations import _json
 
 
+@pytest.mark.parametrize("fault", [
+    "reset", "missing", "uncertain", "rename", "numeric", "boundary", "different_roster",
+    "no_print", "wrong_device_delta", "wrong_account_delta", "unchanged", "conflict",
+])
+def test_unlabelled_usage_requires_matching_print_and_total_evidence(fault):
+    from services.roaming_report import EpochHistory, id_print_deltas, read_neighbors
+
+    a = datetime(2026, 12, 28, 16, 59, tzinfo=UTC)
+    b = a + timedelta(minutes=2)
+    account = ("counter.account.total.total", "account", "1")
+    printed = ("counter.account.print.total", "account", "1")
+    device = ("counter.total.total", "", "")
+    points = {account: {a: 2, b: 3}, printed: {a: 2, b: 3}, device: {a: 99, b: 100},
+              ("counter.print.total", "", ""): {a: 90, b: 91}}
+    proof = EpochHistory(points, set(), {}, {("1", a): "", ("1", b): ""}, read_neighbors([a, b]))
+    zone = UTC
+    assert id_print_deltas(proof, zone) == {("1", a.date()): 1}
+    if fault == "reset":
+        points[account][b] = points[printed][b] = 0
+    elif fault == "missing":
+        proof = proof._replace(neighbors=read_neighbors([a, a + timedelta(minutes=1), b]))
+    elif fault == "uncertain":
+        proof = proof._replace(uncertain_readings={b})
+    elif fault in {"rename", "numeric", "conflict"}:
+        proof.account_names["1", b] = {"rename": "Team", "numeric": "001", "conflict": None}[fault]
+    elif fault == "boundary":
+        zone = timezone(timedelta(hours=7))
+    elif fault == "different_roster":
+        points["counter.account.total.total", "account", "2"] = {b: 0}
+    elif fault == "no_print":
+        del points[printed][a]
+    elif fault == "wrong_device_delta":
+        points[device][b] = 99
+    elif fault == "wrong_account_delta":
+        points[printed][b] = 4
+    elif fault == "unchanged":
+        points[printed][b] = points[account][b] = 2
+    assert not id_print_deltas(proof, zone)
+
+
 def evidence(rows):
     db = sqlite3.connect(":memory:")
     db.executescript("""

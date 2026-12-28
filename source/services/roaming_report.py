@@ -275,13 +275,62 @@ class AccountWindow:
     reportable: bool = False
     # วันที่อ่านครบหลังตัวนับเคยลด อาจมียอดจัดสรรบางส่วนอยู่แล้ว
     preserve_allocation: bool = False
+    # ปริมาณตาม ID ซึ่งตรวจสอบกับ Print ของเครื่องแล้ว ไม่ยืนยันตัวบุคคลหรือราคา
+    id_print_usage: int = 0
+
+
+def id_print_deltas(proof, zone):
+    """Reconcile consecutive, unnamed account increments inside one group day and epoch."""
+    if not proof:
+        return {}
+    device = proof.points.get(("counter.total.total", "", ""), {})
+    printed = proof.points.get(("counter.print.total", "", ""), {})
+    by_time = defaultdict(dict)
+    ambiguous = set()
+    for (field, kind, sid), values in proof.points.items():
+        if field == "counter.account.total.total" and kind == "account" and sid and not sid.startswith("name:"):
+            for at, value in values.items():
+                by_time[at][sid] = value
+                before = proof.neighbors[at][0]
+                if (proof.account_names.get((sid, at)) != "" or at in proof.uncertain_readings
+                        or (before in values and values[before] > value)):
+                    ambiguous.add((sid, at.astimezone(zone).date()))
+    usage = defaultdict(int)
+    for at, current in by_time.items():
+        before = proof.neighbors[at][0]
+        previous = by_time.get(before)
+        day = at.astimezone(zone).date()
+        if (not previous or previous.keys() != current.keys() or before.astimezone(zone).date() != day
+                or at in proof.uncertain_readings or before in proof.uncertain_readings
+                or any(t not in device or t not in printed for t in (before, at))):
+            continue
+        # A reset, a missing ID or an excess over the physical meter cannot establish a split.
+        changes = {sid: count - previous[sid] for sid, count in current.items()}
+        if min(changes.values()) < 0 or sum(changes.values()) > device[at] - device[before]:
+            continue
+        print_delta = printed[at] - printed[before]
+        if print_delta <= 0 or print_delta > device[at] - device[before]:
+            continue
+        candidates = {}
+        for sid, amount in changes.items():
+            if not amount or int(amount) != amount or (sid, day) in ambiguous:
+                continue
+            totals = proof.points.get(("counter.account.print.total", "account", sid), {})
+            if at in totals and before in totals and totals[at] - totals[before] == amount:
+                candidates[sid] = int(amount)
+        if sum(candidates.values()) <= print_delta:
+            for sid, amount in candidates.items():
+                usage[sid, day] += amount
+    return usage
 
 
 def report_usage(record):
     """ยอดแสดงผลเท่านั้น คงยอดจัดสรรและหลักฐานเรียกเก็บเดิมไว้"""
     observed = getattr(record, "observed_usage", None)
     usage = float(record.period_usage) if observed is None else observed
-    return max(0.0, usage - getattr(record, "allocated_gap_usage", 0.0))
+    # Adjacent same-day pages were never in the allocated gap or the named usage.
+    by_id = sum(getattr(w, "id_print_usage", 0) for w in getattr(record, "account_windows", ()))
+    return max(0.0, usage - getattr(record, "allocated_gap_usage", 0.0)) + by_id
 
 
 def usage_evidence(record):

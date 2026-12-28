@@ -10,6 +10,19 @@ from services.report_user_counters import UserCounter
 from test_report_excel_export import _raw, _subject
 
 
+def test_id_print_amount_does_not_credit_older_name_or_match_another_printer():
+    from services.report_subject_names import build_subject_name_index
+    from services.roaming_report import AccountWindow
+
+    first = replace(subject(name="AT6", subject_id="6"),
+                    account_windows=(AccountWindow("", None, "ID only", id_print_usage=1),))
+    second = subject(name="AT6", subject_id="6", slot=1, serial="B")
+    names = build_subject_name_index([first, second], [raw(name="AT6", subject_id="6")])
+    assert names.name(first) == "6"
+    assert names.name(second) == "AT6"
+    assert names.group_key(first) != names.group_key(second)
+
+
 def subject(day=1, *, name="00123", slot=0, serial="A", subject_id="00123", usage=5):
     observed = date(2026, 8, day)
     return replace(_subject(observed, slot=slot, identity=f"serial:{serial}",
