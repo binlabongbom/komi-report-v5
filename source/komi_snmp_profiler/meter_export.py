@@ -201,7 +201,11 @@ def subject_export_counters(table: MeterExportTable, expected_serial: str) -> li
             field = "total.total"
         elif major in {"printer", "print", "copy"} and grouped_total:
             field = "copy.total" if major == "copy" else "print.total"
-        elif major in {"scan / fax", "scan/fax"} and (leaf == "scans" or (len(subheaders) == 1 and sub == "scans")):
+        # C450i repeats "Scans" under both Total and Large Size. Only the
+        # cumulative total is comparable with the device counter.
+        elif major in {"scan / fax", "scan/fax"} and (
+                (section in {"", "total"} and leaf == "scans")
+                or (len(subheaders) == 1 and sub == "scans")):
             field = "scan_fax.scan_total"
         elif not subheaders:
             field = flat_fields.get(heading)

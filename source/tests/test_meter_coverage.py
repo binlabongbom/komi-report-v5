@@ -150,6 +150,16 @@ def test_flat_japanese_export_uses_named_totals_only():
         ("total.total", 20), ("print.total", 17), ("copy.total", 3), ("scan_fax.scan_total", 0))}
 
 
+def test_track_uses_total_scans_not_large_size_scans():
+    text = ("Serial No.,S1\nAccount Name,Printer,Scan / Fax,,\n,Total,Total,Large Size,\n"
+            ",Total,Scans,Scans,Fax TX\nBlue,11,8,2,1\n")
+    counts = subject_export_counters(parse_meter_export(text.encode(), "Track"), "S1")
+    assert [(c.canonical_field, c.count) for c in counts] == [
+        ("counter.account.print.total", 11), ("counter.account.scan_fax.scan_total", 8)]
+    with pytest.raises(ValueError, match="Ambiguous"):
+        subject_export_counters(parse_meter_export(text.replace("Large Size", "Total").encode(), "Track"), "S1")
+
+
 def test_grouped_export_locates_total_after_monochrome_component():
     text = ("Serial No.,S1\nUser Name,Total Counter,,,Printer,,\n,Total,,,Total,,\n"
             ",Black,Total,Color,Black,Total,Color\nAlice,10,30,20,4,11,7\n")

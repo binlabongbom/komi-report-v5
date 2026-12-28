@@ -280,7 +280,7 @@ class AccountWindow:
 
 
 def id_print_deltas(proof, zone):
-    """Reconcile consecutive, unnamed account increments inside one group day and epoch."""
+    """Reconcile ID-only prints, including a directory returning at an unchanged meter."""
     if not proof:
         return {}
     device = proof.points.get(("counter.total.total", "", ""), {})
@@ -289,12 +289,24 @@ def id_print_deltas(proof, zone):
     ambiguous = set()
     for (field, kind, sid), values in proof.points.items():
         if field == "counter.account.total.total" and kind == "account" and sid and not sid.startswith("name:"):
-            for at, value in values.items():
+            last_label = {}
+            for at in sorted(values):
+                value = values[at]
                 by_time[at][sid] = value
                 before = proof.neighbors[at][0]
-                if (proof.account_names.get((sid, at)) != "" or at in proof.uncertain_readings
-                        or (before in values and values[before] > value)):
-                    ambiguous.add((sid, at.astimezone(zone).date()))
+                day = at.astimezone(zone).date()
+                name = proof.account_names.get((sid, at))
+                previous = last_label.get(day)
+                # A first named observation must corroborate the unchanged ID.
+                # Do not cross a missing read, conflicting label, rename or reset.
+                if (name is None or at in proof.uncertain_readings
+                        or (before in values and values[before] > value)
+                        or (name and (previous is None or at in proof.incomplete_for_names
+                                     or before not in values
+                                     or (not previous and values[before] != value)))
+                        or (previous and previous != name)):
+                    ambiguous.add((sid, day))
+                last_label[day] = name
     usage = defaultdict(int)
     for at, current in by_time.items():
         before = proof.neighbors[at][0]

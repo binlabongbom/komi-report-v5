@@ -114,11 +114,12 @@ class SubjectDailyRecord:
     gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
     allocated_gap_usage: float = 0.0
     confirmed_numeric_name: bool = False
+    current_account_label: str | None = None
 
 
 # Report aggregation only needs immutable attribute access. Keep its temporary
 # daily rows compact without changing the public dataclass used by collectors.
-_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0, False))
+_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0, False, None))
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ class SubjectPeriodUsage:
     gap_intervals: tuple[tuple[str, str, float, str], ...] = ()
     allocated_gap_usage: float = 0.0
     confirmed_numeric_name: bool = False
+    current_account_label: str | None = None
 
     @property
     def needs_review(self) -> bool:
@@ -930,6 +932,7 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
             bucket["latest_date"] = record.record_date
             bucket["latest_total"] = record.closing_total
             bucket["latest_at"] = record.last_success
+            bucket["current_account_label"] = getattr(record, "current_account_label", None)
             bucket["device_name_snapshot"] = record.device_name_snapshot
             bucket["device_serial_snapshot"] = record.device_serial_snapshot
 
@@ -957,6 +960,7 @@ def subject_period_results(buckets):
             incomplete_days=bucket["incomplete_days"],
             sample_count=bucket["sample_count"],
             latest_at=bucket["latest_at"],
+            current_account_label=bucket.get("current_account_label"),
             warnings=tuple(sorted(bucket["warnings"])),
             account_windows=tuple(bucket.get("account_windows", ())),
             observed_usage=bucket.get("observed_usage"),

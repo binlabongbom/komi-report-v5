@@ -229,6 +229,7 @@ class ReadOnlyWebConnectionSession:
         "api/AppReqGetCounterInfo/_Total",
         "api/AppReqGetAuthCounter",
         "api/AppReqGetUserAuthSetting",
+        "api/AppReqGetTrackSetting",
         "api/AppReqGetTrackCounterInfo",
     }
     SESSION_FORM_PATHS = {"ulogin.cgi", "login.cgi", "a_user.cgi"}
@@ -910,9 +911,11 @@ class LegacyAuthenticatedWebConnectionCounterConnector(LegacyWebConnectionCounte
 class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
     """Open one Administrator session, read counters, and always log out and clear cookies."""
 
-    def __init__(self, *, read_user_registration: bool = False, mono_950i_model: str = "", **kwargs) -> None:
+    def __init__(self, *, read_user_registration: bool = False, read_track_registration: bool = False,
+                 mono_950i_model: str = "", **kwargs) -> None:
         super().__init__(**kwargs)
         self.read_user_registration = read_user_registration
+        self.read_track_registration = read_track_registration
         self.mono_950i_model = mono_950i_model
 
     def collect_with_credential(self, host: str, credential: AdminCredential) -> WebCounterCollection:
@@ -1066,6 +1069,15 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
             stage = "Account Track counter metadata"
             try:
                 max_track = self._bounded_max(_nested(common, "MFP.MaxTrack", 100))
+                registered = {}
+                if (self.read_track_registration and token and track_type != "Password"
+                        and auth_type != "DeviceAndExtServer"):
+                    try:
+                        registered = self._track_registration(session, token, max_track)
+                    except (TypeError, ValueError, WebConnectionError, OSError):
+                        # A directory is optional. Do not persist the response, exception
+                        # text, credentials or a previous read's names on failure.
+                        warnings.append("Account Track Registration: อ่านทะเบียนไม่ได้ เก็บยอดตามรหัสจากเครื่อง")
                 stage = "Account Track counter request"
                 payload = session.post_json(
                     endpoint,
@@ -1080,6 +1092,8 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
                 )
                 stage = "Account Track counter response"
                 account_counters = self._parse_attributed_payload(payload, "account")
+                if registered:
+                    account_counters = self._attach_track_names(account_counters, registered)
                 counters.extend(account_counters)
                 if not account_counters:
                     if missing_exports is not None:
@@ -1099,6 +1113,65 @@ class AuthenticatedWebConnectionCounterConnector(WebConnectionCounterConnector):
             else:
                 warnings.append("อ่าน Total Meter สำเร็จ แต่ยังยืนยันสถานะ User Authentication และ Account Track ไม่ได้")
         return counters, warnings
+
+    @staticmethod
+    def _track_registration(session, token: str, max_track: int) -> dict[str, str]:
+        """C450i Web Connection, Account Track Registration (003_002_TRA000).
+
+        Request private entries in the UI's 50-slot ranges in the existing
+        admin session. Only the explicit TrackID/TrackName pair may leave here.
+        """
+        names = {}
+        for start in range(1, max_track + 1, 50):
+            end = min(start + 49, max_track)
+            payload = session.post_json("api/AppReqGetTrackSetting", {
+                "TrackListCondition": {
+                    "TrackType": "Private",
+                    "ObtainCondition": {"Type": "IndexList", "IndexRange": {"Start": start, "End": end}},
+                    "BackUp": "false",
+                },
+                "Token": token,
+            })
+            if _nested(payload, "MFP.Result.ResultInfo") != "Ack":
+                raise ValueError("Unconfirmed registration response")
+            listing = _nested(payload, "MFP.TrackList")
+            if not isinstance(listing, dict):
+                raise ValueError("Missing registration list")
+            size = listing.get("ArraySize")
+            rows = listing.get("Track", [])
+            if isinstance(rows, dict):
+                rows = [rows]
+            if not isinstance(rows, list) or str(len(rows)) != str(size) or len(rows) > end - start + 1:
+                raise ValueError("Invalid registration page")
+            for row in rows:
+                if not isinstance(row, dict) or row.get("TrackType", "Private") != "Private":
+                    raise ValueError("Unexpected registration entry")
+                raw, name = row.get("TrackID"), row.get("TrackName")
+                sid = str(raw)
+                if (type(raw) not in (str, int) or not re.fullmatch(r"[0-9]{1,12}", sid)
+                        or not start <= int(sid) <= end or sid in names):
+                    raise ValueError("Invalid or ambiguous registration ID")
+                if (not isinstance(name, str) or not name.strip() or len(name) > 2048
+                        or not name.isprintable()):
+                    raise ValueError("Missing registration name")
+                names[sid] = name.strip()
+            if len(rows) < 50:
+                break
+        return names
+
+    @staticmethod
+    def _attach_track_names(counters, names):
+        from .subject_identity import counter_name_is_placeholder
+
+        # A concurrent rename or disagreement must not replace what the
+        # counter endpoint actually returned. Never join by order or total.
+        conflicts = {c.subject_id for c in counters if c.subject_id in names
+                     and not counter_name_is_placeholder(c)
+                     and c.subject_name != names[c.subject_id]}
+        return [replace(c, subject_name=names[c.subject_id], subject_name_source="registration")
+                if c.subject_type == "account" and c.subject_id in names
+                and c.subject_id not in conflicts and counter_name_is_placeholder(c)
+                else c for c in counters]
 
     @staticmethod
     def _registered_user_names(payload: dict[str, object]) -> dict[str, str]:

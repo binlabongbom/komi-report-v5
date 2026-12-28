@@ -142,7 +142,7 @@ class SubjectNameIndex:
         return result
 
 
-def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
+def build_subject_name_index(subjects, raw_records, *, checkpoint=None, registration=None):
     """Keep the latest real name for each exact subject on a physical printer.
 
     A slot-only legacy record may join one known identity only when the entire
@@ -153,6 +153,7 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     names, identities, physical = {}, {}, {}
     pending = set()
     id_only_usage = set()
+    current_labels = {}
     window_names = {}
     verified_numeric = {}
     for source_rank, records in ((1, subjects), (0, raw_records)):
@@ -169,8 +170,14 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
             if not kind or not subject_id:
                 continue
             key = slot, identity, kind, subject_id
+            if source_rank and registration is not None:
+                label = registration.label_for(record)
+                if label:
+                    current_labels[key] = label
             if any(getattr(w, "id_print_usage", 0) for w in getattr(record, "account_windows", ())):
                 id_only_usage.add(key)
+                if source_rank and kind == "account" and getattr(record, "current_account_label", None):
+                    current_labels[key] = record.current_account_label
             if getattr(record, "account_window", None) or getattr(record, "account_windows", ()):
                 pending.add(key)
             name = str(getattr(record, "subject_name", "") or "").strip()
@@ -229,5 +236,11 @@ def build_subject_name_index(subjects, raw_records, *, checkpoint=None):
     for key in id_only_usage:
         resolved[key] = key[-1], None
         verified.discard(key)
+    # This is a display label for this exact snapshot. A pending allocation
+    # stays isolated even if its current account is now known by name.
+    for key, name in current_labels.items():
+        resolved[key] = name, None
+        if name.isdecimal():
+            verified.add(key)
     return SubjectNameIndex({key: value[0] for key, value in resolved.items()}, slot_identities,
                             frozenset(isolated), verified_numeric=frozenset(verified))

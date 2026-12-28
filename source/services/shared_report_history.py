@@ -326,6 +326,12 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # they never invent an opening/closing read or sample timestamp.
                 metadata_item = item or next((entry for d, entry, _ in days if d > day), days[-1][1])
                 metadata = metadata_item['metadata']
+                if report_only and kind == 'subject' and original_names and item and subject_type == 'account':
+                    at = datetime.fromisoformat(item['last']['at'])
+                    label = original_names.account_names.get((subject_id, at))
+                    if (label and counter not in original_names.drops and at not in original_names.incomplete_for_names
+                            and (not label.isdecimal() or at in original_names.verified_numeric_at)):
+                        metadata = dict(metadata, current_account_label=label)
                 if (names_proof and item and subject_type in ('account', 'user')
                         and (metadata.get('subject_name') or '').isdecimal()
                         and datetime.fromisoformat(item['last']['at']) in names_proof.verified_numeric_at):
@@ -340,11 +346,11 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     if window.reportable and (not billing_safe or flags - holds_allowed):
                         window = replace(window, reportable=False)
                     by_id = id_prints.get((subject_id, day), 0) if subject_type == "account" else 0
-                    if (by_id and not window.reportable and not window.name and not window.preserve_allocation
+                    if (by_id and not window.reportable and not window.preserve_allocation
                             and billing_safe and not estimated and not (flags - holds_allowed)
                             and by_id <= _number(item['last']['value']) - _number(item['first']['value'])):
                         window = replace(window, id_print_usage=by_id,
-                                         note="นับเฉพาะหน้าพิมพ์ที่ยืนยันตาม ID ภายในวัน ยังไม่ยืนยันชื่อและราคา")
+                                         note="นับเฉพาะหน้าพิมพ์ที่ยืนยันตาม ID ภายในวัน ไม่ใช้ชื่อปัจจุบันยืนยันผู้พิมพ์ย้อนหลังหรือคิดเงิน")
                     closing = _number(item['last']['value'])
                     remarks = remarks | {window.note}
                 elif proof and subject_type and DROP in flags and item:
@@ -473,6 +479,7 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         incomplete=bool(r.issues or r.account_window), warnings=r.remarks + ((review_labels(r.issues),) if r.issues else ()),
         account_window=r.account_window,
         confirmed_numeric_name=r.metadata.get('confirmed_numeric_name', False),
+        current_account_label=r.metadata.get('current_account_label'),
         gap_intervals=tuple(
             (gap.start.at.isoformat(), gap.end.at.isoformat(), float(gap.amount), r.serial)
             for gap in r.gaps

@@ -122,6 +122,8 @@ class MeterReader:
             tls_policy=tls_policy,
             scheme=profile.web_scheme,
             read_user_registration=is_950i_model(model),
+            read_track_registration=bool(scope and profile.web_scheme == "https" and
+                                         re.search(r"\bC450i\b", model, re.IGNORECASE)),
             mono_950i_model=model if is_950i_model(model) else "",
         )
         credential: AdminCredential | None = None
