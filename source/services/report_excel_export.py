@@ -414,6 +414,12 @@ def _write_report_workbook(target, report):
             sheet.column_dimensions[column].width = 27
     detail_notes = [record for record in report.raw_counter_records if record.remarks]
     if detail_notes:
+        # Local history can sort by a cached name that the other reader never received.
+        # Use the identifiers shown on this sheet and keep IDs such as "001" as text.
+        detail_notes.sort(key=lambda r: (
+            r.record_date, r.device_slot, r.device_serial_snapshot, r.subject_id,
+            r.canonical_field, r.last_success or "", r.remarks,
+        ))
         notes = workbook.create_sheet(_export_text('หมายเหตุรายละเอียด', 'Counter notes'))
         _note_row(notes, 1, ['Slot', 'Serial', _export_text('วันลงยอด', 'Posting date'), _export_text('ตัวนับ', 'Counter'),
                           _export_text('รหัสผู้ใช้/บัญชี', 'User/account ID'), _export_text('อ่านสำเร็จจริงล่าสุด', 'Last successful read'),

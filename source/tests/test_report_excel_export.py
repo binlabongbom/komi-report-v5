@@ -114,6 +114,34 @@ def _raw(
     )
 
 
+def test_counter_notes_same_order_with_and_without_cached_names(tmp_path):
+    day = date(2026, 8, 6)
+    raw = _raw(day, slot=0, field="counter.account.print.total", label="Print",
+               delta=1, subject=True, serial="MFP-A")
+    first = replace(raw, subject_type="account", subject_id="001",
+                    subject_name="Z", remarks=("Gap",))
+    second = replace(first, subject_id="1", subject_name="A", remarks=("Start",))
+    # The local history orders by name. A receiver may only have the IDs.
+    local = (second, first)
+    peer = (replace(first, subject_name="001"), replace(second, subject_name="1"))
+    for lang, tab in (("th", "หมายเหตุรายละเอียด"), ("en", "Counter notes")):
+        rows = []
+        for side, counters in (("local", local), ("peer", peer)):
+            data = CloudReportsExportData(
+                (), (), (), (), (), (), (day.isoformat(), day.isoformat()), None,
+                datetime(2026, 8, 6, tzinfo=UTC), raw_counter_records=counters,
+                sections=("users",),
+            )
+            path = export_cloud_reports_xlsx(tmp_path / f"{side}-{lang}.xlsx", data, language=lang)
+            book = load_workbook(path, read_only=True, data_only=True)
+            try:
+                rows.append(list(book[tab].values)[1:])
+            finally:
+                book.close()
+        assert rows[0] == rows[1]
+        assert [(row[4], row[6]) for row in rows[0]] == [("001", "Gap"), ("1", "Start")]
+
+
 def test_cloud_reports_export_writes_six_wide_safe_views(tmp_path):
     day = date(2026, 8, 6)
     first = _usage(day, slot=0, identity="serial:SER-A", name="MFP 1", total=120)
