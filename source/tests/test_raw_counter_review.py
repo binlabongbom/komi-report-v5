@@ -97,7 +97,7 @@ def test_raw_review_labels_are_visible_in_screen_and_excel():
     from services.report_excel_export import _raw_total
     from ui.cloud_reports import CloudReportsWidget
     rows = load_raw_counter_history([0])
-    assert "รอตรวจสอบ" in _raw_total(rows)
+    assert "ข้อมูลมิเตอร์ไม่ครบ" in _raw_total(rows)
     assert "25" in _raw_total(rows)
     from PyQt6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
@@ -110,7 +110,7 @@ def test_raw_review_labels_are_visible_in_screen_and_excel():
     values = [table.item(row, column).text()
               for row in range(table.rowCount()) for column in range(table.columnCount())
               if table.item(row, column) is not None]
-    assert any("25" in value and "รอตรวจสอบ" in value for value in values)
+    assert any("25" in value and "ข้อมูลมิเตอร์ไม่ครบ" in value for value in values)
     view.close()
 
 

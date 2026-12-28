@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { allPages, GroupChanged, readReportPage, ReportPending, type DateRange } from "../lib/report-page";
 import type {
   Device,
   HistoryGranularity,
@@ -16,8 +17,6 @@ import { displayReportDay, formatDate, parseReportDay, type Language, tr } from 
 import { SystemView, UsageView } from "./report-views";
 
 type ViewId = "overview" | "users" | "printers" | "usage" | "system";
-type DateRange = { start: string; end: string };
-type PageResponse<T> = { items: T[]; next_offset: number | null; snapshot_token?: string };
 type Health = { status: string; device_count: number; online_count: number };
 type AccessMode = { authenticated: boolean; reportPasswordless: boolean };
 
@@ -43,36 +42,20 @@ function NavIcon({ icon }: { icon: ViewId }) {
 }
 
 async function json<T>(url: string): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+  const report = url.startsWith("/api/reports/");
+  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(report ? 28_000 : 20_000) });
   if (response.status === 401) {
     window.location.href = "/login";
     throw new Error("Authentication required");
   }
+  if (report && response.status === 410) throw new GroupChanged();
+  if (report && response.status === 409) {
+    const { detail } = await response.json();
+    if (detail === "report_group_changed") throw new GroupChanged();
+    if (detail === "report_source_ambiguous") throw new ReportPending();
+  }
   if (!response.ok) throw new Error(url);
   return response.json();
-}
-
-function reportUrl(path: string, range: DateRange | null, extra: Record<string, string> = {}) {
-  const params = new URLSearchParams(extra);
-  if (range?.start) params.set("period_start", range.start);
-  if (range?.end) params.set("period_end", range.end);
-  const query = params.toString();
-  return query ? `${path}?${query}` : path;
-}
-
-async function allPages<T>(path: string, range: DateRange | null, extra: Record<string, string> = {}) {
-  const items: T[] = [];
-  let offset = 0;
-  let snapshotToken: string | undefined;
-  for (;;) {
-    const page = await json<PageResponse<T>>(reportUrl(path, range, {
-      ...extra, limit: "500", offset: String(offset), ...(snapshotToken ? { snapshot_token: snapshotToken } : {}),
-    }));
-    items.push(...page.items);
-    if (page.next_offset == null) return items;
-    snapshotToken = page.snapshot_token;
-    offset = page.next_offset;
-  }
 }
 
 function ReportDateInput({ id, label, calendarLabel, value, min, max, onChange }: {
@@ -113,7 +96,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [usageLoading, setUsageLoading] = useState(false);
   const [systemLoading, setSystemLoading] = useState(false);
-  const [reportFailures, setReportFailures] = useState<string[]>([]);
+  const [reportError, setReportError] = useState<"pending" | "unavailable" | null>(null);
   const [usageError, setUsageError] = useState(false);
   const [systemFailures, setSystemFailures] = useState<string[]>([]);
   const [periodError, setPeriodError] = useState("");
@@ -156,41 +139,31 @@ export default function Home() {
       setDevices([]);
       setUsers([]);
       setReportLoadedAt(null);
-      setReportFailures([]);
+      setReportError(null);
     }
     setLoading(true);
-    const results = await Promise.allSettled([
-      json<Overview>(reportUrl("/api/reports/overview", selected)),
-      allPages<HistoryItem>("/api/reports/history", selected, { granularity: "daily" }),
-      json<{ items: Device[] }>("/api/devices"),
-      allPages<UserItem>("/api/reports/users", selected),
-    ]);
-    if (request !== reportRequest.current) return;
-    const failures: string[] = [];
-    const [overviewResult, historyResult, deviceResult, userResult] = results;
-    if (overviewResult.status === "rejected") failures.push("overview");
-    if (historyResult.status === "rejected") failures.push("history");
-    if (deviceResult.status === "rejected") failures.push("devices");
-    if (userResult.status === "rejected") failures.push("users");
-    // Commit a complete report together, preserving the last successful view
-    // on a partial failure instead of mixing data from different refreshes.
-    if (overviewResult.status === "fulfilled" && historyResult.status === "fulfilled"
-        && deviceResult.status === "fulfilled" && userResult.status === "fulfilled") {
-      setOverview(overviewResult.value);
-      setHistory(historyResult.value);
-      setDevices(deviceResult.value.items);
-      setUsers(userResult.value);
+    const current = () => request === reportRequest.current;
+    try {
+      const result = await readReportPage(json, selected, current);
+      if (!result || !current()) return;
+      setOverview(result.overview);
+      setHistory(result.history);
+      setDevices(result.devices);
+      setUsers(result.users);
       setReportLoadedAt(new Date().toISOString());
+      setReportError(null);
+    } catch (error) {
+      if (current()) setReportError(error instanceof ReportPending || error instanceof GroupChanged ? "pending" : "unavailable");
+    } finally {
+      if (current()) setLoading(false);
     }
-    setReportFailures(failures);
-    setLoading(false);
   }, []);
 
   const loadUsage = useCallback(async (granularity: HistoryGranularity) => {
     const request = ++usageRequest.current;
     setUsageLoading(true);
     try {
-      const items = await allPages<HistoryItem>("/api/reports/history", null, { granularity });
+      const items = await allPages<HistoryItem>(json, "/api/reports/history", null, { granularity });
       if (request === usageRequest.current) {
         setUsageHistory(items);
         setUsageLoadedAt(new Date().toISOString());
@@ -288,13 +261,6 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [accessMode, active, range, usageGranularity, loading, usageLoading, systemLoading,
       loadHealth, refreshReports, loadUsage, loadSystem]);
-  const failureNames = useMemo(() => reportFailures.map(item => ({
-    overview: tr(language, "ภาพรวม", "overview"),
-    history: tr(language, "กราฟ", "charts"),
-    devices: tr(language, "เครื่องพิมพ์", "printers"),
-    users: tr(language, "ผู้ใช้งาน", "users"),
-  })[item]).filter(Boolean), [language, reportFailures]);
-
   function applyRange() {
     const selected = { start: parseReportDay(draftRange.start), end: parseReportDay(draftRange.end) };
     if (!selected.start || !selected.end || selected.start > selected.end) {
@@ -338,8 +304,13 @@ export default function Home() {
   let view = <CloudOverview overview={overview} history={history} users={users} loading={loading && !reportLoadedAt} language={language}/>;
   if (active === "users") view = <CloudUsers users={users} overview={overview} language={language}/>;
   if (active === "printers") view = <CloudPrinters key={`${range.start}|${range.end}`} overview={overview} history={history} devices={devices} language={language}/>;
-  if (isPeriodReport && !reportLoadedAt && reportFailures.length > 0) {
-    view = <div className="empty-state" role="status"><strong>{tr(language, "ยังโหลดข้อมูลไม่ได้", "Report data could not be loaded")}</strong><p>{tr(language, "ลองใหม่เมื่อเชื่อมต่อได้ ข้อมูลที่โหลดไม่ได้ไม่ใช่ยอดใช้งานศูนย์", "Retry when connected. Unavailable data does not mean zero usage.")}</p></div>;
+  if (isPeriodReport && !reportLoadedAt && reportError) {
+    view = <div className="empty-state" role="status">
+      <strong>{reportError === "pending"
+        ? tr(language, "กำลังรอข้อมูลมิเตอร์ให้ครบ", "Waiting for complete meter data")
+        : tr(language, "ยังโหลดรายงานไม่ได้", "Report temporarily unavailable")}</strong>
+      <p>{tr(language, "ระบบจะลองใหม่อัตโนมัติทุกนาที", "The report retries automatically every minute.")}</p>
+    </div>;
   }
   if (active === "usage") view = usageError && !usageLoadedAt
     ? <div className="empty-state"><strong>{tr(language, "โหลดประวัติการใช้งานไม่สำเร็จ", "Usage history could not be loaded")}</strong><button className="primary" onClick={() => void loadUsage(usageGranularity)}>{tr(language, "ลองใหม่", "Retry")}</button></div>
@@ -356,8 +327,8 @@ export default function Home() {
       <header className="topbar"><div><p>{activeItem.group === "reports" ? tr(language, "รายงาน", "Reports") : tr(language, "ระบบ", "System")}</p><h1>{tr(language, activeItem.th, activeItem.en)}</h1></div><div className="topbar-actions"><div className="language-switch" role="group" aria-label={tr(language, "เลือกภาษา", "Choose language")}><button className={language === "th" ? "active" : ""} onClick={() => changeLanguage("th")} aria-pressed={language === "th"}>ไทย</button><button className={language === "en" ? "active" : ""} onClick={() => changeLanguage("en")} aria-pressed={language === "en"}>EN</button></div><div className={`server-pill ${health ? "" : "offline"}`}><span/>{health ? tr(language, `พร้อมใช้งาน · ${health.online_count}/${health.device_count} เครื่อง`, `Online · ${health.online_count}/${health.device_count} printers`) : tr(language, "ไม่สามารถติดต่อ Server", "Server unavailable")}</div></div></header>
       <div className="content">
         {(isPeriodReport || active === "usage") && <p className="refresh-note" role="status">{tr(language, "อัปเดตอัตโนมัติทุก 1 นาที", "Refreshes automatically every minute")}{(isPeriodReport ? reportLoadedAt : usageLoadedAt) && <> · {tr(language, "โหลดสำเร็จล่าสุด", "Last successful refresh")}: {formatDate(isPeriodReport ? reportLoadedAt : usageLoadedAt, language)}</>}</p>}
-        {((isPeriodReport && reportFailures.length > 0 && reportLoadedAt) || (active === "usage" && usageError && usageLoadedAt)) && <div className="alert info" role="alert">{tr(language, "แสดงข้อมูลที่โหลดสำเร็จล่าสุด ข้อมูลอาจเก่า — ระบบจะลองเชื่อมต่อใหม่อัตโนมัติ", "Showing the last successful data, which may be outdated. Reconnection will be retried automatically.")}</div>}
-        {failureNames.length > 0 && <div className="alert error recovery" role="alert"><span>{tr(language, `โหลด ${failureNames.join(", ")} ไม่สำเร็จ ส่วนอื่นยังใช้งานได้`, `Could not load ${failureNames.join(", ")}. Other sections remain available.`)}</span><button onClick={() => void loadReports(range.start ? range : null)}>{tr(language, "ลองใหม่", "Retry")}</button></div>}
+        {isPeriodReport && reportError && reportLoadedAt && <div className="alert info" role="status">{tr(language, "แสดงข้อมูลรอบล่าสุดที่โหลดครบ ระบบจะลองใหม่อัตโนมัติทุกนาที", "Showing the last complete report. Retrying automatically every minute.")}</div>}
+        {active === "usage" && usageError && usageLoadedAt && <div className="alert info" role="status">{tr(language, "แสดงประวัติที่โหลดสำเร็จล่าสุด ระบบจะลองใหม่อัตโนมัติ", "Showing the last available history. Retrying automatically.")}</div>}
         {isPeriodReport && <section className="toolbar cloud-toolbar" aria-label={tr(language, "กำหนดช่วงรายงาน", "Report date range")}>
           <ReportDateInput id="report-start" label={tr(language, "วันที่เริ่มต้น", "From")}
             calendarLabel={tr(language, "ปฏิทินวันที่เริ่มต้น", "Start date calendar")}

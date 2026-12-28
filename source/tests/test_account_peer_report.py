@@ -78,7 +78,7 @@ def _check_reports(path, usage=2, latest=3):
                             cancelled=Event(), progress=lambda *args: None)
     with closing(load_workbook(outfile, data_only=True)) as book:
         row, = [r for r in book["มุมมองผู้ใช้"].values if r[0] == "Blue Team"]
-        assert row[-4:] == (usage, None, usage, "ตรวจสอบ")
+        assert row[-4:] == (usage, None, usage, "ข้อมูลไม่ครบ")
         assert list(book["การใช้งานรายเครื่อง"].values)[4][24] == usage
     return user
 

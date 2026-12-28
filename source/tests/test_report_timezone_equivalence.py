@@ -633,7 +633,7 @@ def test_flat_named_samples_and_unchanged_id_only_tail_show_numeric_zero_with_re
         header = list(next(sheet.iter_rows(min_row=4, max_row=4, values_only=True)))
         row, = [r for r in sheet.values if r[0] == "Team"]
         assert row[header.index("รวมหน้า")] == row[header.index("จำนวนหน้า")] == 0
-        assert "ตรวจ" in row[-1]
+        assert row[-1] == "ข้อมูลไม่ครบ"
 
 
 @pytest.mark.parametrize(
@@ -658,7 +658,7 @@ def test_flat_id_only_segments_count_only_adjacent_named_pairs(names, counts, ex
     assert window.reportable == (expected is not None)
     assert not window.preserve_allocation
     if expected is None:
-        assert window_label((window,), numeric=True) == "รอตรวจ"
+        assert window_label((window,), numeric=True) == "ยังระบุไม่ได้"
     elif expected == 0:
         assert window_label((window,), numeric=True) == 0
     else:
@@ -698,9 +698,9 @@ def test_reviewed_zero_requires_every_segment_to_be_reportable():
     known = AccountWindow("Group", 0, "two named readings", reportable=True)
     withheld = AccountWindow("Group", 0, "source not ready", reportable=False)
     assert window_label((known,), numeric=True) == 0
-    assert window_label((known, withheld), numeric=True) == "รอตรวจ"
-    assert window_label((withheld,), numeric=True) == "รอตรวจ"
-    assert window_label((withheld,), english=True) == "Review"
+    assert window_label((known, withheld), numeric=True) == "ยังระบุไม่ได้"
+    assert window_label((withheld,), numeric=True) == "ยังระบุไม่ได้"
+    assert window_label((withheld,), english=True) == "Unknown"
 
 
 def _last_local_read(web, epoch, day, count, *, name="", total=100):

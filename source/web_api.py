@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 from threading import Lock
 from time import monotonic
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -37,7 +37,7 @@ from services.polling import PollingPolicy
 from services.pricing import PricingRepository
 from services.report_scope import report_slots
 from services.report_snapshot import report_last_sync
-from services.report_source_consistency import ReportSourceAmbiguity, read_with_projection_retry
+from services.report_source_consistency import ReportSourceAmbiguity, read_group_report, read_with_projection_retry
 from services.report_subject_names import build_subject_name_index, printer_user_key
 from services.report_user_counters import load_user_counter_history
 from services.reporting_facade import ReportReadService
@@ -55,27 +55,38 @@ from ui.web_read_status import web_error_code
 log = logging.getLogger(__name__)
 MAX_PAGE_LIMIT = 500
 _user_pages_lock = Lock()
-_user_pages: OrderedDict[str, tuple[float, tuple[date, date] | None, list[dict]]] = OrderedDict()
 _USER_PAGE_TTL = 120.0
 
 
-def _user_page_snapshot(token: str | None, selected, payload):
+class _ReportRows(NamedTuple):
+    created: float
+    period: tuple[date, date] | None
+    users: list[dict]
+    history: list[dict] | None
+
+
+_user_pages: OrderedDict[str, _ReportRows] = OrderedDict()
+
+
+def _user_page_snapshot(token: str | None, selected, payload, *, history=None, read_history=False):
     """Keep paged report rows from one immutable read for a bounded interval."""
     now = monotonic()
     with _user_pages_lock:
-        for key, (created, _, _) in tuple(_user_pages.items()):
-            if now - created > _USER_PAGE_TTL:
+        for key, rows in tuple(_user_pages.items()):
+            if now - rows.created > _USER_PAGE_TTL:
                 _user_pages.pop(key, None)
         if token:
             saved = _user_pages.get(token)
             if saved is None:
                 raise HTTPException(status_code=410, detail="Report page expired; refresh the report")
-            if selected is not None and selected != saved[1]:
+            if selected is not None and selected != saved.period:
                 raise HTTPException(status_code=400, detail="Report period does not match page")
+            if read_history and saved.history is None:
+                raise HTTPException(status_code=400, detail="No daily chart in this report page")
             _user_pages.move_to_end(token)
-            return token, saved[1], saved[2]
+            return token, saved.period, saved.history if read_history else saved.users
         token = uuid4().hex
-        _user_pages[token] = (now, selected, payload)
+        _user_pages[token] = _ReportRows(now, selected, payload, history)
         while len(_user_pages) > 4:
             _user_pages.popitem(last=False)
         return token, selected, payload
@@ -453,6 +464,17 @@ class UserReportResponse(ApiModel):
     next_offset: int | None
     snapshot_token: str
     items: list[UserOut | UserGroupOut]
+
+
+class BrowserReport(ApiModel):
+    overview: OverviewResponse
+    history: HistoryResponse
+    devices: DeviceListResponse
+    users: UserReportResponse
+
+
+class BrowserOverviewResponse(RootModel[OverviewResponse | BrowserReport]):
+    pass
 
 
 class SyncDeviceOut(ApiModel):
@@ -904,7 +926,6 @@ def report_periods() -> dict:
 
 
 @app.get("/api/v1/reports/overview", response_model=OverviewResponse)
-@app.get("/api/reports/overview", response_model=OverviewResponse)
 def report_overview(
     period_start: date | None = None,
     period_end: date | None = None,
@@ -1099,7 +1120,19 @@ def report_history(
     device_identity: str | None = Query(default=None, min_length=1, max_length=256),
     limit: int = Query(default=100, ge=1, le=MAX_PAGE_LIMIT),
     offset: int = Query(default=0, ge=0),
+    snapshot_token: str | None = None,
 ) -> dict:
+    if snapshot_token:
+        if granularity != "daily" or device_identity is not None or bool(period_start) != bool(period_end):
+            raise HTTPException(status_code=400, detail="Report scope does not match daily chart")
+        requested = (period_start, period_end) if period_start else None
+        _, _, items = _user_page_snapshot(snapshot_token, requested, None, read_history=True)
+    else:
+        items = _history_items(granularity, period_start, period_end, device_identity)
+    return {"granularity": granularity, **_page(items, limit=limit, offset=offset)}
+
+
+def _history_items(granularity, period_start, period_end, device_identity):
     records = _report_service().usage(granularity=granularity)
     # A report period is an inclusive date range.  Keep records that overlap it
     # so the Web timeline cannot silently plot a different period from its KPI.
@@ -1189,7 +1222,7 @@ def report_history(
             }
             for (start, end), values in sorted(grouped.items())
         ]
-    return {"granularity": granularity, **_page(items, limit=limit, offset=offset)}
+    return items
 
 
 def _user_view(payload, group_by):
@@ -1213,6 +1246,102 @@ def _user_view(payload, group_by):
     return result
 
 
+def _user_rows(period_start, period_end):
+    reports = _report_service()
+    if period_start is not None and period_end is not None:
+        selected = (period_start, period_end)
+    else:
+        records = reports.subjects()
+        available = sorted(
+            {(record.period_start, record.period_end) for record in records},
+            reverse=True,
+        )
+        if period_start is not None:
+            selected = next(
+                (period for period in available if period[0] == period_start),
+                None,
+            )
+        else:
+            selected = available[0] if available else None
+    items = (
+        reports.subjects(period_start=selected[0], period_end=selected[1])
+        if selected
+        else ()
+    )
+    # Resolve the full selection once, before any page is sliced. Subsequent
+    # pages reuse this payload so their names and grouping keys cannot drift.
+    counters = load_user_counter_history(
+        sorted({int(item.device_slot) for item in items}),
+        period_start=selected[0], period_end=selected[1], incremental=True,
+    ) if items else ()
+    names = build_subject_name_index(items, counters)
+    payload = []
+    for item in items:
+        amount, available, interval = usage_evidence(item)
+        payload.append(
+            {
+                "device_slot": item.device_slot,
+                "device_identity": item.device_identity,
+                "device_name_snapshot": item.device_name_snapshot,
+                "device_serial_snapshot": item.device_serial_snapshot,
+                "subject_type": item.subject_type,
+                "subject_id": item.subject_id,
+                "subject_name": names.name(item),
+                "report_user_key": names.group_key(item),
+                "report_device_identity": names.key(item)[1],
+                "usage": amount,
+                "usage_available": available,
+                "interval_usage": interval,
+                "gap_intervals": list(getattr(item, "gap_intervals", ())),
+                "latest_total": item.latest_total,
+                "needs_review": item.needs_review,
+                "warnings": list(item.warnings),
+            }
+        )
+    return selected, payload
+
+
+def _read_browser_report(start, end):
+    overview = report_overview(start, end)
+    period = overview["period"]
+    if period:
+        start, end = date.fromisoformat(period["start"]), date.fromisoformat(period["end"])
+    daily = _history_items("daily", start, end, None)
+    printers = devices()
+    selected, payload = _user_rows(start, end) if period else (None, [])
+    return overview, daily, printers, selected, payload
+
+
+def _browser_page(overview, daily, printers, selected, payload):
+    users = _publish_user_page(selected, payload, None, MAX_PAGE_LIMIT, 0, history=daily)
+    return {
+        "overview": overview,
+        "history": {"granularity": "daily", **_page(daily, limit=MAX_PAGE_LIMIT, offset=0)},
+        "devices": printers,
+        "users": users,
+    }
+
+
+@app.get("/api/reports/overview", response_model=BrowserOverviewResponse)
+def browser_overview(
+    period_start: date | None = None,
+    period_end: date | None = None,
+    include_details: bool = False,
+) -> dict:
+    if not include_details:
+        return report_overview(period_start, period_end)
+    # Same read-only fields as the four individual routes. Share expensive
+    # validation only for this HTTP request and discard it on every retry.
+    try:
+        with report_read_database(get_db_path()):
+            data = read_group_report(lambda _: read_with_projection_retry(
+                lambda: _read_browser_report(period_start, period_end)
+            ))
+        return _browser_page(*data)
+    except ReportSourceAmbiguity as exc:
+        raise HTTPException(status_code=409, detail=exc.diagnostic_code) from exc
+
+
 @app.get("/api/v1/reports/users", response_model=UserReportResponse)
 @app.get("/api/reports/users", response_model=UserReportResponse)
 def report_users(
@@ -1233,67 +1362,19 @@ def report_users(
             **_page(_user_view(payload, group_by), limit=limit, offset=offset),
         }
 
-    def current_rows():
-        reports = _report_service()
-        if period_start is not None and period_end is not None:
-            selected = (period_start, period_end)
-        else:
-            records = reports.subjects()
-            available = sorted(
-                {(record.period_start, record.period_end) for record in records},
-                reverse=True,
-            )
-            if period_start is not None:
-                selected = next(
-                    (period for period in available if period[0] == period_start),
-                    None,
-                )
-            else:
-                selected = available[0] if available else None
-        items = (
-            reports.subjects(period_start=selected[0], period_end=selected[1])
-            if selected
-            else ()
-        )
-        # Resolve the full selection once, before any page is sliced. Subsequent
-        # pages reuse this payload so their names and grouping keys cannot drift.
-        counters = load_user_counter_history(
-            sorted({int(item.device_slot) for item in items}),
-            period_start=selected[0], period_end=selected[1], incremental=True,
-        ) if items else ()
-        names = build_subject_name_index(items, counters)
-        payload = []
-        for item in items:
-            amount, available, interval = usage_evidence(item)
-            payload.append(
-                {
-                    "device_slot": item.device_slot,
-                    "device_identity": item.device_identity,
-                    "device_name_snapshot": item.device_name_snapshot,
-                    "device_serial_snapshot": item.device_serial_snapshot,
-                    "subject_type": item.subject_type,
-                    "subject_id": item.subject_id,
-                    "subject_name": names.name(item),
-                    "report_user_key": names.group_key(item),
-                    "report_device_identity": names.key(item)[1],
-                    "usage": amount,
-                    "usage_available": available,
-                    "interval_usage": interval,
-                    "gap_intervals": list(getattr(item, "gap_intervals", ())),
-                    "latest_total": item.latest_total,
-                    "needs_review": item.needs_review,
-                    "warnings": list(item.warnings),
-                }
-            )
-        return selected, payload
-
     # สร้างทั้งหน้าใหม่เมื่อแคชรายวันตามทัน ไม่เก็บหน้าที่อ่านได้เพียงบางส่วน
     try:
         with report_read_database(get_db_path()):
-            selected, payload = read_with_projection_retry(current_rows)
+            selected, payload = read_with_projection_retry(
+                lambda: read_group_report(lambda _: _user_rows(period_start, period_end))
+            )
     except ReportSourceAmbiguity as exc:
         raise HTTPException(status_code=409, detail=exc.diagnostic_code) from exc
-    token, selected, payload = _user_page_snapshot(None, selected, payload)
+    return _publish_user_page(selected, payload, group_by, limit, offset)
+
+
+def _publish_user_page(selected, payload, group_by, limit, offset, *, history=None):
+    token, selected, payload = _user_page_snapshot(None, selected, payload, history=history)
     return {
         "period_start": selected[0].isoformat() if selected else None,
         "period_end": selected[1].isoformat() if selected else None,

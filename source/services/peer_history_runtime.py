@@ -126,6 +126,21 @@ class PeerHistoryRuntime(QObject):
         self._started = True
         self.network_recovered()
 
+    def request_report_sync(self):
+        """Catch up known group sessions on report entry, off the UI thread.
+
+        Use the same authorized cursor and receipt exchange as live delivery.
+        Do not reset the cursor, announce a restart, or ask any printer to poll.
+        A running or queued sync already covers this request.
+        """
+        if not self._started or self._stopped:
+            return
+        # A temporarily offline member should not delay a healthy one.
+        for state in sorted(self._members.values(), key=lambda s: bool(s.error)):
+            if state.future is None and not state.queued:
+                self._enqueue(state)
+        self._dispatch()
+
     def network_recovered(self):
         """Wake known sessions on an OS/verified-transport readiness event.
 

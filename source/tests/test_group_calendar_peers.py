@@ -152,6 +152,111 @@ def test_early_local_samples_do_not_invent_a_group_day(tmp_path, step):
         assert _deltas(path, previous, FEB) == sorted((previous, f, step) for f in (TOTAL, ACCOUNT))
 
 
+@pytest.mark.parametrize("group", [UTC, THAI])
+@pytest.mark.parametrize("identified", [True, False])
+def test_returning_reader_after_peer_work_and_a_closed_day(tmp_path, group, identified):
+    """A อ่าน 25, B อ่าน 26 แล้วหยุด 27, B ส่งคืน A วันที่ 28 หลังยอดขยับ"""
+    day = date(2026, 12, 28)
+    earlier = day - timedelta(days=2)
+    times = (-3 * 1440 + 700, -2 * 1440 + 660, -2 * 1440 + 694,
+             -2 * 1440 + 970, 509, 537, 540)
+    paths = _pair(tmp_path, day=day, group=group, readers="ABBBBBA", minutes=times,
+                  steps=(0, 0, 1, 1, 1, 2, 2), names=["Team" if identified else ""] * len(times))
+    for path in paths:
+        database.set_db_path(path)
+        for start, end, amount in ((day, day, 1), (earlier, earlier, 1), (day.replace(day=1), day, 2)):
+            summary, users = _http(start, end)
+            assert summary["totals"]["usage"] == amount
+            item, = users
+            assert item["latest_total"] == (6 if end == earlier else 7)
+            if identified:
+                assert item["usage_available"] and item["usage"] == amount
+            else:
+                assert not item["usage_available"] and item["needs_review"]
+        desktop, = _desktop_users(day)
+        assert desktop["latest"] == 7
+        book = tmp_path / f"{path.stem}-handback.xlsx"
+        _export(book, day, day)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            row, = wb.worksheets[0].iter_rows(min_row=5, values_only=True)
+            assert row[-3] == 1
+            user, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            if identified:
+                assert (user[0], user[-2]) == ("Team", 1)
+            else:
+                assert not isinstance(user[-2], (int, float))
+        with database._open(commit=False) as conn:
+            assert conn.execute("SELECT COUNT(DISTINCT event_id) FROM web_observations").fetchone() == (7,)
+            assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+
+
+def test_returning_reader_cannot_skip_a_missing_intermediate_group_day(tmp_path):
+    """ไม่มีหลักฐานวันที่อีกคนอ่าน ต้องไม่ใช้ผลต่างแคชข้ามวันแทน"""
+    from services.report_source_consistency import ReportSourceAmbiguity
+
+    day = date(2026, 12, 28)
+    left, _ = _pair(tmp_path, day=day, readers="ABBBBBA",
+                    minutes=(-3620, -2220, -2186, -1910, 509, 537, 540),
+                    steps=(0, 0, 1, 1, 1, 2, 2))
+    database.set_db_path(left)
+    require_comparable_report_sources([0], day, day)
+    with database._open() as conn:
+        deleted = conn.execute("DELETE FROM shared_report_days WHERE record_date='2026-12-26'")
+        assert deleted.rowcount == 1
+    with pytest.raises(ReportSourceAmbiguity):
+        require_comparable_report_sources([0], day, day)
+    with database._open(commit=False) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM web_observations").fetchone() == (7,)
+        assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+
+
+def test_peer_work_with_a_gap_keeps_id_only_counters_out_of_daily_charges(tmp_path):
+    """บัญชีเพิ่มหลังตั้งค่า วันหยุดมีส่วนต่าง ช่วงนี้มีเฉพาะรหัสและไม่ยืนยันชื่อ"""
+    day = date(2026, 12, 28)
+    paths = _pair(tmp_path, day=day, readers="AABBBBBA", names=[""] * 8,
+                  minutes=(-3*1440+620, -3*1440+700, -2*1440+660, -2*1440+694,
+                           -2*1440+970, 509, 537, 540),
+                  aggregate_only=(0,), steps=(0, 0, 0, 1, 1, 2, 3, 3))
+    for path in paths:
+        database.set_db_path(path)
+        for start, end, amount in ((day, day, 1), (day.replace(day=1), day, 3)):
+            summary, users = _http(start, end)
+            assert summary["totals"]["usage"] == amount
+            item, = users
+            assert item["latest_total"] == 8
+            assert item["needs_review"] and not item["usage_available"]
+        with database._open(commit=False) as conn:
+            assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+        book = tmp_path / f"{path.stem}-id-only.xlsx"
+        _export(book, day, day)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            device, = wb.worksheets[0].iter_rows(min_row=5, values_only=True)
+            account, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            assert device[-3] == 1 and not isinstance(account[-2], (int, float))
+
+
+@pytest.mark.parametrize("new_after_setup", [False, True])
+def test_old_name_and_missing_roster_cannot_override_id_only_peer_history(tmp_path, new_after_setup):
+    # ไม่ใช้ชื่อเก่าก่อนขาดข้อมูล แม้แคชมีป้ายชื่อเดิมอยู่
+    day = date(2026, 12, 28)
+    sequence = (-6*1440, -5*1440, -4*1440, -3*1440, -2*1440, -2*1440+40, 0, 20, 30)
+    paths = _pair(tmp_path, day=day, readers="AABAABBBA", minutes=tuple(t + 600 for t in sequence),
+                  names=["" if new_after_setup else "Former"] + [""] * 8,
+                  aggregate_only=(0, 2) if new_after_setup else (2,),
+                  steps=(0, 0, 0, 0, 0, 1, 2, 3, 3))
+    for path in paths:
+        database.set_db_path(path)
+        overview, users = _http(day)
+        assert overview["totals"]["usage"] == 1
+        item, = users
+        assert item["latest_total"] == 8 and not item["usage_available"]
+        assert "Former" not in item["subject_name"]
+        raw, = (r for r in load_raw_counter_history([0], period_start=day, period_end=day)
+                if r.canonical_field == ACCOUNT)
+        assert raw.subject_name != "Former" and raw.pending_review
+        assert (raw.opening_value, raw.closing_value, raw.delta_value) == (7, 8, 1)
+
+
 def test_two_months_user_report_and_export_conserve_usage(tmp_path):
     previous = FEB - timedelta(days=1)
     paths = _pair(tmp_path, readers="ABAAAAAA")
@@ -222,7 +327,7 @@ def test_id_only_tail_preserves_name_amount_and_review_across_the_split(tmp_path
         _export(book, FEB, FEB)
         with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
             row, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert (row[0], row[-2], row[-1]) == ("Team", 5, "ตรวจสอบ")
+            assert (row[0], row[-2], row[-1]) == ("Team", 5, "ข้อมูลไม่ครบ")
 
 
 @pytest.mark.parametrize("readers", ["AAAAAAAA", "ABAAAAAA", "AABBAABB"])
@@ -241,7 +346,7 @@ def test_whole_day_without_names_is_unknown_not_confirmed_zero(tmp_path, readers
         _export(book, FEB, FEB)
         with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
             row, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert (row[-2], row[-1]) == ("รอตรวจ", "ตรวจสอบ")
+            assert (row[-2], row[-1]) == ("ยังระบุไม่ได้", "ข้อมูลไม่ครบ")
 
 
 @pytest.mark.parametrize("reason", ["billing", "price"])
@@ -333,7 +438,7 @@ def test_carried_label_cannot_block_or_credit_a_later_id_only_day(tmp_path, read
         with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
             main, = wb.worksheets[0].iter_rows(min_row=5, values_only=True)
             item, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert main[-3] == increase and item[-2:] == ("รอตรวจ", "ตรวจสอบ")
+            assert main[-3] == increase and item[-2:] == ("ยังระบุไม่ได้", "ข้อมูลไม่ครบ")
 
 
 @pytest.mark.parametrize("fault", ["different_case", "unseen_name", "missing", "rename", "reset"])
@@ -377,7 +482,7 @@ def test_id_only_crossing_group_midnight_keeps_review_on_both_machines(tmp_path,
         _export(book, FEB, FEB)
         with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
             account_row, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert account_row[-2:] == ("รอตรวจ", "ตรวจสอบ")
+            assert account_row[-2:] == ("ยังระบุไม่ได้", "ข้อมูลไม่ครบ")
 
 
 @pytest.mark.parametrize("group", [THAI, UTC])
@@ -394,7 +499,7 @@ def test_group_day_matching_local_day_still_preserves_pending_identity(tmp_path,
         with closing(load_workbook(target, read_only=True, data_only=True)) as wb:
             raw, = (sheet for sheet in wb if "Legacy" in sheet.title and "ผู้ใช้" in sheet.title)
             subject, = raw.iter_rows(min_row=5, values_only=True)
-            assert subject[1] == "รอตรวจ"
+            assert subject[1] == "ยังระบุไม่ได้"
 
 
 @pytest.mark.parametrize("bad_name", ["", "1"])
@@ -420,10 +525,10 @@ def test_verified_user_rename_back_keeps_id_separate_from_account_at_midnight(tm
 
 
 @pytest.mark.parametrize("kind,usage,label", [
-    ("unknown", None, "รอตรวจ"),
+    ("unknown", None, "ยังระบุไม่ได้"),
     ("zero", 0, "0"),
-    ("zero-tail", 0, "0 · รอตรวจ"),
-    ("partial", 5, "5 · รอตรวจ"),
+    ("zero-tail", 0, "0 · ข้อมูลไม่ครบ"),
+    ("partial", 5, "5 · ข้อมูลไม่ครบ"),
     ("measured", 5, "5"),
 ])
 def test_desktop_overview_uses_the_same_evidence_as_users_and_excel(tmp_path, kind, usage, label):
@@ -464,7 +569,7 @@ def test_desktop_overview_uses_the_same_evidence_as_users_and_excel(tmp_path, ki
         _export(target, FEB, FEB)
         with closing(load_workbook(target, read_only=True, data_only=True)) as wb:
             subject, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert subject[-2] == ("รอตรวจ" if usage is None else usage)
+            assert subject[-2] == ("ยังระบุไม่ได้" if usage is None else usage)
 
 
 @pytest.mark.parametrize("group,expected", [(UTC, (3, 5)), (THAI, (0, 8))])
@@ -502,7 +607,7 @@ def test_first_aggregate_only_read_does_not_replace_account_evidence_in_a_month(
         _export(output, start, end)
         with closing(load_workbook(output, read_only=True, data_only=True)) as wb:
             item, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
-            assert item[-2:] == (2, "ตรวจสอบ")
+            assert item[-2:] == (2, "ข้อมูลไม่ครบ")
 
 
 @pytest.mark.parametrize("fault", ["gap", "rename", "lower", "missing-index", "wrong-total"])

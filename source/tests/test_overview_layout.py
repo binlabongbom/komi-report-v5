@@ -34,7 +34,7 @@ def test_overview_fits_six_metrics_and_switches_detail_panels_on_narrow_windows(
     assert tr("วันนี้", "Today") in page.card_total_usage.lbl_diff.text()
     page._ov_filter = "month"
     page._apply_summary(summary)
-    assert tr("รอตรวจ +1,614", "Pending review +1,614") in page.card_total_usage.lbl_diff.text()
+    assert tr("ยอดชั่วคราว +1,614", "Provisional +1,614") in page.card_total_usage.lbl_diff.text()
     assert tr("วันนี้", "Today") not in page.card_total_usage.lbl_diff.text()
 
     def fits(widget):

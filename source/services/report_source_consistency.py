@@ -1,6 +1,7 @@
 """Reconcile proven grouped subsets for display only. Refuse ambiguous totals."""
 
 import json
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 from fractions import Fraction
@@ -21,11 +22,39 @@ class ReportSourceAmbiguity(ValueError):
     @staticmethod
     def message(language):
         if language == "en":
-            return (
-                "Total not yet verified\nMeter sources cannot yet be compared. "
-                "Ask an administrator to review the dates and sources before exporting."
-            )
-        return "ยังยืนยันยอดรวมไม่ได้\nข้อมูลมิเตอร์ยังเทียบกันไม่ได้ โปรดให้ผู้ดูแลตรวจช่วงวันที่และแหล่งข้อมูลก่อนส่งออก"
+            return "Meter data for this period is incomplete. Totals will update automatically when more data arrives."
+        return "ข้อมูลมิเตอร์ช่วงนี้ยังไม่ครบ ระบบจะคำนวณยอดใหม่อัตโนมัติเมื่อได้รับข้อมูลเพิ่ม"
+
+
+class GroupReportChanged(ReportSourceAmbiguity):
+    diagnostic_code = "report_group_changed"
+
+
+def _group_revision():
+    """An epoch version also advances when a peer backfills an older reading."""
+    with _open(commit=False) as conn:
+        return tuple(conn.execute("""
+            SELECT s.epoch_id, s.version, h.device_slot, (SELECT MAX(sequence) FROM web_observations)
+            FROM slot_meter_epoch_state s LEFT JOIN slot_meter_heads h ON h.epoch_id = s.epoch_id
+            ORDER BY s.epoch_id
+        """))
+
+
+def read_group_report(load):
+    """Keep one group revision across independent read-only SQLite queries."""
+    report_read_checkpoint()
+    revision = _group_revision()
+    try:
+        result = load(revision)
+    except ReportSourceAmbiguity as exc:
+        # A new committed receipt can invalidate the preceding local checks.
+        if revision != _group_revision():
+            raise GroupReportChanged() from exc
+        raise
+    report_read_checkpoint()
+    if revision != _group_revision():
+        raise GroupReportChanged()
+    return result
 
 
 class _PendingLocalSample(ReportSourceAmbiguity):
@@ -61,15 +90,19 @@ class _PendingLocalSample(ReportSourceAmbiguity):
 
 
 def read_with_projection_retry(read, *, retry=None):
-    """ลองใหม่ครั้งเดียวเมื่อข้อมูลรายวันตามทันรอบที่ขาด แล้วตรวจทุกเงื่อนไขใหม่"""
+    """อ่านใหม่ทั้งชุดครั้งเดียวเมื่อมีข้อมูลกลุ่มเพิ่มหรือการบันทึกรายวันเสร็จ"""
     try:
         return read()
+    except GroupReportChanged:
+        components = report_read_components()
+        if components is None:
+            raise
     except _PendingLocalSample as pending:
         components = report_read_components()
         if components is None or not pending.committed():
             raise
-        # ห้ามนำผลคำนวณบางส่วนก่อนบันทึกเสร็จมาปนกับการอ่านครั้งใหม่
-        components.clear()
+    # ห้ามนำผลคำนวณบางส่วนก่อนบันทึกเสร็จมาปนกับการอ่านครั้งใหม่
+    components.clear()
     return (read if retry is None else retry)()
 
 
@@ -114,6 +147,22 @@ class _CalendarProof:
                    WHERE a.epoch_id=? AND w.origin_id=? AND w.archive_id IS NULL""",
                 (epoch["id"], origin),
             ))
+        self.group_dates = tuple(self.by_day)
+
+    def _observed_span(self, earlier, current):
+        """ตรวจทุกวันที่สมาชิกอ่านคั่นระหว่างรอบของเครื่องนี้ตามปฏิทินกลุ่ม"""
+        left = bisect_left(self.group_dates, earlier)
+        right = bisect_right(self.group_dates, current)
+        days = self.group_dates[left:right]
+        if (not days or days[0] != earlier or days[-1] != current
+                or any(earlier.isoformat() <= d <= current.isoformat() for d in self.frozen)):
+            raise ReportSourceAmbiguity()
+        # วันปิดเครื่องไม่มีจุดอ่าน ไม่สร้างวันหรือยอดขึ้นเอง
+        # ส่วนต่างข้ามวันว่างยังต้องผ่าน _verified_gap และตรวจยอดรายวันด้านล่าง
+        for prev_day, next_day in pairwise(days):
+            if self.proof.neighbors[self.by_day[next_day][0]][0] != self.by_day[prev_day][-1]:
+                raise ReportSourceAmbiguity()
+        return days
 
     def _setup_opening(self, resolutions, key, opening):
         """ตรวจฐานของเครื่องที่เพิ่งรับช่วงครั้งแรกกับเหตุการณ์ในตัวช่วยตั้งค่า"""
@@ -198,9 +247,21 @@ class _CalendarProof:
         if len(rows) != 1:
             return False
         gap = rows[0]
+        # คำเตือนเรื่องทะเบียนอาจมาจากวันเก่าที่เครื่องให้เฉพาะยอดรวม
+        # ตรวจเฉพาะส่วนต่างดิบที่มีปลายทั้งสองครบในกลุ่ม ไม่ปลดธงชื่อหรือราคา
+        allowed = _PERIOD_HOLDS
+        if key[1] == "account" and key not in self.proof.drops:
+            from services.roaming_report import UNREVIEWED
+            if (before in self.proof.uncertain_readings or first in self.proof.uncertain_readings
+                    or self.proof.points[key].get(before) is None or self.proof.points[key].get(first) is None):
+                return False
+            allowed = allowed | {"selected_counter_missing_on_observed_days"}
+            if key in self.proof.added_accounts:
+                allowed = allowed | {UNREVIEWED}
         return (gap.epoch_id == self.epoch["id"] and gap.billing_safe and not gap.estimated
                 and not gap.count and gap.opening is None and gap.closing is None
-                and not set(gap.issues) - _PERIOD_HOLDS and gap.delta == amount
+                and gap.first_at is None and gap.last_at is None and not gap.gaps and not gap.account_window
+                and not set(gap.issues) - allowed and gap.delta == amount
                 and len(gap.covered_days) == (current - prior).days
                 and gap.covered_days[0] == prior + timedelta(days=1) and gap.covered_days[-1] == current)
 
@@ -244,6 +305,29 @@ class _CalendarProof:
             current = before
         return False
 
+    def _historical_label_only(self, key, name, first):
+        """ป้ายเก่าก่อนขาดทะเบียนต้องไม่กลายเป็นชื่อผู้รับยอดในวันใหม่"""
+        if key in self.proof.drops or not name:
+            return False
+        labels = self.proof.account_names
+        i = bisect_left(self.local_times, first)
+        if not i:
+            return False
+        prior = self.local_times[i - 1]
+        # มีหลักฐานจากเครื่องนี้ตั้งแต่วันก่อนแล้วว่าเหลือเพียง ID
+        if (prior.astimezone(self.zone).date() >= first.astimezone(self.zone).date()
+                or prior not in self.proof.points[key] or labels.get((key[2], prior)) != ""):
+            return False
+        times = self.proof.timestamps[key]
+        for index in range(bisect_left(times, first) - 1, -1, -1):
+            at = times[index]
+            label = labels.get((key[2], at))
+            if at in self.proof.uncertain_readings or label is None:
+                return False
+            if label:
+                return label == name and at in self.local_times
+        return False
+
     def _id_only_day(self, key, name, times, window):
         # แคชอาจเก็บ ID เป็นป้ายแทนชื่อเมื่อไม่เคยพบชื่อจริง ตรวจทุกเหตุการณ์
         # ในกลุ่มก่อนรับเฉพาะยอดดิบ โดยยังบังคับให้ช่วงบัญชีนี้รอตรวจ
@@ -254,12 +338,11 @@ class _CalendarProof:
             and not window.reportable and not window.preserve_allocation
             and all(self.proof.account_names.get((identity, at)) == "" for at in times)
             # ชื่อเก่าที่แคชไว้ข้ามเที่ยงคืนเป็นเพียงป้ายแสดงผล วันกลุ่มนี้ยังรอตรวจ
-            and (name in ("", identity) or self._carried_account_label(key, name, times[0]))
+            and (name in ("", identity) or self._carried_account_label(key, name, times[0])
+                 or self._historical_label_only(key, name, times[0]))
         )
 
     def reconcile_day(self, slot, row, first, last, shared, start, end):
-        from bisect import bisect_left
-
         from services.roaming_report import DROP, verified_named_segments
 
         (day, field, kind, identity, opening, closing, delta, _, _, resets,
@@ -307,13 +390,9 @@ class _CalendarProof:
         # ตรวจวันนั้นด้วย โดยไม่คัดลอกยอดไปยังวันเริ่มอ่านใหม่
         if points.get(first) != opening:
             earlier = previous.astimezone(self.zone).date()
-            if earlier.isoformat() in self.frozen:
-                raise ReportSourceAmbiguity()
-            if left - earlier > timedelta(days=1):
-                neighbor = self.proof.neighbors[self.by_day[left][0]][0]
-                if not neighbor or neighbor.astimezone(self.zone).date() != earlier:
-                    raise ReportSourceAmbiguity()
-            dates.add(earlier)
+            # เทียบทุกวันในประวัติร่วม รวมวันที่มีเพียงเครื่องอื่นอ่านสำเร็จ
+            # เลือกยอดจากกลุ่มตามช่วงที่ขอ ไม่ใช้ผลต่างสะสมในเครื่องมาบวกอีก
+            dates.update(self._observed_span(earlier, left))
         shared = self._group_days(slot, min(dates), max(dates), shared, start, end)
         # ตัวอ่านรายงานถือว่าทุกค่าที่ไม่ใช่ null ยังติดการตรวจ แม้เป็น {} หรือ false
         hold = json.loads(review)

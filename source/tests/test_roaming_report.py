@@ -211,15 +211,15 @@ def test_account_scope_changes_without_counter_reset_and_missing_observations():
 
     assert windows(["new", "new"], [7, 10]) == ()
     for initial in ("NEW", "other"):
-        assert window_label(windows([initial, "new"], [7, 10])) == "รอตรวจ"
+        assert window_label(windows([initial, "new"], [7, 10])) == "ยังระบุไม่ได้"
         assert window_label(windows([initial, "new", "new"], [7, 10, 13])) == "ช่วง +3"
-    assert window_label(windows(["new", None, "new"], [1, None, 9])) == "รอตรวจ"
-    assert window_label(windows([None, "new"], [None, 9])) == "รอตรวจ"
+    assert window_label(windows(["new", None, "new"], [1, None, 9])) == "ยังระบุไม่ได้"
+    assert window_label(windows([None, "new"], [None, 9])) == "ยังระบุไม่ได้"
     assert window_label(windows(["new", "new", None], [4, 6, None])) == "ช่วง +2"
-    assert window_label(windows(["new", "new", "new", "new"], [7, 1, 4, 0])) == "รอตรวจ"
-    assert window_label(windows(["new", "new", None], [7, 1, 4])) == "รอตรวจ"
+    assert window_label(windows(["new", "new", "new", "new"], [7, 1, 4, 0])) == "ยังระบุไม่ได้"
+    assert window_label(windows(["new", "new", None], [7, 1, 4])) == "ยังระบุไม่ได้"
     assert window_label(windows(["new", "NEW", "NEW"], [3, 3, 5]), english=True) == "Interval +2"
-    assert window_label(windows(["new", "NEW", "NEW"], [3, 3, 5]) * 2) == "รอตรวจ"
+    assert window_label(windows(["new", "NEW", "NEW"], [3, 3, 5]) * 2) == "ยังระบุไม่ได้"
 
 
 def test_pending_account_never_absorbs_similarly_named_account():
@@ -330,7 +330,7 @@ def test_account_window_is_labelled_equally_on_screen_and_in_excel(tmp_path, cou
         sheet = book["มุมมองผู้ใช้"]
         row, = [r for r in sheet.iter_rows(min_row=5) if r[0].value == "team"]
         assert row[-4].value == row[-2].value == label
-        assert row[-3].value is None and row[-1].value == "ตรวจสอบ"
+        assert row[-3].value is None and row[-1].value == "ข้อมูลไม่ครบ"
         if label == "ช่วง +2":
             assert "(+2)" in row[-2].comment.text
         assert list(book["Legacy-ผู้ใช้"].values)[4] == ("team (account)", label, label)

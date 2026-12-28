@@ -1451,6 +1451,9 @@ class MainWindow(QMainWindow):
         self._load_deferred_page(index)
         if index == self._reports_index:
             self._dirty_pages.discard(index)
+            # A committed peer page invalidates the preview via device_updated.
+            # Do not re-enter synchronization from the resulting repaint.
+            self.polling.peer_history.request_report_sync()
             self.pg_history.on_reports_opened()
         else:
             self._refresh_visible_page()

@@ -163,6 +163,9 @@ def test_reports_open_hook_runs_once_after_navigation_without_double_refresh(mon
         _ui_ready=True, _quitting=False,
         _load_deferred_page=lambda index: events.append(("load", index)),
         _refresh_visible_page=lambda: events.append("extra refresh"),
+        polling=SimpleNamespace(peer_history=SimpleNamespace(
+            request_report_sync=lambda: events.append("sync"),
+        )),
         pg_history=SimpleNamespace(on_reports_opened=lambda: events.append("opened")),
     )
     window._finish_deferred_navigation = lambda index: app.MainWindow._finish_deferred_navigation(window, index)
@@ -172,7 +175,7 @@ def test_reports_open_hook_runs_once_after_navigation_without_double_refresh(mon
         assert events == [("selected", 2)] and len(queued) == 1
         queued.pop()()
     assert not queued
-    assert events == [("selected", 2), ("load", 2), "opened"]
+    assert events == [("selected", 2), ("load", 2), "sync", "opened"]
     assert not window._dirty_pages
 
 

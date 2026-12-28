@@ -826,9 +826,9 @@ class PageOverviewV2(QWidget):
         unavailable = tr('ยังไม่มีข้อมูลการใช้งานในช่วงที่เลือก', 'No usage data for the selected period')
         self.card_total_usage.lbl_val.setText(fn(display_total) if metrics_available else '—')
         usage_detail = (
-            tr("บันทึกแล้ว {confirmed} · วันนี้รอตรวจ +{pending}", "Recorded {confirmed} · Today pending review +{pending}")
+            tr("บันทึกแล้ว {confirmed} · วันนี้ชั่วคราว +{pending}", "Recorded {confirmed} · Provisional today +{pending}")
             if self._ov_filter == "day"
-            else tr("บันทึกแล้ว {confirmed} · รอตรวจ +{pending}", "Recorded {confirmed} · Pending review +{pending}")
+            else tr("บันทึกแล้ว {confirmed} · ยอดชั่วคราว +{pending}", "Recorded {confirmed} · Provisional +{pending}")
         )
         if not metrics_available:
             self.card_total_usage.lbl_diff.setText(unavailable)
@@ -873,7 +873,7 @@ class PageOverviewV2(QWidget):
                       tr("รอการอ่านข้อมูลรอบถัดไป", "Waiting for the next scheduled read")),
             "syncing": (tr("กำลัง Sync", "Syncing"), C_ACCENT,
                         tr("กำลังอ่านข้อมูลจากเครื่องพิมพ์", "Reading from the printer")),
-            "pending": (tr("รอตรวจสอบ", "Pending"), pending_text,
+            "pending": (tr("รอข้อมูล", "Awaiting data"), pending_text,
                         tr("ยังไม่มีการอ่านข้อมูลที่สำเร็จ", "No successful reading yet")),
         }
         for device in devices:

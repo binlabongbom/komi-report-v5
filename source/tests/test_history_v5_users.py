@@ -153,7 +153,7 @@ def test_history_users_warns_when_subject_sum_exceeds_device_meter(tmp_path, mon
 
         page._populate_month_dropdown_users(0)
 
-        assert "Needs Review" in page.users_reconciliation.text()
+        assert "ข้อมูลไม่ครบ" in page.users_reconciliation.text()
         assert "มากกว่า Device Meter 100" in page.users_reconciliation.text()
         assert "(+20)" in page.users_reconciliation.text()
         page.close()
@@ -182,7 +182,7 @@ def test_history_users_exposes_counter_reset_in_row_and_banner(tmp_path, monkeyp
 
         page._populate_month_dropdown_users(0)
 
-        assert "Needs Review · reset 1" in page.tbl_users.item(0, 2).toolTip()
+        assert "ข้อมูลไม่ครบ · reset 1" in page.tbl_users.item(0, 2).toolTip()
         assert "alice: reset 1" in page.users_reconciliation.text()
         page.close()
         app.processEvents()

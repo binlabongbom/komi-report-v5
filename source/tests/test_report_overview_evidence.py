@@ -65,7 +65,7 @@ def test_overview_distinguishes_held_missing_price_and_confirmed_zero():
                           provisional_total=2, provisional_cost_available=False)
     pages = report.overview_kpis["total_usage"]
     cost = report.overview_kpis["total_cost"]
-    pending = tr("รอตรวจสอบ", "Needs review")
+    pending = tr("ข้อมูลไม่ครบ", "Incomplete data")
 
     set_report_data(report, (held,), day, devices=())
     app.processEvents()

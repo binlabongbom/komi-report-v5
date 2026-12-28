@@ -266,7 +266,7 @@ def test_overview_marks_current_cache_as_provisional_and_exposes_actions(monkeyp
 
     assert not hasattr(page, "overview_quality")
     assert page.stat_cards[0].lbl_val.text() == "42"
-    assert page.card_total_usage.lbl_diff.text() == "บันทึกแล้ว 30 · วันนี้รอตรวจ +12"
+    assert page.card_total_usage.lbl_diff.text() == "บันทึกแล้ว 30 · วันนี้ชั่วคราว +12"
     assert page.card_total_cost.lbl_val.text() == "฿122.00"
     assert page.card_total_cost.lbl_diff.text() == "บันทึกแล้ว ฿98.00 · ประมาณการ ฿24.00"
     assert page.printer_list_layout.count() == 1
@@ -329,10 +329,10 @@ def test_overview_printer_rows_keep_status_and_all_toner_colours_visible(monkeyp
     toner_point = toner_group.mapTo(row, QPoint(toner_group.width() - 5, 3))
     row_image = row.grab().toImage()
     assert row_image.pixelColor(toner_point).name().lower() == C_CARD.lower()
-    assert "● รอตรวจสอบ" in labels
+    assert "● รอข้อมูล" in labels
     assert "ออนไลน์ 0/1" in page.overview_status.text()
     assert ("ยังไม่มีการอ่านข้อมูลที่สำเร็จ" in labels) == (not previous)
     assert any("ซิงค์ล่าสุด" in text and "27/07/2026" in text for text in labels) == previous
-    assert "รอตรวจสอบ" in row.accessibleDescription()
+    assert "รอข้อมูล" in row.accessibleDescription()
     page.close()
     app.processEvents()

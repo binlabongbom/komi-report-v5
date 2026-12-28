@@ -54,7 +54,8 @@ test("report retains review and scopes the Web warning to the current printer", 
   } as unknown as Overview;
   const html = renderToStaticMarkup(<CloudPrinters overview={overview} history={[]} devices={[device]} language="en"/>);
   assert.equal(html.match(/KOMI-AUTH-002/g)?.length, 1);
-  assert.equal(html.match(/>Review</g)?.length, 2);
+  assert.equal(html.match(/>Incomplete</g)?.length, 2);
+  assert.ok(!html.includes(">Review<"));
 });
 
 test("recovery clears warnings and unstructured diagnostics never render", () => {

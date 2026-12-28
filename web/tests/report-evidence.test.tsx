@@ -64,7 +64,7 @@ for (const language of ["en", "th"] as const) {
         overview={overview} language={language}/>);
     const unknown = render(false, null);
     assert.deepEqual(kpis(unknown), ["1", "—", "—", "—"]);
-    assert.ok(unknown.includes(language === "en" ? "<td>Review</td>" : "<td>รอตรวจ</td>"));
+    assert.ok(unknown.includes(language === "en" ? "<td>Unknown</td>" : "<td>ยังระบุไม่ได้</td>"));
     const partial = render(false, 3);
     assert.ok(partial.includes(language === "en" ? "<td>Interval +3</td>" : "<td>ช่วง +3</td>"));
     assert.deepEqual(kpis(partial), ["1", "—", "—", "—"]);
@@ -105,7 +105,7 @@ for (const language of ["en", "th"] as const) {
     const rows = views(report(posted, sample(17, 26.8, 2)), language);
     for (const view of rows) {
       assert.equal(kpis(view).at(-1), "~31.40");
-      assert.ok(view.includes(language === "en" ? "Provisional" : "รอตรวจ"));
+      assert.ok(view.includes(language === "en" ? "Provisional" : "ยอดชั่วคราว"));
       assert.ok(view.includes("26.80") && view.includes("4.60"));
     }
     assert.ok(rows[1].includes("<td>~฿26.80</td>"));
@@ -130,17 +130,17 @@ test("review flags survive missing data, replacements and an available subtotal"
   held.usage.day_count = 0;
   held.usage.held_days = 1;
   for (const html of views(report(held))) {
-    assert.ok(html.includes("Needs review"));
+    assert.ok(html.includes("Incomplete data"));
     assert.ok(!kpis(html).includes("0.00"));
   }
   for (const html of views(report(held, posted))) {
-    assert.ok(html.includes("Needs review"));
+    assert.ok(html.includes("Incomplete data"));
     assert.equal(kpis(html).at(-1), "4.60");
     assert.ok(html.includes("Partial total"));
   }
   const replaced = report(posted);
   replaced.data_quality.mixed_identity_slots = [0];
-  for (const html of views(replaced)) assert.ok(html.includes("Needs review"));
+  for (const html of views(replaced)) assert.ok(html.includes("Incomplete data"));
 });
 
 test("meter detail never borrows a replacement printer's meter from the same slot", () => {
@@ -163,7 +163,7 @@ test("held-only reports preserve the Web error and do not show a zero price", ()
   held.status_detail = "WEB / Meter [KOMI-AUTH-002]";
   const [, printers] = views(report(held));
   assert.ok(printers.includes("KOMI-AUTH-002"));
-  assert.ok(printers.includes("Needs review"));
+  assert.ok(printers.includes("Incomplete data"));
   assert.ok(printers.includes("<td>—</td>"));
   assert.doesNotMatch(printers, /฿0\.00/);
 });
@@ -179,6 +179,20 @@ test("absent account evidence is independent of the meter and differs from a mea
     usage: 0, latest_total: 0, needs_review: false, warnings: [],
   }]} overview={overview} language="en"/>);
   assert.deepEqual(kpis(known), ["1", "0", "0", "0"]);
+});
+
+test("a subtotal of known account days is never labelled as the whole meter", () => {
+  const users = ["1", "2"].map((id, index) => ({
+    device_slot: 1, device_identity: posted.device_identity, device_name_snapshot: posted.name,
+    device_serial_snapshot: posted.serial, subject_type: "account", subject_id: id, subject_name: id,
+    usage: index ? 0 : 5, latest_total: 7, usage_available: !index, needs_review: Boolean(index), warnings: [],
+  }));
+  for (const language of ["th", "en"] as const) {
+    const html = renderToStaticMarkup(<CloudUsers users={users} overview={report(posted)} language={language}/>);
+    assert.deepEqual(kpis(html), ["2", "5", "5", "5"]);
+    assert.ok(html.includes(language === "th" ? "ยอดที่ระบุวันได้" : "Usage with a confirmed day"));
+    assert.doesNotMatch(html, /ยอดใช้งานรวม|Total usage|ควรตรวจสอบ|รอตรวจ|>Review</);
+  }
 });
 
 test("รายงานผู้ใช้ให้เลือกสองโหมดและเห็นรหัสทั้งสามเครื่องในแถวรวม", () => {

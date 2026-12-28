@@ -348,7 +348,7 @@ def test_received_history_exports_actual_allocation_and_missing_read_remark(tmp_
         assert 'หมายเหตุรายงาน' in workbook.sheetnames
         machine = workbook['การใช้งานรายเครื่อง']
         assert machine.cell(5, machine.max_column - 1).value is None
-        assert machine.cell(5, machine.max_column).value == 'ตรวจสอบ'
+        assert machine.cell(5, machine.max_column).value == 'ข้อมูลไม่ครบ'
         daily = workbook['มุมมองรายวัน']
         assert daily.cell(5, daily.max_column).value is None
         rows = list(workbook['Legacy-รายวัน'].values)

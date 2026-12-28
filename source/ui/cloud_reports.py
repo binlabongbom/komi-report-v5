@@ -704,11 +704,16 @@ class CloudReportsWidget(QWidget):
     def _update_loading_visibility(self) -> None:
         tail_busy = self._pending_render_tail is not None and self._pending_render_tail[2] == self.tabs.currentIndex()
         busy = self._loading or self.tabs.currentIndex() in self._tab_loading or tail_busy
+        if busy:
+            placeholder = tr('กำลังโหลดช่วงที่เลือก…\nยอดจะแสดงเมื่อข้อมูลพร้อม',
+                             'Loading the selected period…\nTotals will appear when the data is ready')
+        elif self._total_unverified:
+            placeholder = tr('ยอดจะแสดงอัตโนมัติเมื่อข้อมูลครบ', 'Totals will appear automatically when the data is complete')
+        else:
+            placeholder = tr('ยังแสดงยอดช่วงที่เลือกไม่ได้\nกดลองใหม่ หรือเลือกช่วงวันอื่น',
+                             'Totals for the selected period are unavailable\nRetry or choose another period')
         for label in self._context_placeholders.values():
-            label.setText(tr('กำลังโหลดช่วงที่เลือก…\nยอดจะแสดงเมื่อข้อมูลพร้อม',
-                'Loading the selected period…\nTotals will appear when the data is ready') if busy else
-                tr('ยังแสดงยอดช่วงที่เลือกไม่ได้\nกดลองใหม่ หรือเลือกช่วงวันอื่น',
-                   'Totals for the selected period are unavailable\nRetry or choose another period'))
+            label.setText(placeholder)
         self.header_status.setCurrentWidget(
             self.loading_panel if busy or not self.error_label.isHidden() else
             self._empty_header_status if self._preview_blocked_period is not None else self.updated_label)
@@ -718,7 +723,7 @@ class CloudReportsWidget(QWidget):
             self._slow_loading_timer.start()
         if not busy:
             self._slow_loading_timer.stop()
-        self.retry_button.setVisible(not busy or not self._slow_loading_timer.isActive())
+        self.retry_button.setVisible(not self._total_unverified and (not busy or not self._slow_loading_timer.isActive()))
         self.export_button.setEnabled(not self._total_unverified and not self._export_busy and (
             self.has_data or self._preview_blocked_period is not None or not self._staged))
         self.preview_export_button.setEnabled(not self._total_unverified and not self._export_busy)
@@ -741,7 +746,7 @@ class CloudReportsWidget(QWidget):
     def _show_slow_loading(self) -> None:
         if self._loading or self.tabs.currentIndex() in self._tab_loading:
             self._set_loading_message("ใช้เวลานานกว่าปกติ · ยังโหลดอยู่", "Taking longer · Still loading")
-            self.retry_button.show()
+            self.retry_button.setVisible(not self._total_unverified)
 
     def _set_loading_message(self, thai: str, english: str) -> None:
         self._loading_message = thai, english
@@ -1705,7 +1710,7 @@ class CloudReportsWidget(QWidget):
         self._cancel_render_tail()
         self._update_context_visibility()
         self.show_error(message)
-        self._set_loading_message('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified')
+        self._set_loading_message('รอข้อมูลมิเตอร์', 'Waiting for meter data')
 
     def show_error(self, message: str) -> None:
         self._cancel_render_tail()
@@ -2038,7 +2043,7 @@ class CloudReportsWidget(QWidget):
                 if value.account_windows:
                     from services.roaming_report import window_label
                     return window_label(value.account_windows, english=get_language() == ENGLISH)
-                suffix = " · " + tr("รอตรวจสอบ", "Review") if value.needs_review else ""
+                suffix = " · " + tr("ข้อมูลมิเตอร์ไม่ครบ", "Incomplete meter data") if value.needs_review else ""
                 return _number(value.total) + suffix
             return value
         for table, model, empty, text_columns in zip(
@@ -2094,8 +2099,8 @@ class CloudReportsWidget(QWidget):
         recorded = any(record.day_count for record in records)
         provisional = [record for record in records if record.provisional_days]
         usage_incomplete = any(record.held_days or record.incomplete_days for record in records)
-        partial = tr("ยอดไม่ครบ · รอตรวจสอบ", "Partial total · Needs review")
-        pending = tr("รอตรวจสอบ", "Needs review")
+        partial = tr("ยอดบางส่วน · ข้อมูลไม่ครบ", "Partial total · Incomplete data")
+        pending = tr("ข้อมูลไม่ครบ", "Incomplete data")
         pages = sum(row["total"] for row in self._printer_rows)
         usage_available = recorded or bool(provisional)
         usage_detail = tr("ช่วงรายงานที่เลือก", "Selected period")
@@ -2171,7 +2176,7 @@ class CloudReportsWidget(QWidget):
                 return _number(row["usage"])
             if not row["usage"] and not verified_zero(windows):
                 return window_label(windows, english=get_language() == ENGLISH)
-            return _number(row["usage"]) + tr(" · รอตรวจ", " · Review")
+            return _number(row["usage"]) + tr(" · ข้อมูลไม่ครบ", " · Incomplete")
 
         self._fill_table(
             self.overview_users,
@@ -2489,9 +2494,9 @@ class CloudReportsWidget(QWidget):
             identity_warning = serial_warning(last_error)
             warning = identity_warning or web_warning(web_error_code(last_error))
             if not current:
-                status = tr("เครื่องเดิม · ตรวจสอบ", "Previous printer · Review") if row["review"] else tr("เครื่องเดิม", "Previous printer")
+                status = tr("เครื่องเดิม · ข้อมูลไม่ครบ", "Previous printer · Incomplete") if row["review"] else tr("เครื่องเดิม", "Previous printer")
             else:
-                status = "ควรตรวจสอบ" if row["review"] else (
+                status = tr("ข้อมูลไม่ครบ", "Incomplete") if row["review"] else (
                     "Online" if str(getattr(device, "connection_status", "")).casefold() == "online" else "ค่าล่าสุด"
                 )
             if identity_warning:

@@ -556,7 +556,7 @@ def _raw_total(records) -> float | str:
         return window_label(windows, english=_export_language.get() == "en")
     total = sum(float(item.delta_value) for item in values)
     if any(item.needs_review for item in values):
-        return f"{total:g} · {_export_text('รอตรวจสอบยอดมิเตอร์', 'Meter review required')}"
+        return f"{total:g} · {_export_text('ข้อมูลมิเตอร์ไม่ครบ', 'Incomplete meter data')}"
     return total
 
 
@@ -907,7 +907,7 @@ def _public_user_row(records, subjects, devices, names, fixed_columns):
         review |= group[0]["review"]
     if not found:
         return None
-    status = _export_text("ตรวจสอบ", "Review") if review else _export_text("ไม่มีบัญชี", "Unattributed")
+    status = _export_text("ข้อมูลไม่ครบ", "Incomplete") if review else _export_text("ไม่มีบัญชี", "Unattributed")
     return [*row, total, status]
 
 
@@ -1115,7 +1115,7 @@ def _write_user_sheet(
         row.extend(
             (
                 interval if windows else sum(report_usage(record) for record in subject_records),
-                _export_text("ตรวจสอบ", "Review") if needs_review else _export_text("พร้อมใช้", "Ready"),
+                _export_text("ข้อมูลไม่ครบ", "Incomplete") if needs_review else _export_text("พร้อมใช้", "Ready"),
             )
         )
         _write_row(worksheet, row_index, row, currency_columns=currency_columns)
@@ -1333,7 +1333,7 @@ def _cost_available(record):
 
 def _review_status(records: tuple[MonthlyUsage, ...]) -> str:
     if any(record.held_days or record.incomplete_days or not _cost_available(record) for record in records):
-        return _export_text("ตรวจสอบ", "Review")
+        return _export_text("ข้อมูลไม่ครบ", "Incomplete")
     return _export_text("ยอดชั่วคราว", "Provisional") if any(record.provisional_days for record in records) else _export_text("พร้อมใช้", "Ready")
 
 

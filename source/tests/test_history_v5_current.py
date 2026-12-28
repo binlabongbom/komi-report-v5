@@ -847,7 +847,7 @@ def test_reports_show_held_days_without_claiming_current_waste_for_frozen_ledger
         page.report_period_combo.setCurrentIndex(report_index)
         page._refresh_reports_overview()
 
-        assert "มีข้อมูลรอตรวจสอบ 3 device-day" in page.report_overview_warning.text()
+        assert "ข้อมูลไม่ครบ 3 device-day" in page.report_overview_warning.text()
         assert "Hold 2 device-day ไม่รวมในยอด" in page._report_overview_review_detail
         assert "ข้อมูลไม่สมบูรณ์ 1 device-day" in page._report_overview_review_detail
         assert "Pricelist/ส่วนลดตามแต่ละรายการ" in page.report_period_note.text()
@@ -871,7 +871,7 @@ def test_reports_show_held_days_without_claiming_current_waste_for_frozen_ledger
         assert page.report_printers.horizontalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel
         assert page.report_printers.item(0, 0).text() == "Printer 1"
         assert "Printer 1" in page.report_printers.item(0, 0).toolTip()
-        assert page.report_printers.item(0, 1).text() == "รอตรวจสอบ 2 วัน"
+        assert page.report_printers.item(0, 1).text() == "ข้อมูลไม่ครบ 2 วัน"
         assert "ไม่รวมในยอด" in page.report_printers.item(0, 1).toolTip()
         dialogs: list[tuple[str, str]] = []
         monkeypatch.setattr(
@@ -881,7 +881,7 @@ def test_reports_show_held_days_without_claiming_current_waste_for_frozen_ledger
         )
         page.report_printers.cellClicked.emit(0, 1)
         assert dialogs
-        assert "รอตรวจสอบ 2 วัน" in dialogs[0][1]
+        assert "ข้อมูลไม่ครบ 2 วัน" in dialogs[0][1]
         assert "ตรวจสอบรอบบิล" in dialogs[0][1]
         assert page.report_printers.item(1, 1).text() == "ไม่สมบูรณ์ 1 วัน"
         assert "ตรวจสอบรอบบิล" in page.report_printers.item(1, 1).toolTip()
@@ -967,7 +967,7 @@ def test_reports_keep_frozen_device_identities_separate_after_slot_rollover(tmp_
             "Printer A · SER-A": "เครื่องเดิม",
             "Printer B · SER-B": "Online",
         }
-        assert "มีข้อมูลรอตรวจสอบ" in page.report_overview_warning.text()
+        assert "ข้อมูลไม่ครบ" in page.report_overview_warning.text()
         assert "เครื่องเดิม/ปัจจุบันร่วมกัน 1 slot" in page._report_overview_review_detail
 
         table = page.tbl_monthly

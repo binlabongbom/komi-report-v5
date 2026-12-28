@@ -140,6 +140,9 @@ def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
     numeric_names = set()
     uncertain = set()
     drops, sources, seen = set(), set(), set()
+    # Hundreds of thousands of meter fields often carry just a few values.
+    # Keep exact decimal parsing, but share repeated amounts only for this read.
+    amounts = {}
     for event_id, source, stamp, raw in conn.execute(
         """
         SELECT w.event_id,w.origin_id,w.observed_at,w.document_json
@@ -188,7 +191,11 @@ def _history(conn, epoch, *, calendar_only=False, local_names_only=False):
                 entry = (k[2], at)
                 if labels.setdefault(entry, name) != name:
                     labels[entry] = None
-            value = Fraction(str(c["count"]))
+            raw_count = str(c["count"])
+            if raw_count not in amounts:
+                amount = Fraction(raw_count)
+                amounts[raw_count] = amount.numerator if amount.denominator == 1 else amount
+            value = amounts[raw_count]
             if value < 0 or (at in points[k] and points[k][at] != value):
                 return None  # A clock tie cannot prove which reading came last.
             points[k][at] = value
@@ -411,7 +418,7 @@ def verified_named_segments(proof, key, times):
     if values[previous] > values[first]:
         segments.append((first, previous, values[first], values[previous]))
     increase = sum(end - start for _, _, start, end in segments)
-    note = "บางรอบมีเพียง ID ชื่อและยอดรายวันยังรอตรวจ แสดงเฉพาะช่วงที่ยืนยันชื่อได้"
+    note = "บางรอบมีเพียง ID ข้อมูลชื่อและยอดรายวันยังไม่ครบ แสดงเฉพาะช่วงที่ยืนยันชื่อได้"
     details = "\n".join([note, *(_note(*part) for part in segments)])
     # ศูนย์ต้องมาจากรอบติดกันที่มีชื่อทั้งคู่ ห้ามแทนค่าที่ยังขาดด้วยศูนย์
     return AccountWindow(name, increase if named_pair else None, details, reportable=named_pair)
@@ -497,7 +504,7 @@ def window_label(windows, *, english=False, numeric=False):
     # ค่าเป็นข้อความเพื่อไม่ให้ Excel รวมยอดช่วงนี้เป็นยอดรายวันโดยอัตโนมัติ
     if len(windows) == 1 and windows[0].increase:
         return ("Interval +" if english else "ช่วง +") + str(windows[0].increase)
-    return "Review" if english else "รอตรวจ"
+    return "Unknown" if english else "ยังระบุไม่ได้"
 
 
 def accepts_local(witness, proof, epoch, key, first, last, opening, closing, delta, resolutions, *, held=False):

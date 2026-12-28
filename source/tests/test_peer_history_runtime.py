@@ -49,6 +49,50 @@ def test_start_once_then_explicit_reconnect_fetches_missing_data(peers):
         runtime.stop(wait=True)
 
 
+def test_report_open_catches_up_without_reconnect_duplicate_or_unauthorized_read(peers):
+    paths, nodes = peers
+    valid = [True]
+    worker, remote = session(paths, nodes, authorize_session=lambda member: valid[0])
+    runtime = PeerHistoryRuntime()
+    received, calls = [], []
+    original = worker.run
+
+    def count(**kwargs):
+        calls.append(True)
+        return original(**kwargs)
+
+    worker.run = count
+    runtime.history_received.connect(lambda member, result: received.append(result.observations))
+    try:
+        runtime.attach(worker)
+        runtime.request_report_sync()
+        assert runtime._pool is None
+        runtime.start()
+        until(lambda: not runtime.busy)
+        first = record(store(), 1)
+        runtime.request_report_sync()
+        runtime.request_report_sync()
+        until(lambda: not runtime.busy)
+        assert len(calls) == 2  # startup and one coalesced report refresh
+        assert received == [1]
+        assert WebObservationStore(paths["B"]).page()["events"] == [first]
+        second = record(store(), 2)
+        valid[0] = False
+        runtime.request_report_sync()
+        until(lambda: not runtime.busy)
+        assert runtime.snapshot()[0]["error"] == "unauthorized"
+        assert WebObservationStore(paths["B"]).page()["events"] == [first]
+        valid[0] = True
+        runtime.request_report_sync()
+        until(lambda: not runtime.busy)
+        assert received == [1, 1]
+        assert WebObservationStore(paths["B"]).page()["events"] == [first, second]
+    finally:
+        runtime.stop(wait=True)
+    runtime.request_report_sync()
+    assert not runtime.busy
+
+
 def test_small_quanta_drain_fairly_across_known_members(peers):
     paths, nodes = peers
     for minute in range(4):

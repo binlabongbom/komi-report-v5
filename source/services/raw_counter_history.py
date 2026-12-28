@@ -512,12 +512,23 @@ def load_raw_counter_history(
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> tuple[RawCounterDailyRecord, ...]:
+    return _counter_history(slots, period_start, period_end, shared_only=False)
+
+
+def shared_counter_history(slots, period_start, period_end):
+    """Return None for the local fast path. Validate a mixed projection just once."""
+    return _counter_history(slots, period_start, period_end, shared_only=True)
+
+
+def _counter_history(slots, period_start, period_end, *, shared_only):
     from services.report_source_consistency import require_comparable_report_sources
     selected = slots
     if selected is None:
         with _open(commit=False) as connection:
             selected = [row[0] for row in connection.execute('SELECT slot FROM devices')]
     replacements = require_comparable_report_sources(selected, period_start, period_end)
+    if shared_only and not replacements:
+        return None
     columns = ("device_slot", "record_date", "canonical_field", "label", "source_path",
         "subject_type", "subject_id", "subject_name", "opening_value", "closing_value", "delta_value",
         "reset_count", "sample_count", "first_success", "last_success", "source_name", "device_name_snapshot",

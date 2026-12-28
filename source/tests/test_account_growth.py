@@ -82,7 +82,7 @@ def test_account_growth_keeps_device_and_prior_day_reports_on_both_peers(tmp_pat
             accounts = list(wb.worksheets[1].iter_rows(min_row=5, values_only=True))
             assert len(accounts) == 3
             assert [r[-2] for r in accounts if r[0] == "Team"] == [2]
-            assert {r[-2] for r in accounts if r[0] != "Team"} == {0, "รอตรวจ"}
+            assert {r[-2] for r in accounts if r[0] != "Team"} == {0, "ยังระบุไม่ได้"}
 
 
 @pytest.mark.parametrize("steps, expected", [((0, 1, 4), None), ((0, 1, 4, 5, 6), 2)])
@@ -192,7 +192,7 @@ def test_ten_to_fifty_zero_and_first_print_survive_replayed_events(tmp_path, mon
             assert len(rows) == 50
             assert [row[-2:] for row in rows].count((0, "พร้อมใช้")) == 48
             assert [row[-2:] for row in rows].count((1, "พร้อมใช้")) == 1
-            assert [row[-2:] for row in rows].count(("รอตรวจ", "ตรวจสอบ")) == 1
+            assert [row[-2:] for row in rows].count(("ยังระบุไม่ได้", "ข้อมูลไม่ครบ")) == 1
 
 
 @pytest.mark.parametrize("kind", ["account", "user"])

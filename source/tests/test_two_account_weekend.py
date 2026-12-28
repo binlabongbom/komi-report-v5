@@ -88,6 +88,6 @@ def test_two_accounts_across_weekend(monkeypatch, tmp_path):
                 assert {r[4]: r[-1] for r in gap_rows} == gaps
                 users = list(book["มุมมองผู้ใช้"].values)[4:6]
                 assert {r[0]: r[-2] for r in users} == expected
-                assert all(r[-1] == "ตรวจสอบ" for r in users)
+                assert all(r[-1] == "ข้อมูลไม่ครบ" for r in users)
             finally:
                 book.close()

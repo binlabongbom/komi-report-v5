@@ -104,4 +104,4 @@ def test_registered_zero_and_unpriced_observation_are_not_missing_printers(tmp_p
     record = replace(_usage(1, "B", 0, pending=True), provisional_cost_available=False)
     machines, _ = _export(tmp_path, records=(_usage(0, "A", 0), record), language="en")
     assert machines[0][-3:] == (0, 0, "Ready")
-    assert machines[1][-3:] == (0, None, "Review")
+    assert machines[1][-3:] == (0, None, "Incomplete")

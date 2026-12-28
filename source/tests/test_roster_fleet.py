@@ -111,7 +111,7 @@ def test_continuous_zero_today_preserves_old_reset_and_current_holes(tmp_path, k
         _, users_sheet = _book(tmp_path / f"zero-{kind}-{path.stem}.xlsx", DAY)
         values = {str(row[2]): row[-2:] for row in users_sheet}
         assert values["2"] == (0, "พร้อมใช้")
-        assert all(values[sid] == ("รอตรวจ", "ตรวจสอบ") for sid in ("3", "4", "5"))
+        assert all(values[sid] == ("ยังระบุไม่ได้", "ข้อมูลไม่ครบ") for sid in ("3", "4", "5"))
         # ยอดศูนย์วันนี้ไม่อนุมัติยอดของวันรีเซ็ต หรือย้อนกลับไปแก้ทั้งช่วง
         for end in (DAY - timedelta(days=1), DAY):
             _, mixed = peers._http(DAY - timedelta(days=1), end)
@@ -158,7 +158,7 @@ def test_device_local_addition_deletion_and_offline_peer(tmp_path, n):
         assert sum(r[-3] for r in summary if isinstance(r[-3], (int, float))) == 6
         values = {r[0]: r[-2] for r in rows}
         assert values["Team"] == values["New"] == 3 and values["Unused"] == 0
-        assert values["Former"] == "รอตรวจ" and values["Local A"] == 0
+        assert values["Former"] == "ยังระบุไม่ได้" and values["Local A"] == 0
 
 
 def test_new_printer_old_counts_do_not_become_current_usage(tmp_path):
@@ -280,5 +280,5 @@ def test_ten_to_fifty_and_remove_only_on_a_preserves_b_and_c_on_both_peers(tmp_p
         machines, sheet = _book(tmp_path / f"grow-{path.stem}.xlsx", DAY)
         assert sorted(row[-3] for row in machines) == [1, 2, 3]
         cells = {r[0]: r for r in sheet}
-        assert (cells["A2"][-2], cells["A11"][-2], cells["A50"][-2]) == ("รอตรวจ", 3, 0)
+        assert (cells["A2"][-2], cells["A11"][-2], cells["A50"][-2]) == ("ยังระบุไม่ได้", 3, 0)
         assert (cells["001"][-2], cells["1"][-2]) == (2, 1)

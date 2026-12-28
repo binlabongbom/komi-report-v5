@@ -90,7 +90,7 @@ class _ReadingModel(QAbstractTableModel):
         if self.history:
             status = []
             if row.pending_review or row.reset_count:
-                status.append(tr("รอตรวจ", "Review"))
+                status.append(tr("ข้อมูลไม่ครบ", "Incomplete"))
             elif row.baseline_reviewed:
                 status.append(tr("ตรวจฐานแล้ว", "Baseline reviewed"))
             if row.incomplete:

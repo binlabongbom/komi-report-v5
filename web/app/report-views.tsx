@@ -77,8 +77,8 @@ function HistoryRow({ item, language }: { item: HistoryItem; language: Language 
     <td>{prefix}{num(item.scan)}</td><td>{prefix}{num(item.usage)}</td>
     <td>{cost}</td>
     <td>
-      {review ? <span className="status review">{tr(language, "ตรวจสอบ", "Review")}</span>
-        : item.provisional_days ? <span className="status provisional">{tr(language, "รอตรวจ", "Provisional")}</span>
+      {review ? <span className="status review">{tr(language, "ข้อมูลไม่ครบ", "Incomplete")}</span>
+        : item.provisional_days ? <span className="status provisional">{tr(language, "ยอดชั่วคราว", "Provisional")}</span>
         : <span className="status online">{tr(language, "ยืนยันแล้ว", "Confirmed")}</span>}
       {cost === "—" && <small>{tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")}</small>}
       {mixedSlots.length > 0 && <small>{tr(language, "เปลี่ยนเครื่องใน Slot", "Printer changed in slot")} {mixedSlots.map(slot => slot + 1).join(", ")}</small>}
@@ -107,7 +107,7 @@ export function UsageView({ history, granularity, onGranularity, language, loadi
           : <tr><td colSpan={7} className="empty-cell">{tr(language, "ยังไม่มีประวัติการใช้งาน", "No usage history yet")}</td></tr>}
       </tbody>
     </table></div></article>
-    <p className="page-note">{tr(language, "เครื่องหมาย ~ หมายถึงยอดรวมที่มีข้อมูลรอตรวจ ส่วนขีด — หมายถึงยังคำนวณค่าใช้จ่ายไม่ได้", "A ~ marks totals that include provisional readings. A dash means the cost is unavailable.")}</p>
+    <p className="page-note">{tr(language, "เครื่องหมาย ~ หมายถึงยอดรวมที่มีข้อมูลชั่วคราว ส่วนขีด — หมายถึงยังคำนวณค่าใช้จ่ายไม่ได้", "A ~ marks totals that include provisional readings. A dash means the cost is unavailable.")}</p>
   </section>;
 }
 

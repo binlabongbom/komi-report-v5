@@ -76,6 +76,38 @@ def test_open_report_at_read_completion_never_uses_old_snapshot(shell, monkeypat
     assert reads == ["12:00", "13:00"]
 
 
+def test_report_automatically_recovers_on_peer_commit_without_user_review(shell, monkeypatch):
+    from services.report_source_consistency import ReportSourceAmbiguity
+
+    window, page = shell
+    cloud = page.report_center
+    sync, alerts = [], []
+    ready = Event()
+
+    def load(*args, **kwargs):
+        if not ready.is_set():
+            raise ReportSourceAmbiguity()
+        return snapshot("2026-09-08T13:00:00")
+
+    monkeypatch.setattr(report_page, "load_report_snapshot", load)
+    monkeypatch.setattr(window.polling.peer_history, "request_report_sync", lambda: sync.append(True))
+    monkeypatch.setattr(report_page.QMessageBox, "warning", lambda *a: alerts.append(a))
+    window.nav_btns[window._reports_index].click()
+    wait_until(lambda: cloud._total_unverified)
+    assert sync == [True]
+    assert not cloud.export_button.isEnabled() and cloud.retry_button.isHidden()
+    page._report_export_failed(ReportSourceAmbiguity())
+    page._export_report_center_excel()
+    assert not alerts and not cloud.export_button.isEnabled()
+    for language in ("en", "th"):
+        message = ReportSourceAmbiguity.message(language)
+        assert "administrator" not in message and "ผู้ดูแล" not in message
+    ready.set()
+    window.polling.device_updated.emit(0)
+    wait_until(lambda: not cloud._total_unverified and "13:00" in cloud.updated_label.text())
+    assert cloud.error_label.isHidden() and not alerts and sync == [True]
+
+
 def test_peer_update_replaces_running_load_even_if_it_finishes_late(shell, monkeypatch):
     window, page = shell
     started, release = Event(), Event()

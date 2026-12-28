@@ -54,7 +54,7 @@ function noReadings({ usage }: DeviceUsage) {
 function EmptyReadings({ loading, language, review }: { loading: boolean; language: Language; review: boolean }) {
   return <div className="empty-state" role="status">
     <strong>{loading ? tr(language, "กำลังโหลดข้อมูล…", "Loading readings…")
-      : review ? tr(language, "รอตรวจสอบ", "Needs review")
+      : review ? tr(language, "ข้อมูลไม่ครบ", "Incomplete data")
       : tr(language, "ยังไม่มีรายการใช้งานในช่วงนี้", "No usage records in this period")}</strong>
     {!loading && <p>{tr(language, "ยังยืนยันยอดใช้งานและค่าใช้จ่ายไม่ได้", "Usage and cost are not yet available.")}</p>}
   </div>;
@@ -69,10 +69,10 @@ function CostNotice({ overview, language }: { overview: Overview; language: Lang
   const pages = tr(language, "หน้า", "pages");
   const unit = tr(language, "บาท", "THB");
   return <aside className="report-evidence" role="status">
-    {review && <strong>{tr(language, "รอตรวจสอบ", "Needs review")}{partial && tr(language, " · ยอดไม่ครบ", " · Partial total")}</strong>}
+    {review && <strong>{tr(language, "ข้อมูลไม่ครบ", "Incomplete data")}{partial && tr(language, " · ยอดไม่ครบ", " · Partial total")}</strong>}
     {pending && <>
       <span><b>{tr(language, "ยืนยันแล้ว", "Confirmed")}</b> {num(totals.confirmed_usage)} {pages} · {money(totals.confirmed_net_cost)} {unit}</span>
-      <span><b>{tr(language, "รอตรวจ", "Provisional")}</b> {num(totals.provisional_usage)} {pages} · {totals.provisional_cost_available
+      <span><b>{tr(language, "ยอดชั่วคราว", "Provisional")}</b> {num(totals.provisional_usage)} {pages} · {totals.provisional_cost_available
         ? money(totals.provisional_net_cost) + " " + unit
         : tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")}</span>
     </>}
@@ -84,7 +84,7 @@ function costCard(totals: Overview["totals"], label: string, language: Language)
   const unit = tr(language, "บาท", "THB");
   const note = value === "—" ? tr(language, "ยังคำนวณค่าใช้จ่ายไม่ได้", "Cost unavailable")
     : totals.held_days || totals.incomplete_days ? tr(language, "บาท · ยอดไม่ครบ", "THB · Partial total")
-    : totals.provisional_days ? tr(language, "บาท · รวมยอดรอตรวจ", "THB · Includes provisional cost") : unit;
+    : totals.provisional_days ? tr(language, "บาท · รวมยอดชั่วคราว", "THB · Includes provisional cost") : unit;
   return { label, value, unit, tone: "green", note };
 }
 
@@ -127,9 +127,9 @@ function MixBars({ values }: { values: { label: string; value: number; tone: str
 
 function ReportStatus({ row, language }: { row: DeviceUsage; language: Language }) {
   const status = row.usage.held_days || row.usage.incomplete_days
-    ? <span className="status review">{tr(language, "ควรตรวจสอบ", "Review")}</span>
+    ? <span className="status review">{tr(language, "ข้อมูลไม่ครบ", "Incomplete")}</span>
     : row.usage.provisional_days
-      ? <span className="status provisional">{tr(language, "รอตรวจ", "Provisional")}</span>
+      ? <span className="status provisional">{tr(language, "ยอดชั่วคราว", "Provisional")}</span>
       : <StatusBadge status={row.status} language={language}/>;
   return <>{status}{row.is_current_identity && <WebReadWarning device={row} language={language}/>}</>;
 }
@@ -178,6 +178,9 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
   const active = filteredRows.find(row => row.key === selected) ?? null;
   const measured = rows.filter(row => row.usageAvailable);
   const total = measured.reduce((sum, row) => sum + row.usage, 0);
+  const totalLabel = measured.length === rows.length
+    ? tr(language, "ยอดใช้งานรวม", "Total usage")
+    : tr(language, "ยอดที่ระบุวันได้", "Usage with a confirmed day");
   const noMatch = tr(language, `ไม่พบผู้ใช้หรือ Account Track ที่ตรงกับ “${query.trim()}”`, `No user or Account Track matches “${query.trim()}”`);
   const printerTotals = new Map<string, number>();
   for (const row of active ? [active] : filteredRows) for (const [identity, value] of row.printers) {
@@ -190,7 +193,7 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
   return <div className="cloud-view">
     <CloudKpis items={[
       { label: tr(language, "ผู้ใช้ที่มีข้อมูล", "Users with data"), value: num(rows.length), unit: tr(language, "คน", "users"), tone: "navy" },
-      { label: tr(language, "ยอดใช้งานรวม", "Total usage"), value: measured.length ? num(total) : "—", unit: tr(language, "หน้า", "pages"), tone: "blue" },
+      { label: totalLabel, value: measured.length ? num(total) : "—", unit: tr(language, "หน้า", "pages"), tone: "blue" },
       { label: tr(language, "เฉลี่ยต่อผู้ใช้", "Average per user"), value: measured.length ? num(total / measured.length) : "—", unit: tr(language, "หน้า", "pages"), tone: "orange" },
       { label: tr(language, "ผู้ใช้สูงสุด", "Highest usage"), value: measured.length ? num(measured[0].usage) : "—", unit: tr(language, "หน้า", "pages"), tone: "green" },
     ]}/>
@@ -241,14 +244,14 @@ export function CloudUsers({ users, overview, language }: { users: UserItem[]; o
         const toggle = () => setSelected(current => current === row.key ? null : row.key);
         const display = row.usageAvailable ? num(row.usage) : row.intervalUsage != null
           ? tr(language, `ช่วง +${num(row.intervalUsage)}`, `Interval +${num(row.intervalUsage)}`)
-          : tr(language, "รอตรวจ", "Review");
+          : tr(language, "ยังระบุไม่ได้", "Unknown");
         return <tr key={row.key} className={selected === row.key ? "selected" : ""} role="button" tabIndex={0} aria-pressed={selected === row.key} onClick={toggle} onKeyDown={event => activateRow(event, toggle)}><td><strong>{row.name}</strong></td><td>{row.type === "user" ? "User" : "Account Track"}</td><td>{display}{row.gaps.size > 0 && <div className="status review">{[...row.gaps.entries()].map(([key, [start, end, pages, serial]]) => {
           const stamp = (value: string) => { const [day, clock] = value.split("T"); return day.split("-").reverse().join("/") + " " + clock.slice(0, 5); };
           return <div key={key}>{tr(language, "ยอดช่วงขาดการอ่าน", "Usage during reading gap")}: {num(pages)} {tr(language, "หน้า (ไม่รวมในยอดช่วงนี้)", "pages (excluded from range usage)")} · {stamp(start)}–{stamp(end)}{serial ? " · " + serial : ""}</div>;
         })}</div>}</td><td>{row.latest === null ? "—" : num(row.latest)}</td><td>{row.sources.map(({identity, id, usage}, index) =>
           <div key={index}>{identityName(identity, overview)}{id && !id.startsWith("name:") && <> · ID {id}</>}
             {selected === row.key && <> · {usage == null ? "—" : num(usage) + tr(language, " หน้า", " pages")}</>}</div>
-        )}</td><td><span className={`status ${row.review ? "review" : "online"}`}>{row.review ? tr(language, "ควรตรวจสอบ", "Review") : tr(language, "พร้อมใช้", "Ready")}</span></td></tr>;
+        )}</td><td><span className={`status ${row.review ? "review" : "online"}`}>{row.review ? tr(language, "ข้อมูลไม่ครบ", "Incomplete") : tr(language, "พร้อมใช้", "Ready")}</span></td></tr>;
       }) : <tr><td colSpan={6} className="empty-cell">{normalizedQuery ? noMatch : tr(language, "ยังไม่มีข้อมูล User / Account ในช่วงนี้", "No user or account data in this range")}</td></tr>}</tbody></table></div>
     </Panel>
   </div>;

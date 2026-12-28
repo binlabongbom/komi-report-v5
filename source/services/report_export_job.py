@@ -23,10 +23,14 @@ def export_report_selection(target, start, end, *, database_path, devices=(), mo
                             last_sync_at=None, include_waste_adjustment=True,
                             include_public_users=False, print_by_printer=False, user_grouping="name",
                             sections=ALL_REPORT_SECTIONS, language="th", cancelled, progress):
+    last_step = 0
+
     def step(percent, message):
+        nonlocal last_step
         if cancelled.is_set():
             raise CancelledError()
-        progress(percent, message)
+        last_step = max(last_step, percent)
+        progress(last_step, message)
 
     if user_grouping not in {"name", "device"}:
         raise ValueError("Unknown user report grouping")
@@ -34,12 +38,14 @@ def export_report_selection(target, start, end, *, database_path, devices=(), mo
     sections = validate_sections(sections)
     # Lazy import keeps openpyxl initialization off the GUI thread, too.
     from services.report_excel_export import CloudReportsExportData, export_cloud_reports_xlsx
-    with report_read_database(database_path, cancelled=cancelled):
+    from services.report_source_consistency import (
+        read_group_report, read_with_projection_retry, require_comparable_report_sources,
+    )
+
+    def prepare(_revision):
         step(5, 'Reading printer usage…' if language == 'en' else 'กำลังอ่านยอดรายเครื่อง…')
         slots = report_slots()
-        from services.report_source_consistency import read_with_projection_retry, require_comparable_report_sources
-        # ให้จบการตรวจรอบที่กำลังบันทึกก่อนสร้างตารางหรือเริ่มเขียนไฟล์
-        read_with_projection_retry(lambda: require_comparable_report_sources(slots, start, end))
+        require_comparable_report_sources(slots, start, end)
         needs_daily = any(key in sections for key in ('printers', 'users', 'daily'))
         daily = tuple(row for row in load_usage_history(slots, granularity='daily', cache=DailyCacheStore())
                       if row.period_start <= end and row.period_end >= start) if needs_daily else ()
@@ -69,10 +75,13 @@ def export_report_selection(target, start, end, *, database_path, devices=(), mo
             raise EmptyReportError(f'No data for the selected report in {period}' if language == 'en'
                                    else f'ไม่มีข้อมูลสำหรับรายงานที่เลือกในช่วง {period}')
         step(40, 'Preparing Excel workbook…' if language == 'en' else 'กำลังเตรียมไฟล์ Excel…')
-        report = CloudReportsExportData(daily, daily, daily, monthly_records, subjects, devices,
+        return CloudReportsExportData(daily, daily, daily, monthly_records, subjects, devices,
             selected_period, last_sync_at, datetime.now().astimezone(),
             include_public_users=include_public_users, print_by_printer=print_by_printer,
             account_print_columns=columns, subject_name_index=names,
             include_waste_adjustment=include_waste_adjustment, raw_counter_records=raw, sections=sections)
+    with report_read_database(database_path, cancelled=cancelled):
+        # Never start writing the target until all sheets share one revision.
+        report = read_with_projection_retry(lambda: read_group_report(prepare))
         return export_cloud_reports_xlsx(target, report, language=language, cancelled=cancelled,
             progress=lambda percent, message: step(40 + percent * 60 // 100, message))

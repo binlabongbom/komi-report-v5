@@ -604,9 +604,6 @@ class PageHistoryV5(PageHistory):
             self.refresh_visible()
             return
         if getattr(cloud, '_total_unverified', False):
-            from services.report_source_consistency import ReportSourceAmbiguity
-            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
-                                ReportSourceAmbiguity.message(get_language()))
             return
         if (period is None and cloud.tabs.currentIndex() == 1
                 and getattr(cloud, '_user_table_mode', None) == 'visual'):
@@ -622,7 +619,11 @@ class PageHistoryV5(PageHistory):
                     getattr(cloud, '_user_table_mode', 'overview'), cloud._show_public_users,
                     cloud.user_grouping_mode())
 
+        def printer_scope():
+            return tuple((device.slot, device.serial, device.name) for device in cloud._devices)
+
         context = export_context()
+        printers = printer_scope()
         export_inputs = dict(database_path=context[0], devices=tuple(cloud._devices),
             last_sync_at=cloud._last_sync_at, language=context[4],
             include_waste_adjustment=context[5], print_by_printer=context[7] == 'printers',
@@ -669,12 +670,26 @@ class PageHistoryV5(PageHistory):
         )
         if not path:
             return
-        if export_context() != context:
-            QMessageBox.warning(self,
-                tr("รายงานเปลี่ยนแล้ว", "Report changed"),
-                tr("ข้อมูลรายงานเปลี่ยนระหว่างเลือกไฟล์ โปรดตรวจรายงานแล้วส่งออกอีกครั้ง ไฟล์เดิมยังไม่ถูกแก้ไข",
-                   "The report changed while choosing the file. Review the report and export again. The existing file has not been changed."))
-            return
+        current = export_context()
+        current_printers = printer_scope()
+        if current != context or current_printers != printers:
+            # A peer can finish syncing inside the modal file dialog. Reuse the
+            # chosen target only after the same selection has fully refreshed.
+            token = getattr(cloud, "_snapshot_token", None)
+            refreshed = (
+                self._staged and current[0] == context[0] and current[3:] == context[3:]
+                and printers and printers == current_printers and all(serial for _, serial, _ in printers)
+                and token and token[0] == (self._snapshot_generation, cloud.tabs.currentIndex(), cloud.current_period())
+                and cloud.error_label.isHidden()
+            )
+            if not refreshed:
+                QMessageBox.warning(self,
+                    tr("ยกเลิกการบันทึก", "Export cancelled"),
+                    tr("ช่วงรายงาน เครื่องพิมพ์ หรือมุมมองเปลี่ยนระหว่างเลือกไฟล์ ไฟล์เดิมยังอยู่",
+                       "The period, printer or report view changed while choosing the file. The original file is intact."))
+                return
+            export_inputs.update(devices=tuple(cloud._devices), last_sync_at=cloud._last_sync_at)
+            available_records = tuple(cloud._monthly_records)
         from functools import partial
 
         from services.report_export_job import export_report_selection
@@ -695,8 +710,6 @@ class PageHistoryV5(PageHistory):
             if self._staged:
                 self.invalidate_data()
             self.report_center.show_unverified_total(error.message(get_language()))
-            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
-                                error.message(get_language()))
             return
         if isinstance(error, EmptyReportError):
             QMessageBox.warning(self, tr('ไม่พบข้อมูล', 'No data'), with_diagnostic(str(error), error, tr('ไม่พบข้อมูล', 'No data')))
@@ -713,9 +726,6 @@ class PageHistoryV5(PageHistory):
 
     def _export_to_excel(self, table, default_name):
         if getattr(getattr(self, 'report_center', None), '_total_unverified', False):
-            from services.report_source_consistency import ReportSourceAmbiguity
-            QMessageBox.warning(self, tr('ยังยืนยันยอดรวมไม่ได้', 'Total not yet verified'),
-                                ReportSourceAmbiguity.message(get_language()))
             return
         return super()._export_to_excel(table, default_name)
 
@@ -1405,7 +1415,7 @@ class PageHistoryV5(PageHistory):
             return
         QMessageBox.information(
             self,
-            "ข้อมูลที่รอตรวจสอบ",
+            "ข้อมูลที่ยังไม่รวมในยอด",
             self._report_overview_review_detail,
         )
 
@@ -1682,9 +1692,9 @@ class PageHistoryV5(PageHistory):
             empty_user.setForeground(QColor(C_TEXT2))
             self.report_users.setItem(0, 0, empty_user)
             self.report_users.setSpan(0, 0, 1, 2)
-            self._report_overview_review_detail = (
-                "ยังไม่มีข้อมูลที่ Posted สำหรับช่วงรายงานนี้\n"
-                "โปรดตรวจสอบรอบบิล หรือสถานะและประวัติการอ่านใน Settings"
+            self._report_overview_review_detail = tr(
+                "ยังไม่มียอดที่บันทึกสำหรับช่วงนี้ ระบบจะแสดงยอดเมื่อได้รับข้อมูลครบ",
+                "No recorded total for this period yet. Totals will appear when the data is complete.",
             )
             self.report_overview_warning.setText(
                 '<a href="review">ยังไม่มีข้อมูลสำหรับช่วงรายงานนี้</a>'
@@ -1826,7 +1836,7 @@ class PageHistoryV5(PageHistory):
                 ),
             )
             if record.held_days:
-                status = f"รอตรวจสอบ {record.held_days} วัน"
+                status = f"ข้อมูลไม่ครบ {record.held_days} วัน"
             elif record.incomplete_days:
                 status = f"ไม่สมบูรณ์ {record.incomplete_days} วัน"
             elif not is_current:
@@ -1844,11 +1854,11 @@ class PageHistoryV5(PageHistory):
             status_tooltip = status
             if record.held_days:
                 status_tooltip = (
-                    f"รอตรวจสอบ {record.held_days} วัน · วันดังกล่าวไม่รวมในยอด"
+                    f"ข้อมูลไม่ครบ {record.held_days} วัน · วันดังกล่าวไม่รวมในยอด"
                 )
                 self._report_printer_status_details[row] = (
                     f"{device_name}\n\n"
-                    f"รอตรวจสอบ {record.held_days} วัน\n"
+                    f"ข้อมูลไม่ครบ {record.held_days} วัน\n"
                     "ข้อมูลของวันดังกล่าวยังไม่รวมในการคำนวณค่าใช้จ่าย\n\n"
                     "ตรวจรายละเอียดเพิ่มเติมได้ที่ Settings → ตรวจสอบรอบบิล และสถานะการอ่าน"
                 )
@@ -2058,13 +2068,13 @@ class PageHistoryV5(PageHistory):
         if warnings:
             self._report_overview_review_detail = (
                 "\n".join(warnings)
-                + "\n\nตรวจรายละเอียดเพิ่มเติมได้ที่ Settings → ตรวจสอบรอบบิล และสถานะการอ่าน"
+                + "\n\nยอดที่ยังยืนยันไม่ได้จะไม่รวมในยอดที่บันทึกแล้ว"
             )
             review_count = held + incomplete + pending
             review_label = (
-                f"มีข้อมูลรอตรวจสอบ {review_count:,} device-day"
+                f"ข้อมูลไม่ครบ {review_count:,} device-day"
                 if review_count
-                else "มีข้อมูลรอตรวจสอบ"
+                else "ข้อมูลไม่ครบ"
             )
             self.report_overview_warning.setText(
                 f'<a href="review">{review_label}</a>'
@@ -2102,7 +2112,7 @@ class PageHistoryV5(PageHistory):
                 value.setText("—")
             self.report_period_note.setText("ไม่สามารถยืนยันข้อมูลจาก Posted Ledger ได้")
             self.report_overview_warning.setText(
-                "Needs Review · กดรีเฟรชอีกครั้ง หรือตรวจสอบรอบบิลและสถานะการอ่านใน Settings"
+                "ยังไม่มีข้อมูลรอบบิลที่ใช้สรุปยอดได้"
             )
             self.report_overview_warning.setStyleSheet(
                 text_styles.label('#B42318', background='#FFF1F1', padding='8px 10px', font_weight='700')
@@ -2336,7 +2346,7 @@ class PageHistoryV5(PageHistory):
                         f"Total Counter ล่าสุด: {latest_text}\n"
                         f"ข้อมูลล่าสุด: {latest}\n"
                         f"subject_id={sample.subject_id}\n"
-                        f"สถานะ: {'Needs Review · ' + ' · '.join(status_parts) if status_parts else 'OK'}"
+                        f"สถานะ: {'ข้อมูลไม่ครบ · ' + ' · '.join(status_parts) if status_parts else 'OK'}"
                     )
                     if any(record.needs_review for record in identity_records):
                         item.setForeground(QColor(C_RED))
@@ -2410,7 +2420,7 @@ class PageHistoryV5(PageHistory):
                 f"· Coverage {coverage:.1f}% · Public/Untracked {max(0.0, difference):,.0f}"
             )
         if warnings:
-            self.users_reconciliation.setText("Needs Review\n" + "\n".join(warnings + details))
+            self.users_reconciliation.setText("ข้อมูลไม่ครบ\n" + "\n".join(warnings + details))
             self.users_reconciliation.setStyleSheet(
                 text_styles.label('#B42318', background='#FFF1F1', padding='8px 10px', font_weight='700')
             )
