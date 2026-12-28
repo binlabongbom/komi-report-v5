@@ -117,7 +117,7 @@ def test_local_signed_fixture_rejects_bad_approval_and_unsigned_executable(tmp_p
 
 def test_private_build_retains_version_and_contract_checks():
     assert_current_version_alignment()
-    assert VERSION == "5.3.23"
+    assert VERSION == "5.3.24"
     assert updates.TRUSTED_POLICY_SHA256 is None
 
 
