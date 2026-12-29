@@ -85,14 +85,32 @@ class SharedWebRead:
         chosen = self.router.election.select(scope, cancelled=cancelled)
         return chosen.member_id == self.router.election.member_id
 
-    def prepare(self, slot, *, manual, request_id, cancelled=lambda: False, probe_only=False):
+    def prepare(self, slot, *, manual, request_id, cancelled=lambda: False, probe_only=False,
+                owner_only=False):
         scope = self.current_scope(slot)
         self._check(scope, cancelled)
-        routed = self.router.request(scope, request_id, manual=manual, cancelled=cancelled, probe_only=probe_only)
+        routed = self.router.request(scope, request_id, manual=manual, cancelled=cancelled, probe_only=probe_only,
+                                     **({"owner_only": True} if owner_only else {}))
         if routed is not None:
             self._job(routed.job, scope)
             self._remember(routed, routed.job)
         self._check(scope, cancelled)
+        return routed
+
+    def queued_read(self, scope, job_id, *, cancelled=lambda: False):
+        """Take exactly the already-committed grant. Never allocate a new one on late delivery."""
+        from services.shared_reader import RoutedRead
+        self._check(scope, cancelled)
+        election = self.router.election
+        if not election.owns(scope) or not self.scheduled_owner(scope.slot, cancelled=cancelled):
+            return None
+        owner = election.member_id
+        job = self.router.endpoint(owner).status(owner, job_id, scope)
+        self._job(job, scope)
+        if job["job_id"] != job_id or not job["can_read"] or job["remaining_seconds"] <= 0:
+            return None
+        routed = RoutedRead(owner, scope, job, owner_only=True)
+        self._remember(routed, job)
         return routed
 
     def fail_probe(self, routed, *, cancelled=lambda: False):
@@ -184,11 +202,17 @@ class SharedWebRead:
             # timer. Stable recovery IDs keep a retried original request from
             # generating yet another read after recovery already succeeded.
             self._check(original_scope, cancelled)
+            if prepared is not None and prepared.owner_only and prepared.job["can_read"]:
+                # A delayed local callback cannot turn a fenced job into a new read.
+                raise
             if isinstance(error, SharedAuthorityUnavailable):
                 self.router.election.invalidate(slot)
             recovery = hashlib.sha256(f"komi.read.recovery:{request_id}:{error.job_id}".encode()).hexdigest()
+            retry = None
+            if prepared is not None and prepared.owner_only:
+                retry = self.prepare(slot, manual=True, request_id=recovery, cancelled=cancelled, owner_only=True)
             return self._collect_once(slot, manual=manual, request_id=recovery, read=read,
-                printer_name=printer_name, cancelled=cancelled)
+                printer_name=printer_name, cancelled=cancelled, prepared=retry)
 
     def _collect_once(self, slot, *, manual, request_id, read, printer_name, cancelled=lambda: False, prepared=None):
         if type(slot) is not int or slot not in range(3):

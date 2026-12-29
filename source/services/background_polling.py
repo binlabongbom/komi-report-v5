@@ -16,7 +16,7 @@ from komi_snmp_profiler.connectors import (
     WebConnectionSessionBusyError,
     WebConnectionUnsupportedError,
 )
-from komi_snmp_profiler.meter import MeterReader
+from komi_snmp_profiler.meter import MeterReader, supports_track_directory
 from komi_snmp_profiler.models import WebAuthState
 from services import collector_activation
 from services.activity_timeline import record_event
@@ -371,6 +371,14 @@ class BackgroundPollingCoordinator(QObject):
         automatic = automatic or for_update
         for device in self.collectable_devices():
             if slot is None or device.slot == slot:
+                if automatic and not for_update and (self.shared_reads is not None or
+                        supports_track_directory(device.model, web_protocol=device.web_protocol)):
+                    # Startup and the initial timer share one scheduled grant. A receiver
+                    # starting its app must not request a manual grant from the reader.
+                    if (device.slot not in self.last_poll
+                            and self.machine.policy.snmp_interval_at(self.clock(), self.snmp_interval) is not None):
+                        self._submit(device, force_web=False)
+                    continue
                 # การเปิดโปรแกรมและการขอหลักฐานอัปเดตไม่ใช่คำยืนยันให้ลองบัญชีซ้ำ
                 recovery = self._initial_state(device).web_recovery
                 if recovery and not automatic and not recovery.permits(
@@ -388,7 +396,10 @@ class BackgroundPollingCoordinator(QObject):
                     if previous and (previous.code, previous.after) == (recovery.code, recovery.after):
                         recovery = previous
                     force = recovery.verification_due(self.clock(), self.machine.policy)
-                self._submit(device, force_web=force)
+                if not automatic and self.shared_reads is not None:
+                    self._submit(device, force_web=True, owner_only=True)
+                else:
+                    self._submit(device, force_web=force)
 
     @staticmethod
     def _oid_key(slot: int) -> str:
@@ -540,7 +551,7 @@ class BackgroundPollingCoordinator(QObject):
                 status="warning" if any(record.reset_count for record in subject_records) else "ok",
             )
 
-    def _submit(self, device: DeviceConfig, *, force_web: bool) -> None:
+    def _submit(self, device: DeviceConfig, *, force_web: bool, owner_only=False, owner_job=None) -> None:
         if not collector_activation.desktop_collection_permitted():
             return
         # The first timer tick can beat membership loading. Don't start an
@@ -580,7 +591,8 @@ class BackgroundPollingCoordinator(QObject):
                 value="force Web" if force_web else "ตามกฎ Total/throttle",
                 status="info",
             )
-            future = self.executor.submit(self._poll_device, device, force_web)
+            route = {"owner_only": True, "owner_job": owner_job} if owner_only else {}
+            future = self.executor.submit(self._poll_device, device, force_web, **route)
             with self._lock:
                 self._futures[device.slot] = future
             future.add_done_callback(lambda item, slot=device.slot: self._finished(slot, item, device))
@@ -648,7 +660,7 @@ class BackgroundPollingCoordinator(QObject):
         elif retry_manual:
             device = self.repository.get(slot)
             if device is not None and device.enabled:
-                self._submit(device, force_web=True)
+                self.poll_now(slot)
 
     def _post_verified_meter_gaps(self):
         if self._stopped or self.is_paused or not collector_activation.desktop_collection_permitted():
@@ -863,7 +875,16 @@ class BackgroundPollingCoordinator(QObject):
 
     def _initial_state(self, device):
         # An SNMP total can have been stored before a failed or interrupted Web read.
+        last = None
+        if device.last_success_at:
+            try:
+                stamp = datetime.fromisoformat(device.last_success_at.replace("Z", "+00:00"))
+                if stamp.tzinfo and stamp <= self.clock():
+                    last = stamp
+            except (TypeError, ValueError, AttributeError):
+                pass
         return DevicePollState(last_snmp_total=device.last_total,
+                               roster_checked_at=last,
                                web_recovery=WebRecovery.restore(device, self.clock(), self.machine.policy.retry_interval),
                                pending_detail=bool(device.last_error) or not device.last_success_at)
 
@@ -932,7 +953,7 @@ class BackgroundPollingCoordinator(QObject):
                 continue
         return max(newer)[1] if newer else None
 
-    def _poll_device(self, device: DeviceConfig, force_web: bool) -> bool:
+    def _poll_device(self, device: DeviceConfig, force_web: bool, *, owner_only=False, owner_job=None) -> bool:
         # A future queued before deactivation may start after pause() raced
         # with ThreadPoolExecutor. Do not let it issue its first SNMP/Web read.
         # งานที่ค้างในคิวอาจถูกสร้างก่อนรอบที่พบ Serial ผิด ต้องใช้สถานะล่าสุดใน Slot นี้
@@ -944,10 +965,16 @@ class BackgroundPollingCoordinator(QObject):
         if reviewed_serial and reviewed_serial != device.serial:
             return self._hold_printer(device, "snmp_serial_changed")
         prepared = None
+        if owner_only and self.shared_reads is None:
+            return self._poll_result(device.slot, "poll_skipped_role")
         if self.shared_reads is not None:
             import uuid
-            prepared = self.shared_reads.prepare(device.slot, manual=force_web, probe_only=not force_web, request_id=uuid.uuid4().hex,
-                cancelled=lambda: self._stopped or self.is_paused)
+            if owner_job is not None:
+                prepared = self.shared_reads.queued_read(*owner_job, cancelled=lambda: self._stopped or self.is_paused)
+            else:
+                prepared = self.shared_reads.prepare(device.slot, manual=force_web, probe_only=not force_web,
+                    request_id=uuid.uuid4().hex, cancelled=lambda: self._stopped or self.is_paused,
+                    **({"owner_only": True} if owner_only else {}))
             if prepared is None:
                 return self._poll_result(device.slot, "poll_skipped_role")
         now = self.clock()
@@ -955,6 +982,9 @@ class BackgroundPollingCoordinator(QObject):
         round_started_at = now
         self._begin_poll_day(device.slot, now.date())
         state = self.states.setdefault(device.slot, self._initial_state(device))
+        previous_total = state.last_snmp_total
+        roster_term = None
+        roster_reason = ""
         snmp_error = ""
         probe_result = None
         preferred_oid = self._preferred_total_oid(device)
@@ -970,6 +1000,7 @@ class BackgroundPollingCoordinator(QObject):
                 device = replace(device, serial=probe_result.serial)
                 self._align_poll_scope(device, manual=force_web)
                 state = self.states[device.slot]
+                previous_total = state.last_snmp_total
                 decision = self.machine.snmp_success(state, probe_result.total, now)
 
         if collector_activation.desktop_scope is not None and probe_result is None:
@@ -979,6 +1010,17 @@ class BackgroundPollingCoordinator(QObject):
 
         with self._lock:
             user_requested = manual_round or device.slot in self._manual_requested
+        roster_capable = bool(probe_result and probe_result.serial and supports_track_directory(
+            probe_result.model or device.model, web_protocol=device.web_protocol))
+        if roster_capable:
+            if prepared is not None and prepared.authority == prepared.job["reader_id"]:
+                election = self.shared_reads.router.election
+                roster_term = (election.boot_id, election.authority_term(device.slot))
+            if not manual_round and state.web_retry_due(now):
+                roster_reason = self.machine.roster_reason(
+                    state, now, previous=previous_total, total=probe_result.total, term=roster_term)
+                if roster_reason:
+                    decision = PollDecision(True, decision.status, roster_reason)
         recovery = state.web_recovery
         may_read = True
         if recovery:
@@ -986,8 +1028,10 @@ class BackgroundPollingCoordinator(QObject):
             elapsed = now - (recovery.after - self.machine.policy.retry_interval)
             periodic = bool(window and window.periodic_web and elapsed >= window.web_interval
                             and self.machine.scheduled_web_due(state, now))
+            # A failed directory check cannot trigger a new login every SNMP tick.
+            hourly_retry = bool(roster_reason and elapsed >= timedelta(hours=1))
             may_read = recovery.permits(now, manual=user_requested, total=state.last_snmp_total,
-                                        periodic=periodic or bool(snmp_error))
+                                        periodic=periodic or hourly_retry or bool(snmp_error))
         if recovery and (prepared is None or prepared.job["can_read"]):
             if not may_read:
                 decision = PollDecision(False, decision.status, "พักการอ่าน Web หลังเกิดข้อผิดพลาด")
@@ -1016,7 +1060,7 @@ class BackgroundPollingCoordinator(QObject):
             target="PollingStateMachine",
             value=(
                 "ผู้ใช้กดอ่านทันที (force Web)"
-                if force_web
+                if force_web and not scheduled_read
                 else "ยังไม่มี OID mapping; ใช้ Web เทียบ SNMP candidates"
                 if calibration_needed
                 else decision.reason
@@ -1027,6 +1071,8 @@ class BackgroundPollingCoordinator(QObject):
         )
 
         if not (force_web or decision.request_web or calibration_needed):
+            if owner_job is not None:
+                self.shared_reads.fail_probe(prepared, cancelled=lambda: self._stopped or self.is_paused)
             if snmp_error:
                 self.repository.update_runtime(
                     device.slot,
@@ -1369,6 +1415,12 @@ class BackgroundPollingCoordinator(QObject):
             # ข้อมูลจากสมาชิกหรือการเล่นงานเดิมซ้ำใช้ทำรายงานได้ แต่ไม่ยืนยันสิทธิ์ Web ของคอมนี้
             warning = None if recovery else ""
             if (reading is local_reading and not stale_view and (shared_result is None or shared_result.local)):
+                if roster_capable:
+                    state.roster_checked_at = now
+                    state.roster_term = roster_term
+                    # A calibrated Web total can lag SNMP. The same observed
+                    # increase must not repeatedly bypass the normal throttle.
+                    state.roster_probe_total = probe_result.total
                 if reading.auth_state == WebAuthState.PUBLIC_FALLBACK:
                     rejection = fallback_rejection(reading.warnings)
                     if rejection:

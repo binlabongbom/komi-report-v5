@@ -13,6 +13,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event
+from time import monotonic
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, pyqtSignal
 
@@ -26,6 +27,7 @@ class PeerNetworkRuntime(QObject):
     _prepared = pyqtSignal(object)
     _peer_wake = pyqtSignal(str)
     _verification_read = pyqtSignal(object, int)
+    _manual_read = pyqtSignal(object, object, str)
 
     def __init__(self, polling, *, runtime_root=None, membership_loader=None,
                  host=None, port=PEER_PORT, bind_host='0.0.0.0', enabled=None):
@@ -56,6 +58,7 @@ class PeerNetworkRuntime(QObject):
         self._prepared.connect(self._install, Qt.ConnectionType.QueuedConnection)
         self._peer_wake.connect(self._peer_reconnected, Qt.ConnectionType.QueuedConnection)
         self._verification_read.connect(self._read_for_update, Qt.ConnectionType.QueuedConnection)
+        self._manual_read.connect(self._read_on_owner, Qt.ConnectionType.QueuedConnection)
         polling.activity_changed.connect(self._install_pending, Qt.ConnectionType.QueuedConnection)
 
     def start(self):
@@ -191,6 +194,7 @@ class PeerNetworkRuntime(QObject):
                     ready=lambda slot: not self.polling._stopped and not self.polling.is_paused,
                     on_wake=self._peer_wake.emit)
                 node.maintenance.request_read = lambda slot: self._verification_read.emit(node, slot)
+                node.authority.queue_owner_read = lambda scope, job: self._manual_read.emit(node, scope, job)
                 self.polling.bind_peer_network(node, address=(self.bind_host, self.port),
                     context=result['context'], members=result['members'])
             else:
@@ -223,6 +227,23 @@ class PeerNetworkRuntime(QObject):
             self.error = 'authorization' if isinstance(error, PermissionError) else 'transport'
             log.warning('Peer enrollment could not attach (%s)', self.error)
         self.changed.emit()
+
+    def _read_on_owner(self, node, scope, job_id, deadline=None):
+        """Queue a peer's Read Now on the elected PC, never on the HTTPS thread."""
+        polling = self.polling
+        if deadline is None:
+            deadline = monotonic() + 120
+        if (self._stopped.is_set() or monotonic() >= deadline or polling.peer_network is not node or polling.is_paused
+                or node.maintenance.departing or node.election.owner(scope) != node.member_id):
+            return
+        if scope.slot in polling.active_slots():
+            # A local poll may be finishing a different job or already joining
+            # this one. Check the exact grant again after it has left the slot.
+            QTimer.singleShot(250, lambda: self._read_on_owner(node, scope, job_id, deadline))
+            return
+        device = polling.repository.get(scope.slot)
+        if device and device.enabled and device.serial == scope.serial:
+            polling._submit(device, force_web=True, owner_only=True, owner_job=(scope, job_id))
 
     def _read_for_update(self, node, slot):
         # คำขอจากสมาชิกที่ผ่านการตรวจแล้วต้องเข้าคิวปกติ ไม่เรียกเครื่องพิมพ์จากเธรด HTTPS

@@ -43,6 +43,14 @@ from .subject_identity import counter_name_is_placeholder
 _subject_name_is_placeholder = _subject_identity.subject_name_is_placeholder
 
 
+def supports_track_directory(model: str, *, web_protocol: str = "auto") -> bool:
+    """Use the same verified Account Track capability for scheduling and collection."""
+    if not re.search(r"\bC450i\b", model or "", re.IGNORECASE):
+        return False
+    profile = resolve_device_meter_profile(model, web_protocol=web_protocol)
+    return profile.web_scheme == "https" and profile.web_protocol == WebMeterProtocol.MODERN_JSON
+
+
 class MeterExportReaderLike(Protocol):
     def read(self, host: str, kind: MeterExportKind) -> MeterExportTable: ...
 
@@ -122,8 +130,7 @@ class MeterReader:
             tls_policy=tls_policy,
             scheme=profile.web_scheme,
             read_user_registration=is_950i_model(model),
-            read_track_registration=bool(scope and profile.web_scheme == "https" and
-                                         re.search(r"\bC450i\b", model, re.IGNORECASE)),
+            read_track_registration=bool(scope and supports_track_directory(model, web_protocol=web_protocol)),
             mono_950i_model=model if is_950i_model(model) else "",
         )
         credential: AdminCredential | None = None

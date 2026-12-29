@@ -64,6 +64,9 @@ def test_unchanged_meter_failure_and_manual_recovery_have_distinct_logs(monkeypa
 
 def test_policy_delay_and_failed_probe_are_not_unchanged_meter(monkeypatch, caplog):
     worker, _, now = coordinator(monkeypatch)
+    # A printer without the C450i registration API keeps the legacy Web throttle.
+    original = worker.probe.read
+    monkeypatch.setattr(worker.probe, "read", lambda host: replace(original(host), model="bizhub 950i"))
     state = worker.states[0]
     state.last_snmp_total = 100
     state.last_web_at = now[0]

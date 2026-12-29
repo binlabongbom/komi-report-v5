@@ -185,10 +185,15 @@ class PeerHTTPSReader:
             raise ValueError('Reader presence belongs to a different peer or scope')
         return ReaderPresence(**result)
 
-    def request(self, requester, request_id, scope, *, cancelled=lambda: False, probe_only=False):
+    def request(self, requester, request_id, scope, *, cancelled=lambda: False, probe_only=False,
+                owner_only=False):
         from concurrent.futures import CancelledError
         if cancelled():
             raise CancelledError()
+        if owner_only:
+            if probe_only:
+                raise ValueError("Cannot forward a scheduled probe")
+            return self._call('request_owner', requester, scope, request_id=request_id)
         return self._call('request', requester, scope, request_id=request_id, probe_only=probe_only)
 
     def status(self, requester, job_id, scope):
@@ -232,6 +237,7 @@ class PeerDataEndpoint:
             routes = {
                 'reader.presence': (set(), lambda: asdict(self.reader.election.presence(member, scope))),
                 'reader.request': ({'request_id', 'probe_only'}, lambda: self.reader.request(member, extras['request_id'], scope, probe_only=extras['probe_only'])),
+                'reader.request_owner': ({'request_id'}, lambda: self.reader.request(member, extras['request_id'], scope, owner_only=True)),
                 'reader.status': ({'job_id'}, lambda: self.reader.status(member, extras['job_id'], scope)),
                 'reader.finish_probe': ({'job_id', 'request_web'}, lambda: self.reader.finish_probe(member, extras['job_id'], scope, request_web=extras['request_web'])),
                 'reader.complete': ({'job_id', 'event_id'}, lambda: self.reader.complete(member, extras['job_id'], scope, event_id=extras['event_id'])),

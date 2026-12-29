@@ -18,6 +18,7 @@ class RoutedRead:
     authority: str
     scope: ReadScope
     job: dict
+    owner_only: bool = False
 
 
 class ReaderAuthority:
@@ -26,15 +27,32 @@ class ReaderAuthority:
             raise ValueError("Durable reader jobs require an elected-authority fence")
         self.election, self.jobs = election, jobs
         jobs.authority_term = election.authority_term
+        self.queue_owner_read = None
 
-    def request(self, requester, request_id, scope, *, cancelled=lambda: False, probe_only=False):
+    def request(self, requester, request_id, scope, *, cancelled=lambda: False, probe_only=False,
+                owner_only=False):
         # Authenticate before discovery; an unauthorized caller must not trigger
         # network work or learn which other members are available.
         self.election._authorize(requester, scope)
         selected = self.election.select(scope, cancelled=cancelled)
         if selected.member_id != self.election.member_id:
             raise ReaderRedirect("Reader authority changed; resolve again")
-        return self.jobs.request(requester, request_id, scope, probe_only=probe_only)
+        if not owner_only or requester == self.election.member_id:
+            return self.jobs.request(requester, request_id, scope, probe_only=probe_only)
+        if probe_only:
+            raise ValueError("Only a manual read can be forwarded")
+        owner = self.election.member_id
+        job = self.jobs.request(requester, request_id, scope, local_reader=owner)
+        if job["granted"]:
+            # Only the first request needs to wake the worker after commit.
+            try:
+                if self.queue_owner_read is None:
+                    raise RuntimeError("Local reader queue unavailable")
+                self.queue_owner_read(scope, job["job_id"])
+            except Exception:
+                self.jobs.fail(owner, job["job_id"], scope, reason="cancelled")
+                raise
+        return job
 
     def finish_probe(self, requester, job_id, scope, *, request_web):
         result = self.jobs.finish_probe(requester, job_id, scope, request_web=request_web)
@@ -65,7 +83,8 @@ class SharedReaderCoordinator:
             raise TypeError("Authenticated reader endpoint provider is required")
         self.election, self.endpoint = election, endpoint
 
-    def request(self, scope, request_id, *, manual, cancelled=lambda: False, probe_only=False):
+    def request(self, scope, request_id, *, manual, cancelled=lambda: False, probe_only=False,
+                owner_only=False):
         if type(manual) is not bool:
             raise ValueError("Read request kind must be explicit")
         # Reuse the request ID on a lost reply; never turn it into a new job.
@@ -76,9 +95,10 @@ class SharedReaderCoordinator:
             if not manual and selected.member_id != self.election.member_id:
                 return None
             self.election._authorize(selected.member_id, scope)
+            forwarded = {"owner_only": True} if owner_only and selected.member_id != self.election.member_id else {}
             try:
                 result = self.endpoint(selected.member_id).request(
-                    self.election.member_id, request_id, scope, cancelled=cancelled, probe_only=probe_only)
+                    self.election.member_id, request_id, scope, cancelled=cancelled, probe_only=probe_only, **forwarded)
             except ReaderRedirect:
                 if attempt:
                     raise
@@ -87,9 +107,11 @@ class SharedReaderCoordinator:
                 # An ambiguous reply must be retried against the SAME authority.
                 # Re-electing here could create another read while the first runs.
                 result = self.endpoint(selected.member_id).request(
-                    self.election.member_id, request_id, scope, cancelled=cancelled, probe_only=probe_only)
+                    self.election.member_id, request_id, scope, cancelled=cancelled, probe_only=probe_only, **forwarded)
             self.election._authorize(selected.member_id, scope)
-            return RoutedRead(selected.member_id, scope, result)
+            if forwarded and result.get("can_read"):
+                raise PermissionError("Receiver cannot execute a delegated read")
+            return RoutedRead(selected.member_id, scope, result, owner_only)
         raise ReaderRedirect("Reader selection did not stabilize")
 
     def status(self, read):

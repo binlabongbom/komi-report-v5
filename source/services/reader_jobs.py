@@ -131,8 +131,8 @@ class ReaderJobs:
             "remaining_seconds": max(0.0, row["deadline"] - now) if row["phase"] == "reading" else 0,
             "joined": row["reader_id"] != member_id}
 
-    def request(self, member_id, request_id, scope, *, lease_seconds=120, probe_only=False):
-        """First accepted request gets one job; later requests join it.
+    def request(self, member_id, request_id, scope, *, lease_seconds=120, probe_only=False, local_reader=None):
+        """First accepted request creates one job; later requests join it.
 
         A repeated request ID returns its original job even after completion or
         expiry. A new deliberate read uses a new request ID. Never use client
@@ -158,10 +158,14 @@ class ReaderJobs:
             row = conn.execute("SELECT * FROM reader_jobs WHERE device_slot=? AND phase='reading'", (scope.slot,)).fetchone()
             granted = row is None
             if granted:
+                # Keep the authenticated caller as the idempotency key.
+                # Only the authority supplies its own ID, never the wire.
+                if local_reader is not None:
+                    member, _ = self._member(local_reader, scope)
                 job_id = uuid.uuid4().hex
                 conn.execute("""INSERT INTO reader_jobs(id,authority_boot,scope_json,device_slot,reader_id,reader_origin,
                     created_at,deadline,phase) VALUES(?,?,?,?,?,?,?,?, 'reading')""",
-                    (job_id, self._lease_id(scope.slot), encoded, scope.slot, member_id, member.observation_origin,
+                    (job_id, self._lease_id(scope.slot), encoded, scope.slot, member.member_id, member.observation_origin,
                      datetime.now(UTC).isoformat(), now + lease_seconds))
                 row = conn.execute("SELECT * FROM reader_jobs WHERE id=?", (job_id,)).fetchone()
                 if probe_only:

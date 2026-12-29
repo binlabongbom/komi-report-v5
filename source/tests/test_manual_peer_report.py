@@ -1,30 +1,34 @@
 """กดอ่านในหน้ารับข้อมูลได้ทั้งเครื่องอ่านตามตารางและเครื่องรับข้อมูลในกลุ่ม"""
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import test_peer_https
+import test_peer_network
+import test_reader_jobs
 from fastapi.testclient import TestClient
+from test_manual_polling_coordination import wait_until
 
 import database
-import test_reader_jobs
 import web_api
 from app import MainWindow
 from komi_snmp_profiler.models import MeterReading, WebAuthState, WebCounterValue
 from services.background_polling import BackgroundPollingCoordinator
 from services.daily_cache import DailyCacheStore
+from services.peer_history_runtime import PeerHistoryRuntime
 from services.report_source_consistency import ReportSourceAmbiguity, require_comparable_report_sources
 from services.snmp_probe import SnmpProbeResult, SnmpTotalProbe
 from services.subject_history import SubjectDailyCacheStore
 from services.web_observations import WebObservationStore
-from test_manual_polling_coordination import wait_until
-from test_peer_https import certificates
-from test_peer_network import network
 from ui.pages.devices import PageImportV5
 
-
 OBSERVED = datetime(2026, 9, 19, 7, tzinfo=UTC)
+certificates = test_peer_https.certificates
+network = test_peer_network.network
 
 
 def _reading(at, total, blue, green, *, name="blue"):
@@ -90,11 +94,30 @@ def test_manual_button_updates_group_account_report_on_commit(network, tmp_path,
         calls.append(host)
         return _reading(OBSERVED, 105, 1, 4)
 
+    # Both PCs run in one test process. The desktop below uses its own
+    # database. Give the reader a separate worker bound to A's real journal.
+    pool = ThreadPoolExecutor(max_workers=1)
+    queued = []
+    def dispatched(request_scope, job_id):
+        def serve():
+            shared = nodes["A"].shared_reads
+            grant = shared.queued_read(request_scope, job_id)
+            assert grant is not None and grant.job["can_read"]
+            return shared.collect(0, manual=True, prepared=grant, request_id=job_id,
+                                  read=lambda: read("192.0.2.10"), printer_name="Fixture")
+        queued.append(pool.submit(serve))
+    nodes["A"].authority.queue_owner_read = dispatched
+    def local_printer(host, result):
+        if requester != "A":
+            pytest.fail("The receiver must not contact the printer")
+        return result(host)
+
     database.set_db_path(source.path)
     before = _report()
     assert before["blue"]["latest_total"] == 0 and before["green"]["latest_total"] == 3
     # ไม่ให้แคชของผู้กดกลายเป็นข้อมูลของอีกเครื่อง ทั้งคู่ต้องใช้หลักฐานที่ส่งผ่าน HTTPS
-    worker = BackgroundPollingCoordinator(probe=SimpleNamespace(read=lambda host: probe), reader=SimpleNamespace(read=read),
+    worker = BackgroundPollingCoordinator(probe=SimpleNamespace(read=lambda host: local_printer(host, lambda _: probe)),
+        reader=SimpleNamespace(read=lambda host: local_printer(host, read)),
         cache=DailyCacheStore(tmp_path / requester / "daily"),
         subject_cache=SubjectDailyCacheStore(tmp_path / requester / "subjects"),
         shared_reads=source.shared_reads, clock=lambda: OBSERVED)
@@ -103,29 +126,45 @@ def test_manual_button_updates_group_account_report_on_commit(network, tmp_path,
                              _refresh_manual_read_feedback=lambda: None)
     page.sync_requested.connect(lambda: MainWindow._request_manual_poll(window))
     worker.reading_saved.connect(saved.append)
+    # ACKs live in the original reader's outgoing journal. A fetched copy
+    # must never create a second outgoing observation on the receiver.
+    delivery = worker.peer_history if requester == "A" else PeerHistoryRuntime(path=nodes["A"].path)
     try:
         worker.peer_history.attach(source.session(other))
         worker.peer_history.start()
-        wait_until(lambda: not worker.peer_history.busy)
+        if delivery is not worker.peer_history:
+            delivery.attach(nodes["A"].session("B"))
+            delivery.start()
+        wait_until(lambda: not worker.peer_history.busy and not delivery.busy)
         page.sync_button.click()
         wait_until(lambda: saved)
         assert calls == ["192.0.2.10"] and saved == [0]
         assert not worker.timer.isActive()
         job, = source.shared_reads.snapshot()
-        assert (job["authority"], job["reader"], job["phase"]) == ("A", requester, "complete")
+        assert (job["authority"], job["reader"], job["phase"]) == ("A", "A", "complete")
+        assert len(queued) == (requester != "A")
+        if queued:
+            assert queued[0].result(timeout=5).event["id"] == job["event_id"]
         if complete:
             local = _report()
         else:
             # ผู้กดมีประวัติดิบของรอบล่าสุด แต่ฐานเครื่องไม่มีคู่ตรวจผลรวม จึงห้ามนำยอดต่างแหล่งมารวม
             with pytest.raises(ReportSourceAmbiguity):
                 require_comparable_report_sources([0], OBSERVED.date(), OBSERVED.date())
-        wait_until(lambda: not worker.peer_history.busy)
+        wait_until(lambda: not worker.peer_history.busy and not delivery.busy)
         with database._open(commit=False) as conn:
             assert conn.execute("SELECT count(*) FROM billing_ledger").fetchone()[0] == 0
+        with closing(sqlite3.connect(nodes["A"].path)) as conn:
             assert conn.execute("SELECT count(*) FROM web_observation_receipts WHERE peer_id=? AND event_id=?",
-                                (other, job["event_id"])).fetchone()[0] == 1
+                                ("B", job["event_id"])).fetchone()[0] == 1
+        with closing(sqlite3.connect(nodes["B"].path)) as conn:
+            assert not conn.execute("SELECT 1 FROM web_observation_outbox WHERE event_id=?",
+                                    (job["event_id"],)).fetchone()
     finally:
+        if delivery is not worker.peer_history:
+            delivery.stop(wait=True)
         worker.stop(wait=True)
+        pool.shutdown(wait=True)
         page.close()
 
     # ตรวจปลายทางก่อนส่งคิวซ้ำ เพื่อไม่ให้การทดสอบไปกระตุ้นการซิงก์แทนโปรแกรม

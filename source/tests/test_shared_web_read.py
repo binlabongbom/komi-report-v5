@@ -345,7 +345,8 @@ def test_scheduled_snmp_reservation_prevents_manual_overlap_without_forcing_quie
         shared_reads=runtimes["A"], clock=lambda: now)
     worker._preferred_total_oid = lambda device: "fixture-precalibrated"
     worker.states[0] = DevicePollState(last_snmp_total=101, last_web_at=anchor,
-        last_scheduled_web_at=anchor, scheduled_clock_initialized=True)
+        last_scheduled_web_at=anchor, scheduled_clock_initialized=True,
+        roster_term=(runtimes["A"].router.election.boot_id, runtimes["A"].router.election.authority_term(0)))
     router = runtimes["B"].router
     original_request = router.request
     def request(*args, **kwargs):

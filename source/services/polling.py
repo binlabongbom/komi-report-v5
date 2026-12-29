@@ -19,6 +19,11 @@ class DevicePollState:
     last_scheduled_web_at: datetime | None = None
     scheduled_clock_initialized: bool = False
     web_recovery: WebRecovery | None = None
+    # Only actual local Web reads establish coverage for this reader term.
+    # A replicated observation may update the report but cannot claim ownership.
+    roster_term: tuple[str, int] | None = None
+    roster_checked_at: datetime | None = None
+    roster_probe_total: int | None = None
 
     def web_retry_due(self, now: datetime) -> bool:
         return self.next_web_retry_at is None or now >= self.next_web_retry_at
@@ -113,6 +118,21 @@ class PollingStateMachine:
     def scheduled_web_due(self, state: DevicePollState, now: datetime) -> bool:
         anchor = state.last_scheduled_web_at if state.scheduled_clock_initialized else state.last_web_at
         return anchor is None or now - anchor >= self.policy.web_interval_at(now)
+
+    @staticmethod
+    def roster_reason(state: DevicePollState, now: datetime, *, previous: int | None,
+                      total: int, term: tuple[str, int] | None) -> str:
+        """Extra triggers for a verified directory-capable printer, inside its normal schedule."""
+        if term is not None and state.roster_term != term:
+            return "ตรวจทะเบียนเมื่อรับหน้าที่อ่าน"
+        if previous is not None and total > previous and total != state.roster_probe_total:
+            return "อ่านทะเบียนและยอดเมื่อมิเตอร์เพิ่ม"
+        last = state.roster_checked_at or state.last_web_at
+        if last is None or last.astimezone(now.tzinfo).date() != now.date():
+            return "ตรวจทะเบียนครั้งแรกของวัน"
+        if now - last >= timedelta(hours=1):
+            return "ครบหนึ่งชั่วโมง ตรวจทะเบียนแม้มิเตอร์คงเดิม"
+        return ""
 
     def snmp_success(self, state: DevicePollState, total: int, now: datetime) -> PollDecision:
         previous = state.last_snmp_total
