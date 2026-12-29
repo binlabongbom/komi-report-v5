@@ -13,8 +13,16 @@ from fractions import Fraction
 from services.billing_periods import effective_billing_day
 from services.pricing import price_change_dates
 from services.roaming_report import (
-    SUBJECT_HOLDS, UNREVIEWED, AccountWindow, account_day_names, account_windows, continuous_day_zero,
-    first_print_usage, id_print_deltas, measured_from_zero,
+    SUBJECT_HOLDS,
+    UNREVIEWED,
+    AccountWindow,
+    account_day_names,
+    account_windows,
+    continuous_day_zero,
+    first_print_usage,
+    id_print_deltas,
+    measured_from_zero,
+    registered_account_runs,
 )
 from services.slot_meter_continuity import _number
 from services.web_usage_projection import CounterPoint, UsageInterval, project_points
@@ -48,6 +56,7 @@ class SharedCounterDay:
     account_window: AccountWindow | None = None
     observed_zero_origin: bool = False
     first_usage: Fraction = Fraction()
+    registration_run: tuple[str, date] | None = None
 
     def for_display(self):
         # ใช้หลังตรวจเทียบกับแคชเท่านั้น ไม่แก้สถานะของบัญชีในฐานหรือสมุดรายวัน
@@ -196,6 +205,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
             epoch_issues.remove(UNREVIEWED)
         original_names = names_proof
         id_prints = id_print_deltas(original_names, zone) if kind == 'subject' and report_only else {}
+        runs = registered_account_runs(original_names, zone, end) if kind == 'subject' and report_only else {}
         if report_only and kind != 'device':
             from services.roaming_report import display_names
             if names_proof is None and not conn.execute("SELECT 1 FROM lan_peer_group").fetchone():
@@ -326,6 +336,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                 # they never invent an opening/closing read or sample timestamp.
                 metadata_item = item or next((entry for d, entry, _ in days if d > day), days[-1][1])
                 metadata = metadata_item['metadata']
+                registration_run = None
                 # An allocation-only day has no roster of its own. A registration
                 # from a later read must not move a gap into a named bucket.
                 if report_only and kind == 'subject' and not item and original_names and subject_type == 'account':
@@ -336,6 +347,10 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     at = datetime.fromisoformat(item['last']['at'])
                     label = original_names.account_names.get((subject_id, at))
                     registered = (original_names.registration_labels or {}).get((subject_id, at))
+                    if subject_id in runs:
+                        first_seen, last_seen = runs[subject_id]
+                        if first_seen <= datetime.fromisoformat(item['first']['at']) <= at <= last_seen:
+                            registration_run = (epoch_id, last_seen.astimezone(zone).date())
                     if registered:
                         metadata = dict(metadata, current_account_label=registered)
                     elif (label and counter not in original_names.drops and at not in original_names.incomplete_for_names
@@ -404,7 +419,7 @@ def _load_shared_counter_days(conn, slots, *, start, end, kind, graph, report_on
                     item['last']['at'] if item else None,
                     tuple(sorted(evidence | ({item['first']['id'], item['high']['id'], item['last']['id']} if item else set()))),
                     tuple(sorted({SHARED_REMARK} | remarks)), tuple(sorted(flags)), tuple(sorted(covered_days)),
-                    billing_safe, estimated, tuple(gaps), window, observed_zero_origin, first_usage))
+                    billing_safe, estimated, tuple(gaps), window, observed_zero_origin, first_usage, registration_run))
     return tuple(result)
 
 
@@ -489,6 +504,7 @@ def subject_records(conn, slots, *, start=None, end=None, existing=()):
         account_window=r.account_window,
         confirmed_numeric_name=r.metadata.get('confirmed_numeric_name', False),
         current_account_label=r.metadata.get('current_account_label'),
+        registration_run=r.registration_run,
         gap_intervals=tuple(
             (gap.start.at.isoformat(), gap.end.at.isoformat(), float(gap.amount), r.serial)
             for gap in r.gaps

@@ -370,6 +370,55 @@ def id_print_deltas(proof, zone):
     return usage
 
 
+def registered_account_runs(proof, zone, end):
+    """Bound display subtotals to an uninterrupted Track ID ending in a real registration.
+
+    A missing name may interrupt the label history without interrupting the ID.
+    Never bridge a missing account, conflicting reading, reset or a lost counter.
+    This does not establish an opening amount or make an interval billable.
+    """
+    if not proof or not proof.registration_labels:
+        return {}
+    latest = max((at for at in proof.neighbors if end is None or at.astimezone(zone).date() <= end),
+                 default=None)
+    physical = {part: proof.points.get((f"counter.{part}.total", "", ""), {})
+                for part in ("total", "print")}
+    fields = defaultdict(dict)
+    for (field, kind, sid), values in proof.points.items():
+        if kind == "account" and sid and not sid.startswith("name:"):
+            fields[sid][field] = values
+    runs = {}
+    for sid, counters in fields.items():
+        current = proof.registration_labels.get((sid, latest))
+        if not current or not {"counter.account.total.total", "counter.account.print.total"} <= counters.keys():
+            continue
+        totals = {part: counters[f"counter.account.{part}.total"] for part in physical}
+        report_read_checkpoint()
+        after = None
+        at = latest
+        changed = False
+        while at is not None:
+            name = proof.account_names.get((sid, at))
+            if name is None or at in proof.uncertain_readings:
+                break
+            if any(at not in v or (after is not None and v[at] > v[after]) for v in counters.values()):
+                break
+            if any(at not in meter or (after is not None and
+                   totals[part][after] - totals[part][at] > meter[after] - meter[at])
+                   for part, meter in physical.items()):
+                break
+            label = proof.registration_labels.get((sid, at)) or name
+            if label:
+                if at in proof.incomplete_for_names or (label.isdecimal() and at not in proof.verified_numeric_at):
+                    break
+                if label != current:
+                    changed = True
+            after, at = at, proof.neighbors[at][0]
+        if changed:
+            runs[sid] = after, latest
+    return runs
+
+
 def report_usage(record):
     """ยอดแสดงผลเท่านั้น คงยอดจัดสรรและหลักฐานเรียกเก็บเดิมไว้"""
     observed = getattr(record, "observed_usage", None)

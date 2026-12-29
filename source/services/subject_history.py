@@ -115,11 +115,12 @@ class SubjectDailyRecord:
     allocated_gap_usage: float = 0.0
     confirmed_numeric_name: bool = False
     current_account_label: str | None = None
+    registration_run: tuple[str, date] | None = None
 
 
 # Report aggregation only needs immutable attribute access. Keep its temporary
 # daily rows compact without changing the public dataclass used by collectors.
-_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0, False, None))
+_SubjectDay = namedtuple("_SubjectDay", (field.name for field in fields(SubjectDailyRecord)), defaults=(None, (), 0.0, False, None, None))
 
 
 @dataclass(frozen=True)
@@ -891,9 +892,13 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
         window = getattr(record, "account_window", None)
         if window is not None:
             bucket.setdefault("account_windows", []).append(window)
-        # แยกชื่อเดิมตั้งแต่ครั้งแรกที่เปลี่ยนชื่อ แม้วันขาดช่วงจะตามมาภายหลัง
+        # Only the displayed subtotal may follow a proved registration run. Preserve
+        # the original names, individual window checks and ledger allocations.
+        run = getattr(record, "registration_run", None)
+        if run is not None and not start <= run[1] <= end:
+            run = None
         if record.subject_type in {"account", "user"} and (
-            window or key in observed_by_name or record.subject_name != bucket["name"]
+            run or window or key in observed_by_name or record.subject_name != bucket["name"]
         ):
             if key not in observed_by_name:
                 observed_by_name[key] = {bucket["name"]: bucket["period_usage"]}
@@ -904,7 +909,8 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
                 amount = float(window.increase)
             else:
                 amount = 0.0
-            usage[record.subject_name] = usage.get(record.subject_name, 0.0) + amount
+            label = run or record.subject_name
+            usage[label] = usage.get(label, 0.0) + amount
         gaps = getattr(record, "gap_intervals", ())
         if gaps:
             bucket.setdefault("gap_intervals", set()).update(gaps)
@@ -932,14 +938,21 @@ def aggregate_subject_days(daily, billing_day, *, period_start=None, period_end=
             bucket["latest_date"] = record.record_date
             bucket["latest_total"] = record.closing_total
             bucket["latest_at"] = record.last_success
-            bucket["current_account_label"] = getattr(record, "current_account_label", None)
+            # A newer read without a registration clears any label from the
+            # seed. Keep optional track evidence out of ordinary User rows.
+            for field, value in (("current_account_label", getattr(record, "current_account_label", None)),
+                                 ("registration_run", run)):
+                if value is None:
+                    bucket.pop(field, None)
+                else:
+                    bucket[field] = value
             bucket["device_name_snapshot"] = record.device_name_snapshot
             bucket["device_serial_snapshot"] = record.device_serial_snapshot
 
     for key, usage in observed_by_name.items():
         bucket = buckets[key]
         if bucket.get("account_windows"):
-            bucket["observed_usage"] = usage.get(bucket["name"], 0.0)
+            bucket["observed_usage"] = usage.get(bucket.get("registration_run", bucket["name"]), 0.0)
     return buckets
 
 

@@ -4,9 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from komi_snmp_profiler.connectors import AuthenticatedWebConnectionCounterConnector as Admin
 from komi_snmp_profiler.connectors import (
-    AuthenticatedWebConnectionCounterConnector as Admin,
-    ReadOnlyWebConnectionSession, WebConnectionError,
+    ReadOnlyWebConnectionSession,
+    WebConnectionError,
 )
 from komi_snmp_profiler.credential_store import AdminCredential
 from komi_snmp_profiler.meter import MeterReader
@@ -104,9 +105,11 @@ def test_reader_entry(monkeypatch, model, expected):
 
 def test_directory_returns_after_id_only_prints_on_both_reports(tmp_path):
     from contextlib import closing
-    import database
-    from openpyxl import load_workbook
+
     import test_group_calendar_peers as peers
+    from openpyxl import load_workbook
+
+    import database
 
     current = read(session(directory(("1", "Current"))))["1"]
     paths = peers._pair(tmp_path, readers="ABAAB", names=["", "", "", current, current],
@@ -148,6 +151,7 @@ def test_directory_looks_up_exact_names_and_ids_without_using_row_position():
 
 def test_name_only_track_export_uses_only_same_read_directory_and_matching_serial():
     import test_meter_coverage as coverage
+
     from komi_snmp_profiler.connectors import WebCounterCollection
     from komi_snmp_profiler.models import WebAuthState
 
@@ -165,6 +169,7 @@ def test_name_only_track_export_uses_only_same_read_directory_and_matching_seria
 @pytest.fixture
 def registered_peers(monkeypatch):
     from dataclasses import replace
+
     import test_group_calendar_peers as peers
 
     make_reading = peers._reading
@@ -183,8 +188,10 @@ def registered_peers(monkeypatch):
 @pytest.mark.parametrize("label", ["Current", "001"])
 def test_roster_after_missing_labels_does_not_block_or_lose_id_prints(tmp_path, registered_peers, label):
     from contextlib import closing
-    import database
+
     from openpyxl import load_workbook
+
+    import database
 
     peers = registered_peers
     paths = peers._pair(tmp_path, readers="ABAAB", names=["", "", "", label, label],
@@ -206,6 +213,7 @@ def test_roster_after_missing_labels_does_not_block_or_lose_id_prints(tmp_path, 
 
 def test_new_directory_does_not_assign_yesterdays_missing_read_to_a_name(tmp_path, registered_peers):
     from datetime import date
+
     import database
 
     peers = registered_peers
@@ -240,9 +248,87 @@ def test_registered_last_read_is_the_next_days_opening_after_handoff(tmp_path, r
         assert (user["subject_name"], user["latest_total"], user["usage"]) == ("Current", 8, 2)
 
 
+@pytest.mark.parametrize("new_name", ["Current", "001"])
+def test_registered_rename_does_not_discard_proved_days_when_range_extends(tmp_path, registered_peers, new_name):
+    from contextlib import closing
+    from datetime import timedelta
+
+    from openpyxl import load_workbook
+
+    import database
+
+    peers = registered_peers
+    start = peers.FEB
+    middle, end = start + timedelta(days=1), start + timedelta(days=2)
+    paths = peers._pair(tmp_path, readers="AAABBBA", account_print=True,
+                        names=["Old", "Old", "", "", new_name, new_name, new_name],
+                        minutes=(510, 520, 1950, 1960, 1970, 3390, 3400), steps=(0, 5, 5, 8, 8, 9, 10))
+    for path in paths:
+        database.set_db_path(path)
+        for first, last, label, amount in ((start, start, "Old", 5), (start, middle, new_name, 8),
+                                           (end, end, new_name, 2), (start, end, new_name, 10)):
+            summary, users = peers._http(first, last)
+            row, = users
+            assert (row["subject_name"], row["usage"], summary["totals"]["usage"]) == (label, amount, amount)
+        assert row["needs_review"] and row["latest_total"] == 15
+        book = tmp_path / f"{path.stem}-period.xlsx"
+        peers._export(book, start, end)
+        with closing(load_workbook(book, read_only=True, data_only=True)) as wb:
+            account, = wb.worksheets[1].iter_rows(min_row=5, values_only=True)
+            assert (account[0], account[-3], account[-2]) == (new_name, None, 10)
+        with database._open(commit=False) as conn:
+            assert not conn.execute("SELECT 1 FROM billing_ledger").fetchone()
+
+
+@pytest.mark.parametrize("fault", ["none", "gap", "unverified", "conflicting", "drop", "absent",
+                                   "meter", "missing-print", "old-directory", "no-directory", "other-id"])
+def test_track_continuity_requires_the_complete_same_id_run(fault):
+    from datetime import UTC, datetime, timedelta
+
+    from services.roaming_report import EpochHistory, read_neighbors, registered_account_runs
+
+    start = datetime(2026, 1, 31, 21, tzinfo=UTC)
+    times = [start + timedelta(hours=i) for i in range(4)]
+    a, b, c, d = times
+    names = {("1", t): value for t, value in zip(times, ["Old", "Old", "", "Current"], strict=True)}
+    directory = {("1", d): "Current"}
+    points = {}
+    for part in ("print", "total"):
+        points[f"counter.account.{part}.total", "account", "1"] = dict(zip(times, [1, 2, 3, 4], strict=True))
+        points[f"counter.{part}.total", "", ""] = dict(zip(times, [100, 101, 102, 103], strict=True))
+    channels = points["counter.account.print.bw", "account", "1"] = dict.fromkeys(times, 1)
+    uncertain = frozenset()
+    if fault == "gap":
+        for field, kind, sid in list(points):
+            if kind == "account":
+                del points[field, kind, sid][c]
+    elif fault == "unverified":
+        uncertain = frozenset([c])
+    elif fault == "conflicting":
+        names["1", c] = None
+    elif fault == "drop":
+        channels[c] = 0
+    elif fault == "absent":
+        del names["1", c]
+    elif fault == "meter":
+        points["counter.print.total", "", ""][d] = 102
+    elif fault == "missing-print":
+        del points["counter.account.print.total", "account", "1"]
+    elif fault == "old-directory":
+        directory = {("1", a): "Old"}
+    elif fault == "no-directory":
+        directory = {}
+    elif fault == "other-id":
+        directory = {("2", d): "Current"}
+    proof = EpochHistory(points, set(), {}, names, read_neighbors(times),
+                         registration_labels=directory, uncertain_readings=uncertain)
+    assert registered_account_runs(proof, UTC, a.date()) == {}
+    assert registered_account_runs(proof, UTC, d.date()) == ({"1": (a, d)} if fault == "none" else {})
+
+
 def test_registration_preview_requires_explicit_columns_and_same_read():
-    from services.account_registration import match_registration
     from komi_snmp_profiler.meter_export import parse_meter_export
+    from services.account_registration import match_registration
     text = ("Serial No.,TEST\nAccount Name,Total,Print,Copy\n"
             "001,7,4,3\n1,7,4,3\nOther,7,4,3\n")
     when = "2026-12-28T08:00:00+00:00"
